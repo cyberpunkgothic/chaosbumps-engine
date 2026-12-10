@@ -87,8 +87,11 @@ start-up; vtable slot 1 is the class's load routine, slot 2 returns the type.
 **Base part** (gb.exe 0x41A4B0; all display objects start with it): `u32 name hash (+0x24)`, `u32 position
 (+0x0C: s16 x, s16 y)`, `u32 box size (+0x10: s16 w, s16 h)`, `4 x s16 rect (+0x14: left, top, right,
 bottom)`, `u16 flags (+0x28)`, `u32 n` + n bytes skipped. Flags: 1 = screen-fixed (does not scroll), 2 =
-hidden (ops 05/06), 4 = no picture data stored, 0x10 = shadow sprite format, 0x1000 / 0x2000 / 0x4000 set by
-ops 17 / 23 / 28. Screen rectangle (0x41A410) = position + rect, minus the scene scroll unless flag 1, wrapped
+hidden (ops 05/06), 4 = no picture data stored, 0x10 = shadow sprite format, 0x20 = follows the curve, 0x100 =
+hover events, 0x1000 = inventory item, 0x4000 = not clickable; 0x1000 / 0x2000 / 0x4000 set by ops 17 / 23 /
+28. **Flag 8 is never read** (no test of it in all of gb.exe's code, direct or through a register) and no
+script sets or clears it (ops 28/29 only use 0x4000, 1 and 0x1000), yet 2,882 scene objects carry it:
+an editor-side flag, ignored at run time. Screen rectangle (0x41A410) = position + rect, minus the scene scroll unless flag 1, wrapped
 by the panorama width.
 
 **Packed data** (pictures and sounds): `u32 raw size`, `u32 packed size` (version >= 0x401), packed bytes; LZSS
