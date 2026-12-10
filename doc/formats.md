@@ -1,0 +1,406 @@
+# File formats
+
+Working notes. Little-endian throughout.
+
+## FSH2 archive (`.cfs`)
+
+Used by Goosebumps: Escape from HorrorLand (`disk1.cfs`, `disk2.cfs`) and The Lost World: Chaos Island
+(`disk1.cfs`, `disk2.cfs`). Attack of the Mutant does not use it (loose files).
+
+Header:
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0x00 | 4 | `FSH2` |
+| 0x04 | 4 | 0x1D |
+| 0x08 | 4 | number of entries |
+| 0x0C | 12 | zero |
+| 0x18 | 4 | 1 (one root) |
+| 0x1C | n | `Root\0` |
+| +0 | 4 | unknown (Chaos Island 0, HorrorLand 0x40007731 / differs per disc) |
+
+Then one directory record per entry, packed:
+
+| Size | Meaning |
+|---|---|
+| 4 | record length = 8 + name length including NUL |
+| 4 | type (always 2 = file in all four archives) |
+| 4 | offset of the file header |
+| n | name, NUL-terminated, mixed case |
+
+File header (at the offset above):
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0x00 | 4 | header length (not counting this field) |
+| 0x04 | 4 | data start (absolute) |
+| 0x08 | 4 | data end (absolute, exclusive) = next file header |
+| 0x0C | 8 | Windows FILETIME (file date, 1996/1997) |
+| 0x14 | 4 | 0 |
+| 0x18 | 4 | type (2) |
+| 0x1C | n | name, NUL-terminated, then padding up to data start |
+
+Checked with `tools/fsh2.py check`: every entry in all four archives (HorrorLand 312 + 288, Chaos Island
+185 + 709) agrees with its file header.
+
+## Contents
+
+HorrorLand: `.gsf` 285 (117 MB; scene files - script records and other data, see below), `.gvd` 263
+(1.1 GB, video), `.pcm` 29 (raw 8-bit unsigned PCM, rate to be found), `.maz` 19, `.tex` 3, `.3d` 1.
+The two HorrorLand discs' data files are byte-identical to the fan-merged single ISO.
+
+Chaos Island: `.smk` 25 (Smacker), `.aud` 82 (music/speech), `.ast` 8 (sound banks), `.spr` 609 (sprites),
+`.pal` 21, `.ldf` 147, `.udf` 1, `.txt` 1.
+
+### HorrorLand `.gsf` scene files
+
+Tool: `tools/gsf.py tree|walk|dis|check|bg|compose`. 258 files. A file is a list of objects read by the
+generic object reader (gb.exe 0x40B980): `u32 type` (0 or -1 = end of a list), `u32 version` (must be 0x401,
+else the object is dropped), `u32 1` (stored at object +4), then the class's load routine. Top level is
+always a script (0x15) then a scene (0x08), sometimes with a 0x0B or 0x09 between: 205 files `15 08`, 45 `15 0B
+08`, 7 `15 09 08`, 1 `09 08`. The scene's children follow its palette, up to a type-0 terminator. Checked: all
+258 files walk exactly to their last byte (`gsf.py walk`).
+
+**Object types.** Classes register `{type, create function}` in a linked list (head gb.exe 0x44275C) at
+start-up; vtable slot 1 is the class's load routine, slot 2 returns the type.
+
+| type | create | vtable | load | count | what |
+|---|---|---|---|---|---|
+| 01 | 401980 | 43F000 | 401A00 | 409 | still sprite (base + one picture) |
+| 02 | 41A5A0 | 43F5C8 | 41AD90 | 673 | animated sprite (type 5 + sequence tables) |
+| 03 | 40AC10 | 43F238 | 40AE60 | 2 | type 5 that starts on frame 0 |
+| 04 | 408ED0 | 43F1C0 | 409750 | 23 | picture + video child (type 9); op15 works on these |
+| 05 | 41A680 | 43F570 | 41A930 | 7 | multi-frame sprite |
+| 06 | 40B380 | 43F2A0 | 40B8F0 | 62 | base + flag byte |
+| 08 | 405520 | 43F290 | 4055A0 | 258 | scene picture; container (child objects follow) |
+| 09 | 41C180 | 43F680 | 41E130 | 31 | video file name |
+| 0B | 41EF40 | 43F750 | 41F100 | 45 | list of u32 pairs |
+| 0C | 41E930 | 43F6F8 | 41EAE0 | 28 | text (op27 sprintf target) + font child |
+| 0D | 412790 | 43F528 | 41A4B0 | 1 | base only |
+| 0E | 40C860 | 43F528 | 41A4B0 | 1 | base only |
+| 11 | 4030E0 | 43F070 | 4033E0 | 1027 | base + u32 list (hot spots?) |
+| 15 | 409C40 | 43F218 | 409E20 | 257 | script |
+| 16 | 40BAB0 | 43F2E8 | 40BE60 | 0 | variable table (sizes only) |
+| 18 | 4058D0 | 43F128 | 405DE0 | 456 | sound in memory (DirectSound buffer) |
+| 19 | 41B840 | 43F628 | 41C070 | 5 | streamed sound / text (op27 sprintf target) |
+
+**Base part** (gb.exe 0x41A4B0; all display objects start with it): `u32 name hash (+0x24)`, `u32 position
+(+0x0C: s16 x, s16 y)`, `u32 box size (+0x10: s16 w, s16 h)`, `4 x s16 rect (+0x14: left, top, right,
+bottom)`, `u16 flags (+0x28)`, `u32 n` + n bytes skipped. Flags: 1 = screen-fixed (does not scroll), 2 =
+hidden (ops 05/06), 4 = no picture data stored, 0x10 = shadow sprite format, 0x1000 / 0x2000 / 0x4000 set by
+ops 17 / 23 / 28. Screen rectangle (0x41A410) = position + rect, minus the scene scroll unless flag 1, wrapped
+by the panorama width.
+
+**Packed data** (pictures and sounds): `u32 raw size`, `u32 packed size` (version >= 0x401), packed bytes; LZSS
+(below) when the sizes differ.
+
+| type | after the base part |
+|---|---|
+| 01 | `u32 +0x48`; unless flag 4: `u32 raw size, u32 +0x34, u32 packed size`, data |
+| 05, 03 | type 01, then `u32 frame count`; unless flag 4, per frame: `4 x s16 rect, u32 raw size, u32 packed size`, data |
+| 02 | type 05, then `u32 +0x68, u32 +0x70, u32 start frame (+0x50), u32 na, u32 nb, u32 n`, na x 14 bytes, nb x 6 bytes, n bytes |
+| 04 | type 01, `u8` (bit 4 kept), then one child object; if it is not type 9 it is dropped and the next one is read |
+| 06 | `u8 f` (bits 3-4 cleared); if `f & 0x20`: `u16` |
+| 0C | type 01, `u32 n` + n bytes text, `u32 +0x154, u32 +0x15C`; unless flag 4: 255 bytes (kept only if the first is 0xFF, else unread), then one child object (font) |
+| 11 | `u32`, `u32 n`, n x u32 |
+| 18 | `u8` (& 0x7F), `u32 +0x38`; unless flag 4: 16-byte WAVEFORMAT (PCM 22050 Hz 8-bit mono), packed sound |
+| 19 | `u8` (& 0x73), 16-byte WAVEFORMAT, `u32 +0x38`, `u32 n` + n bytes |
+
+Types 08, 09, 0B, 15 and 16 have no base part. 09: `u32 n` + n bytes file name. 0B: `u32 n`, n x (u32, u32).
+16: `u16, u32 n` + n bytes, `u16, u32 m` + m bytes.
+
+**Sprite pictures** (flag 0x10 clear): rows top to bottom; each row is `(u8 skip, u8 count, count pixels)` pairs
+until the row is exactly full (skips over 255 chain as `ff 00`); a few sprites end with a spare `xx 00` pair.
+**Shadow sprites** (flag 0x10, only WV810.GSF): codes below 5 are two bytes (`00 n` skip n, `01 n` n shadow
+pixels that darken the background), codes 5 and up are `code, count, count pixels`. Checked: all 5124 sprite
+pictures decode exactly. Type 02 starts on frame `+0x50` (352 of 352 in range match the object rect); -1 = no
+frame shown until an animation starts.
+
+**Drawing a scene** (`gsf.py view FILE SCROLL OUT.png`). Object positions are *screen* coordinates (640x480);
+the 348-row scene sits at y = 66. The **curve table** (scene +0x88: the 26-byte block at the start of the type
+08 object, copied to gb.exe 0x444D18; if absent, 0x40B230 builds `(26-i)^2 / 1170`) bends the outer 26 of the
+80 eight-pixel screen strips on each side: strip c uses `k = table[c]` (c < 26), `table[79-c]` (c > 53), else 0.
+Background (0x41B3xx): strip rows `k .. h-k` of the panorama are stretched over the full height (Bresenham).
+Sprites (0x4014F0): screen rect = position + frame rect - scroll (unless flag 1), wrapped by the panorama
+width; if `+0x48 != 0` the object is a parallax layer, shifted by `((l + r - 640) / 2) / f48`; if flag 0x20 it
+follows the curve: column `((r - l) / 2 + l) >> 3`, `e = bottom if bottom > 240 else top`, y += `(e - k) * 480 /
+(2 * (240 - k)) - e` (C division throughout). Checked against DOSBox-X in `wv100` at scroll 1256: outer
+columns match to 0.4-0.6/255 mean difference; the rest is Lizzy's video overlay, the pointer and the lantern
+flicker frame.
+
+**Type 8, scene picture** (load gb.exe 0x4055A0): after `u32 8, u32 version (0x401), u32 1`:
+`u32 n` (26) and n bytes of shade table (if n != 26 the bytes are skipped and a default table is built),
+`u32 width, u32 height, u32 bits (8), u32 +0x58, u32 panorama flag (+0x54)`, `u32 +0x34` (version >= 0x3F2),
+`u32 data size` (version >= 0x401; otherwise width x height), the pixel data, then a Windows LOGPALETTE
+(`00 03 00 01` + 256 x R,G,B,flags = 0x404 bytes). Data smaller than width x height is LZSS (gb.exe 0x402FE0):
+a flag byte per 8 items, LSB first; set = u16 w, copy `(w >> 12) + 3` bytes from `(w & 0xFFF) + 1` back; clear =
+one literal. Panoramas (flag +0x54 = 1, 640x348 window, widths 1496-5072) store the pixels as vertical strips 8
+pixels wide, each strip top to bottom. Child objects follow the palette.
+
+Checked: 244 pictures decode (every LZSS stream ends exactly at its size), including 41 panoramas; 14 scenes
+have no stored picture (height 0 or data size 0: video-backed scenes, `keep` and the 3D maze `ms*` scenes).
+
+**Names** are 31-bit hashes (`tools/gbhash.py`, gb.exe 0x41B2D0): `h = rotl32(h, 8) + char` up to `_` or the
+end; at `_`, `h = h + 2 * hash(rest)`; "0x..." = hex literal; result `& 0x7FFFFFFF`. Confirmed with
+`BACKGROUND`, `ONFRAME`, `POINTER`. Script-defined names exist only as hashes.
+
+**Script section** (type 0x15): `u32 0x15, 0x401, 1, count, 0, 0`, then `count - 1` entry points
+`(u32 name hash, u32 code offset)` sorted by hash, `u32 code length`, code, `u32 n` + n bytes that the loader
+skips (0 everywhere except `spray.gsf`, which carries 1133 bytes of the original script source text, e.g.
+`hide spray` / `let %ldoor = 0`).
+
+Statement (decoder gb.exe 0x409EE0): `u32 op`; if bit 31 is set, a condition expression follows first (op 0x26
+inverts it). Arguments follow the signature table built at 0x409820 (45 ops, 0x00-0x2C): type 1/2 = expression,
+3 = raw u32, `-1` (ops 0x1E, 0x25, 0x27) = u32 count then count-1 expressions.
+
+| op | args | op | args | op | args | op | args |
+|---|---|---|---|---|---|---|---|
+| 00 | - | 0C | e,e,e | 18 | e | 24 | e,e,e |
+| 01 | - | 0D | e,e | 19 | e | 25 | variadic |
+| 02 | e,e | 0E | e | 1A | - | 26 | u32 |
+| 03 | e,e | 0F | e,e,e | 1B | e | 27 | variadic |
+| 04 | - | 10 | e,e | 1C | e,e | 28 | e,e |
+| 05 | e | 11 | e | 1D | e,e | 29 | e,e |
+| 06 | e | 12 | e,e | 1E | variadic | 2A | e x5 |
+| 07 | e,e | 13 | e | 1F | - | 2B | e x5 |
+| 08 | e | 14 | e | 20 | e | 2C | e,e |
+| 09 | e | 15 | e,e,e | 21 | e x4 | | |
+| 0A | e | 16 | e | 22 | e | | |
+| 0B | e | 17 | - (return) | 23 | e,e | | |
+
+Expression (evaluator gb.exe 0x401000): reverse Polish, ends with byte 08. `00 u32` = variable,
+`01 u32` = constant, `22 text\0` = string, `+ - * d(unsigned div)`, `= /(not equal) < > G(>=) L(<=)`,
+`& |` (logical), `!` (not), `U` (negate), `[` (array: variable (a+b) with bit 31 set), `_` (name join, as in
+the hash).
+
+Op meanings (executor gb.exe 0x40FEB1..0x4107A5, `case = op - 1`; `obj` = the scene object whose name is
+argument 0, looked up with 0x405250; `var` = variable store at scene+0x4C, written by 0x40BD20). Working names,
+as used by `gsf.py dis`:
+
+| op | name | effect |
+|---|---|---|
+| 01, 02 | obj_v34 | obj->vfunc[0x34](a1). Type 2: start the animation named a1 (table b). Type 4 (0x409600): open the overlay video if not open (a1 = -2: load the file into memory first, 0x41D5B0; else stream, 0x41D710); a1 < 0: open only; else play from frame a1, or seek there if already playing. Types 18/19: play the sound from byte a1 (a1 < 0: carry on), looping if `+0x30 & 1` |
+| 03 | obj_set24 | obj+0x24 = a1 (renames the object) |
+| 04, 1A, 25 | nop | - |
+| 05 / 06 | hide / show | obj flags \|= 2 / &= ~2 (flag 2 = hidden) |
+| 07 | obj_v38 | a0 = 0 and a video is playing: video 0x423530; else obj->vfunc[0x38](a1): type 4 stops the overlay (0x409580: decoder stopped, `playing` cleared, so no END), sounds stop |
+| 08 | obj_v44 | obj->vfunc[0x44](): sounds toggle |
+| 09 / 0A | later / earlier | move obj one place later / earlier in the draw list (0x405350 / 0x4053B0) |
+| 0E | repaint | draw obj now (0x4049B0) |
+| 14 | fade | palette fade, mode a0 0-5, 12 steps (0x404CC0) |
+| 0B | event | raise event a0 (0x4108A0; key presses use the same path with KEY_DOWN etc.) |
+| 0C | getpos | (obj, or the held object if a0 = POINTER) screen box left/top (scrolled) -> var a1, var a2 |
+| 0D | set | var a0 = a1 |
+| 0F | moveto | obj position = (a1, a2 + scene list +0x4C, normally 0) |
+| 10 | video_41dff0 | seek the full-screen video to frame a0 (a1 != 0: relative; clamped at 0), 0x41DFF0 |
+| 11 | sleep | Win32 Sleep(a0 ms): the whole game waits |
+| 12 | scale | object types 1-3 only: rects scaled by a1/128 (0x401C00) |
+| 13 | pan | scroll the panorama to a0 the short way round, 8 px a step (0x411B50), held object hidden meanwhile |
+| 15 | obj4 | object type 4 only (0x4095C0): seek the overlay to frame a1 (a2 != 0: relative), 0x41DFF0 |
+| 16 | gosub | continue at entry point a0 (0x40A030) |
+| 17 | end | stop this handler |
+| 18 / 19 | grab / release | pick up obj as the held (cursor) object / put it back |
+| 1B | post | append a0 to a global queue (critical section 0x444B0C) |
+| 1C | swappos | swap the positions of objects a0 and a1 |
+| 1D | invsel | inventory: take/put object a0 (a1 = direction) |
+| 1E | scene | variadic, 0x40C6F0: e.g. `1, 5, "credits.gsf", 0` loads a scene |
+| 1F | stop | end handler and set scene+0x54 = 1 |
+| 20 | remove | take obj out of the scene lists |
+| 21 | goto | if a2 >= 0 pan the current scene to a2; fade; raise LEAVING; play transition video a0 ("" = none); load scene a1 at scroll a3 (0x411B50 + 0x411C50). `entry.gsf`: `"gbv1.gvd", "wv100.gsf", 0, 2280` = the whole intro, then the village square at scroll 2280 |
+| 22 | set58 | scene+0x58 = a0 |
+| 23 | flag2000 | obj flag 0x2000 = a1 != 0 |
+| 24 | random | var a0 = a1 + rand() % (a2 - a1 + 1) (MSVC rand) |
+| 26 | jump | if NOT condition: go to code offset a0 (raw u32) |
+| 27 | sprintf | variadic: text object a0, format a1, values a2...; wvsprintfA into it (object types 0x0C / 0x19), e.g. `"%i OF", tokens` |
+| 28 / 29 | setflags / clrflags | obj flags \|= a1 / &= ~a1 |
+| 2A | setrect | obj->vfunc[0x20](a1, a2, a3, a4): clip rectangle, flag 0x40 (0x4016C0) |
+| 2B | getrect | (obj or held) rectangle in panorama coordinates -> vars a1..a4 |
+| 2C | play | a0 = 0 and a video is open: video resume/pause (a1); else obj->vfunc[0x3C] / [0x40] (type 4: pause / resume) |
+
+All arguments are evaluated the same way (a "type 1" argument is just a computed variable name). Variadic
+ops keep the count in the first slot, so their arguments start one place later.
+
+**Variables** (one store for the whole game; gb.exe 0x40BD20 write, 0x40BDA0 read), by the top three bits of the
+name: `100` = bit flags (index = low 29 bits), `101` = reads back the constant itself, `110` = 32-bit integers,
+`111` = always 0; any other name reads back as itself, which is how object names pass through expressions.
+`[` = read variable `(a + b) | 0x80000000` (arrays). Expressions: signed 32-bit compares, `d` unsigned divide
+(by 0 leaves the value), `!` = (x == 0), `_` = join (below).
+
+Example, `entry.gsf`:
+
+```
+  0000  set58     0
+  ...   set       0xC000001E, 0
+#12A0D7D7 (BACKGROUND):
+  00AE  op21      "gbv1.gvd", "wv100.gsf", 0, 2280
+#52909B8B (ONFRAME):
+  00D9  set       0xC000001E, ($#C000001E + 1)
+  00EF  sleep     100
+  00F9  unless ($#C000001E > 30): jump 0x134
+  010D  op21      "gbv1.gvd", "wv100.gsf", 0, 2280
+```
+
+Checked: the scripts of 257 of 258 files parse exactly to their code length (dc7_mg1.gsf has no script; it
+starts with a video reference). Examples: `about.gsf` handlers end with op17; `op1E 1, 5, "credits.gsf", 0`
+loads another scene.
+
+### Running a scene
+
+Model: `tools/hlvm.py` (headless interpreter; `smoke` runs every scene 10 s: 188 run, 70 move on by
+themselves, 0 fail). Game object fields: +0x14 held object, +0x20 view list, +0x24 inventory list, +0x28 scene
+list, +0x30 hovered name, +0x4C variables, +0x50 scene script, +0x54 stop, +0x58 inventory bar allowed, +0x80
+video player (its +0x18 = the current video's script).
+
+- **Handlers** are entry points named by hash; hash 0 = the start-up code. `run(script, hash)` (0x40FE80)
+  binary-searches the entry table; missing = not handled. **Raise** (0x4108A0) runs the handler in the video
+  player's script, then in the scene script; handled if either has it.
+- **Names join** like the hash's `_`: `join(a, b) = (a + 2b) & 0x7FFFFFFF` (0x41B210). Engine event names
+  (hashed at start-up, 0x40EF70...): TOKEN, invTOKEN, LEAVING, ONFRAME, DROP, OVER, EXIT, POINTER, BACKGROUND,
+  SCARAB, MAGNET, STRING, MAGNETSTRING, invHAND, fontCOUNT; keys `KEY_<code>` / KEY_DOWN, KEY_UP, KEY_LEFT,
+  KEY_RIGHT, KEY_SPACE and KEYUP_...
+- **Scene loop** (0x411940): raise 0 (start-up); loop until `stop`: per pass 0x411340 then the edge scroll
+  0x4111F0; at the end raise LEAVING.
+- **Each pass** (0x411340): move the held object to the pointer; raise ONFRAME; raise events posted by op 1B
+  and by animations; tick the object lists (every 66 ms, catching up, 0x411308); draw (0x4048E0: each
+  object's vfunc 0x24, which also runs view triggers and overlay videos, below); hover: the object under
+  the pointer counts only with flag 0x100; on change raise `EXIT_old`, `held_EXIT_old`, `OVER_new`,
+  `held_OVER_new`. Inventory bar: pointer below y 475 opens it (if +0x58), above y 20 closes it; token count =
+  variable 0xC000000F, shown with `fontCOUNT`.
+- **Click** (0x410CF9): on an object `held_target` then `target`; on nothing `held_BACKGROUND` then
+  `BACKGROUND`. **Drop** (0x410DB0): `DROP_target`, `held_DROP_target`, `held_DROP`.
+- **Edge scroll** (0x4111F0): pointer x > 635 / < 5: 16 px, > 590 / < 50: 8, > 540 / < 100: 4, scaled by the
+  measured frame rate.
+- **Pan** (0x411B50): moves 8 px per drawn frame with no timer (speed depended on the PC); it parks the
+  pointer at (320, 0) meanwhile.
+
+**Animations.** Type 2 tick (0x41AFF0, every 66 ms): `count += 1`; when `count >= ticks`: without a sequence
+table, next frame (wrapping); with one, start entry `a[seq].next`. Then, with a table, position += `(dx, dy)` of
+the current entry, and on the last tick of an entry its 32-bit event (if any) is posted. Sequence entry `a[i]`
+= `(s16 frame, s16 ticks - 1, s16 next, s16 dx, s16 dy, u32 event)`; frame -1 = draw nothing. Table `b[i]` =
+`(u32 name, u16 first entry)`: op 01 starts an animation by name. Sequence 0 starts at load.
+Type 3 (0x40AD80) has no clock: its frame is picked by where it is on screen, `((x - scroll) + w/2) / (640 /
+frames)` - the wv100 lantern glows brightest at the screen centre.
+
+**Triggers** (type 6). Flag byte +0x2E: `1` = post the object's name when it comes into view, `2` = when it
+leaves the view (both checked in the draw pass, 0x40B550: screen box against 640 x 480), `4` = once only (bit
+`0x10` = has fired), `8` = in view now, `0x20` = random: each 66 ms tick (0x40B790) posts the name when
+`rand() % (15 * n + 1) == 1`, n = the u16 at +0x2C (same MSVC `rand` as op 24).
+
+**Overlay videos at run time** (type 4; player object at obj+0x50; flag byte +0x4C: 1 = playing, 2 = open).
+Frames advance on the video clock (below): exactly 15 fps for a header value of 66. As each frame arrives its
+object block is loaded (0x41C8D0): type 6 objects post their names at once; a type 0x15 script is handed to
+the object (replacing one not yet run); type 0x11 hot spots are kept for clicks on the video (not modelled
+yet). In the draw pass (0x409080), while the decoder runs, the pending script runs from offset 0 through the
+object's own **mini-interpreter** (0x409260), which knows only ops 05/06 (hide/show), 0B/1B (post), 0F
+(position = position from the file + (a1, a2)), 16 and 17, each on name 0 or the object's own name; other ops
+are skipped. Once the decoder has stopped, `playing` is cleared and `END_name` (`join(hash("END"), name)`,
+0x41B230) is posted. A stopped (op 07) overlay posts no END.
+
+Checked in `wv100` (entered from the intro at scroll 2280): the start-up code removes and hides objects, opens
+the overlay video `wv100v1` (op 01 with -1, then op 07) and starts the ambient sound, and pans to 1252; the pan
+stops at 2280 - 128 x 8 = 1256, the scroll measured from the DOSBox-X screenshot. The trigger `#654CACCF` (flags
+5, x 1298, 359 wide) is then in view; its handler shows Lizzy and plays her video from frame 0. Her video's
+scripts move her to +90 (frame 86), -478 (766) and -200 (789), post `#1B89A7CD` (frame 863: the scene plays a
+sound), and at the end `END_#69E7D5A3` (= `#5414F98A`) reaches the scene. `hlvm.py run ... --shot` at frames
+211, 332 and 454 matches the DOSBox-X shots in pose and place (mean differences 2.2-4.0/255; the rest is the
+256-colour darkening and the pointer). The reference played her at ~12 frames/s, not 15: DOSBox-X lags, so
+timing comes from the data.
+
+Screen size globals (static start-up 0x40EDE0, never written again): 0x444AC4/0x444AC8 = 640 x 480 (screen,
+used by triggers and overlay clipping), 0x444ACC/0x444AD0 = 640 x 348 (scene view).
+
+### HorrorLand `.gvd` video
+
+Tool: `tools/gvd.py info|avi`. 260 distinct files (both discs).
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0x00 | 4 | 0xFFFFFFFF (gb.exe 0x41D830 also accepts an older form without it: then this is N and flags = 0) |
+| 0x04 | 4 | flags (player +0x3C): 1 = 16-byte chunk headers (10 files), 2 = LZSS-packed chunks (7 files), 4 = shown at double size (93 files) |
+| 0x08 | 4 | N = number of frames (+0x20) |
+| 0x0C | 4 | frame period code (+0x34; at most 1000): 66 (258 files) = **exactly 15 fps**, 71 (the two packed `'G'` files, tracy1 and wv810s7, both silent) = 71 ms, unlocked. See "Video clock" below |
+| 0x10 | 4 | largest chunk in bytes (+0x28; the read / unpack buffer). Earlier notes misread this as "entry 0 = end of the audio preload" |
+| 0x14 | 4N | chunk offsets (+0x2C); bit 31 = key frame |
+| +0 | 40 | BITMAPINFOHEADER: 253 files `IV32` (Indeo 3.2, 24-bit; 82,954 frames = 99.2%), 6 files 8-bit `BI_RLE8` (hp320r2, hp350s2, hp360s1a/s1b/s2, tracy1; 527 frames), 1 file 8-bit `RRAG` (wv810s7, 138 frames) |
+| +40 | 1024 | RGBQUAD palette, 256 entries. Filled in many Indeo files too: the game ran in 256 colours |
+| +1064 | 4 | audio preload length in bytes (0 = none) |
+| +1068 | 16 | WAVEFORMAT, only if preload > 0: always PCM, mono, 22050 Hz, 8-bit |
+| | n | preload audio (44100 bytes = 2 s in gbv1) |
+
+Frame chunk, at its offset: `u32 audio, u32 video, u32 objects` (12-byte form) or `u32 audio, u32 video, u32
+objects, u32 matte` (16-byte form, flag 1), then audio bytes, video bytes (an Indeo 3 frame, starting with its
+frame number), `objects` bytes, `matte` bytes. With flag 2 everything after the header is **one LZSS stream**
+(the scene-picture LZSS, 0x402FE0; read and unpacked by 0x41C60F) that unpacks to exactly audio + video +
+objects + matte bytes; the header's lengths are the unpacked ones. `tools/gvd.py`: `buf()` gives the bytes a
+chunk's offsets refer to. Audio is 1470 bytes per frame (= 22050/15) in some files, 1456 in many; some files have
+audio chunks but no preload/WAVEFORMAT.
+
+**Object blocks** (gb.exe 0x41C8D0; 147 blocks in 18 files, all parse exactly): a list of objects as in `.gsf`
+files: type 0x15 = the script for this stretch of video (92), type 0x11 = hot spots on the video (64), type 6 =
+events posted when the frame shows (4 + the 2 in the packed wv810s7, at frames 82 and 89: `#178ED9DB`,
+`#0594A091`). (Earlier notes called these "script blocks between chunks"; the 2 "unparsable" wv810s7 blocks were
+packed data read as if unpacked.)
+
+**Overlay videos** (type 4 objects; e.g. Lizzy in `wv100`): actors filmed on flat grey (110, 110, 110),
+drawn through a **matte**: the chunk's matte block = `u32 left, top, right, bottom`, then rows **bottom-up** of
+`(u8 skip, u8 count)` pairs (count = opaque pixels), in the displayed size (the `sm` 320x176 videos are shown
+stretched 2x to 640x352). Screen position = object position + rect - scroll + matte left/top (0x409480 ->
+0x41CF20). `tools/gvd.py`: `matte()`, `objects()`; all 3135 mattes decode exactly (3035 + 100 inside packed
+files; the matte follows the object block, and reading it straight after the video lost 11).
+File names: the game opens `name.gvd` and falls back to `namesm.gvd` (0x41D740; a setting at 0x444B08 swaps the
+order); 32 names referenced by scenes exist only as `...sm.gvd`, and `wv130r2.gvd` does not exist at all.
+Frames are decoded through Video for Windows (`ICDecompress`/`ICDecompressEx`) into the 256-colour screen,
+which is why the original's actors look darker than a full-colour decode.
+
+**RRAG** (wv810s7 only): no codec is opened for it (0x41DA32); each unpacked frame is `s16 left, top, right,
+bottom` (inside the 131 x 182 frame) + the rows of an ordinary `.gsf` sprite (`(u8 skip, u8 count, count
+pixels)`, top-down), drawn by the game's sprite routine 0x402830 (0x41CB3C) with its own transparency (no matte)
+and the video's palette (the same as scene wv810's), never doubled (the doubling at 0x41DA7B is on the codec
+path). `tools/gvd.py rrag_frame()`; all 138 frames decode exactly. Content: a stop-motion big-eyed creature
+peeking in at the bottom left of the gas-valve room (overlay `#574F524D` at (13, 240)); the scene seeks it to
+frames 0, 46 and 92, i.e. separate animations of ~46 frames; its events at frames 82 and 89 are handled by the
+scene. 71 ms a frame. Previews: `build/preview/wv810s7_creature.mp4` (all 138 frames over the scene, 2x crop),
+`build/preview/wv810s7_frames_sheet.png`; `hlvm.py --shot` draws it.
+
+Verified: all 260 files' chunks link exactly (or unpack exactly when packed). Rewrapped as AVI, the Indeo files
+decode in ffmpeg with no errors, and so do the RLE8 files now that they are unpacked (checked hp360s1a,
+tracy1); RRAG frames decode with `rrag_frame()`, so all 260 files now decode. **Video clock** (sound manager 0x445278: start 0x423720, tick 0x423610, lead 0x423340). A multimedia timer
+(`timeSetEvent`, periodic) fires every header-period ms. With period 66 exactly, a sync mode is on (+0x18 = 1,
++0x14 = 15): lead = `1000 * frames - 15 * elapsed_ms` (i.e. 15 x how far the shown frames are ahead of 1000/15
+ms each). Each tick: lead >= 66: skip the tick; lead > 33: Sleep, then advance; else advance (frames += 1,
+player's next-frame method 0x41D290). So a 66 header plays at **exactly 15.000 fps** (66.67 ms; about one tick
+in 100 is skipped). Any other period: lead is always 0, so one frame per tick (71 ms). Frames running late
+(lead <= -250) may skip non-key frames when 0x4452A8 is set (0x41CCA4). Audio is streamed separately at 22050 Hz:
+1470-byte files match the video exactly; in 1456-byte files the sound runs 0.9% ahead (Lizzy: 61.5 s of sound
+over 62.1 s of video), as in the original. The reader thread (0x41C6B0) only fills an 8-chunk ring ahead of
+the display; its 66 ms wait is a poll timeout, not the clock. The approved opening preview (15 fps) is right;
+`hlvm` uses 1000/15 ms for 66.
+
+**dc850r1 frame 777** (0-based; Indeo frame number 0xC9 of the clip at frames 576-1193, played by the
+video-backed scene `dc850r1.gsf`; the masquerade ball, close-up of Jeff Goldblum's outfit highlighting the
+pocket with the hidden item; the highlight editing probably caused the damage). **Decided:** our player drops
+the frame and holds 776, as ffmpeg does. the container is sound (sizes link, the `FRMH` check value is right), but the
+Indeo data is damaged as shipped (no other file holds this clip; the two-disc original has the same bytes).
+ffmpeg rejects it ("Mode 0: invalid VQ data") and draws 778-785 on top of 776. Intel's own decoder (IR32_32.DLL
+of 24 Aug 1996, from the Win95 reference image, run through `tools/vfwdec.c`) accepts it but draws a dark smear
+in 777, a shifted block in 778, and vertical streaks to 785; the key frame at 786 clears it. 780-785 show the
+same streaks in both decoders, so the damage is in the data, and the original game showed a ~0.6 s blemish
+too. On undamaged frames the two decoders agree to 1.3/255. Preview:
+`build/preview/dc850r1_frames775-785_intel_vs_ffmpeg.png` (Intel above, ffmpeg below; frames 775, 776, 777,
+778, 780, 785) and `build/preview/dc850r1_frame777_damage.mp4` (frames 726-831 side by side, normal then
+quarter speed).
+
+**Test oracle** `tools/vfwdec.c`: a 32-bit program (build with the x86 MSVC tools) that loads a Video for
+Windows codec DLL and calls its `DriverProc` directly (nothing installed), decoding dumped frames to BMP. The
+codec DLL is not part of the project; take it from your own Windows 95 install. The output buffer must
+keep the previous picture between frames: Indeo 3 repaints only changed areas (clearing it per frame left
+black holes). A `LIST.txt` argument (one input file per line) avoids the command-line length limit.
+
+Indeo 3.2 builds tested (10 December 2026): 3.23.15.02 (Win95 reference image, 1996) and **3.24.15.03**, the
+newest found, from github.com/Bladez1992/Indeo-Video-Codecs release v1.0.0.0 (an installer re-packaging Intel's
+32-bit x86 codecs for Windows 10/11; no source; unsigned; the repository's GPLv3 label cannot cover Intel's
+binaries). Output is byte-identical: wv100v1sm (932 frames), gbv1 (2964) and dc850r1 726-831, damage included.
+3.24 is now the reference build. Intel's DLLs are a test oracle only and are not bundled.
+
+`gbv1.gvd` = the opening (DreamWorks logo, ticket, live-action intro), 2964 frames, 197.7 s; matches the
+DOSBox-X reference film.

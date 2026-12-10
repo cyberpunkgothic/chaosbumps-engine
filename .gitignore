@@ -1,0 +1,6 @@
+.venv/
+.tmp/
+build/
+__pycache__/
+*.exe
+*.dll
