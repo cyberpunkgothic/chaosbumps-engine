@@ -228,10 +228,10 @@ as used by `gsf.py dis`:
   name), +0xC = a3. Used by the menus: credits pages `1, 5, "credits_*.gsf"` (5 = go to that scene) and `1,
   0` (back), options `1, 1..4`, save / restore `1, 10..15, slot name` and `1, 16 / 17 / 25 / 26 / 27`. The
   save-name typing (0x41F230: 0-9, A-Z, space; Backspace; Enter -> 0x14; Escape -> 1, or 0x15 while
-  typing; End -> 0) posts the same way. The main loop's handling of these (the game shell: menus, save,
-  restore, quit) is **not decoded yet**.
+  typing; End -> 0) posts the same way. What each request does is under "The shell" below.
 - 2 (0x40C7A0): move the mouse (SetCursorPos(a1, a2)) and put the held object's left/top there (wr100).
-- 3 (0x40C7E0): game +0x5C = a1 (dc850, wrstart; install sets it to 1 after a video scene).
+- 3 (0x40C7E0): game +0x5C = a1 (dc850, wrstart; install sets it to 1 after a video scene). While it is set,
+  Space cannot skip a video (key handler 0x410F5E).
 - 4 (0x40CD00): ms210's magnet-fishing game, `4, #488F979A, #6A171018` (not decoded).
 - `hlvm` models 0, 2 and 3 (so dc850 and wrstart now go on into their video scenes, and the riddle wall
   plays its video); 1 and 4 end the run as `('scene', args)`.
@@ -403,7 +403,8 @@ position + box size +0x10 (a3 = 0), minus scroll unless flag 1, wrapped by the w
 - overlays, type 4 (0x4091E0): the rectangle, then the matte (0x41CFF0) when open;
 - types 0D/0E: the rectangle; types 6, 18, 19: never.
 
-Flag 8 (1,441 objects, 793 of them hot spots) does not affect rectangles or hit tests; its meaning is open.
+Flag 8 (1,441 objects, 793 of them hot spots) does not affect rectangles or hit tests; gb.exe never reads it
+(see the base flags above).
 
 **Video scenes** (full-screen interactive videos). A `.gsf` with a top-level type 9 object (the loader 0x41E2F0
 returns type 8 as the scene, type 9 as the **video player**, 0B as the link table, 15 as the script) is a video
@@ -529,6 +530,78 @@ original's hard clipping. The C engine's mixer should do the same.
 
 Screen size globals (static start-up 0x40EDE0, never written again): 0x444AC4/0x444AC8 = 640 x 480 (screen,
 used by triggers and overlay clipping), 0x444ACC/0x444AD0 = 640 x 348 (scene view).
+
+### The shell: keys, menus, saving and restoring
+
+**Keys** (0x410EE0, WM_KEYDOWN): Escape or End opens the **options menu** (0x420510) when no video is playing
+(+0x80) and no menu is up (+0x3C); inside a menu they are request 1 (back). Space skips a playing video
+(0x423530, +0x38 = 1) unless +0x5C is set, else raises `KEY_SPACE`; the arrows raise `KEY_LEFT`, `KEY_UP`,
+`KEY_RIGHT`, `KEY_DOWN`; Enter does nothing; any other key raises `(gbhash("KEY") + 2 * code) & 0x7FFFFFFF`.
+
+**Menu loop.** Each menu parks the game's lists (+0x14 held, +0x18 default, +0x20 view, +0x28 scene, +0x50,
++0x58, +0x80), loads its own `.gsf`, installs it, raises event 0, then runs passes (0x411930) and reads the
+request that op 1E sub 1 left in game +4 after each one. At the end it unloads, puts the lists back, sends
+`start` to the default pointer (its vfunc +0x34), and redraws. The options menu first closes the purse
+(0x404F80; a held item goes back to the scene list) and calls 0x412000(2).
+
+**Options** (`options.gsf`; switch 0x42083C): 0 = back to the game (+0x54 = 1); 1 = back; 2 = save (a held
+item is put in the purse first, 0x40F850); 3 = restore; 4 = new game (clear every variable 0x40BCE0, mazes
+won = 0, drop a held item, reload `purse.gsf`, go to `ENTRY.GSF`); 5 = show the page named in a2
+(`score.gsf`, `about.gsf`; 0x420860 runs it the same way).
+
+**Save menu** (`savegame.gsf`, 0x41FD50; switch 0x420204 -> 0x4201DC). The six slot labels are text objects
+whose text 0x41FC30 fills from the registry's `SAVEGAME0`-`9` (`fontGAME0`-`9`, up to 19 characters).
+Requests:
+- 10-15 (slot = request - 10, a2 = its label): a slot with a name shows `OVERWRITE`, `OVERWRITEOK` and
+  `OVERWRITECANCEL`; an empty one starts **typing** its name at once. Typing (0x41F1F0) swaps the label's
+  text for an empty edit buffer and sends keys there (the window's `SaveGameInfo` property routes WM_KEYDOWN
+  to 0x41F230): 0-9, A-Z and space are added, Backspace removes, Enter = request 20 (save), Escape = 21
+  (cancel typing) or 1 (leave), End = 0.
+- 26 (`OVERWRITEOK`): hide the prompt and start typing in that slot; 27 (`OVERWRITECANCEL`): hide it.
+- 16: stop typing (the old label comes back); 17: as if Enter were pressed.
+- 20: **save** (0x41FB70: put the game's own scene back, write the slot with 0x41F370, park it again); success
+  leaves the menu, failure shows `ERRORSAVINGGAME` and `ERRORSAVINGGAMEOK`; 25 hides them.
+- 0: leave and go back to the game; 1: leave.
+
+**Restore menu** (`restoregame.gsf`, 0x420230; switch 0x4204F4 -> 0x4204E0): the same labels. 10-15: a slot
+with a name is loaded (0x41F6F0); if that fails, `ERRORLOADINGGAME` and `ERRORLOADINGGAMEOK` show (25 hides
+them, and slot clicks are ignored while they show); an empty slot shows `OUTLINE` and hides `entry`. A
+successful restore leaves both menus straight into the restored scene. 0 and 1 as above.
+
+**Where saves live**: the registry, `HKLM\Software\DreamWorks Interactive\Horrorland` (0x404700 open or
+create; 0x404740 / 0x4047B0 / 0x404850 set a dword / string / binary value; 0x404870 read). `SAVEGAMEn` is the
+slot's label (string), `GAMEn` the save (binary). Slots 0-5 are used.
+
+**The save** (written 0x41F370, read 0x41F6F0; little-endian):
+
+| Field | Notes |
+|---|---|
+| `u32` mazes won | game +0x10, one bit per maze of the 3D maze game (set when a maze is won, 0x422A7E, which also adds its tokens to `$C000000F`) |
+| `u32 n`, `n` bytes | the scene's file name with its NUL; loading rejects n > 0x40 |
+| `u32` scroll | the scene's scroll (+0x48) |
+| `u16` flag count, `count/8 + 1` bytes | the bit flags (`$8...`): bit k = byte k >> 3, mask `1 << (k & 7)` |
+| `u16` number count, `count` x `s32` | the numbers (`$C...`); the table holds 400 (0x40F454) |
+| `u32 n`, `n` x (`u32` name, `s16` x, `s16` y, `u16` flags) | scene objects with flag 0x2000 (carried) and the held object |
+| `u32 n`, `n` x the same | every object in the purse |
+| `u32` held name | absent if nothing was held |
+
+x, y are the object's left and top (0x41A410 out; 0x41A340 with 5 back in). Loading (0x41F6F0):
+1. read the mazes and the name, load that scene (0x41E2F0), unload the current one and install it (as a goto
+   does, 0x40F2E0 / 0x40F520), set the scroll (0x404F80);
+2. read the variables (0x40BF20; a table smaller than the save's counts is grown to fit);
+3. load `keep.gsf` as a store; each carried object is **taken from keep.gsf** (so the hand, `POINTER`, which
+   is there, comes back the same way), placed, and given its saved flags plus 0x2000; they go into the scene
+   through the usual carry and merge (0x40F6B0, 0x40F730), and the purse is reloaded (`purse.gsf`, all
+   hidden, `fontCOUNT` gets 0x4000);
+4. each purse entry is looked up in the purse, or moved there from keep.gsf if missing, placed, and given its
+   saved flags;
+5. default = the scene's `POINTER`, held = default; if a held name follows and is in the scene, it is held:
+   its flags are saved (+0x2C), it gets 0x1001 and goes on top, and the default hides (flag 2);
+6. raise event 0 (as a scene start), and show the held object.
+
+Saves can be made and read with `tools/gbsave.py` (`make` builds one for any scene with chosen variables and
+items; `show` prints one), and `hlvm.py run ... --save OUT.reg:SLOT` writes the save of a run's end state.
+Both write REGEDIT4 files for `regedit`. Not yet checked against the real game.
 
 ### HorrorLand `.gvd` video
 

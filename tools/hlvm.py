@@ -5,7 +5,7 @@ the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
 
     hlvm.py run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--event NAME|0xHASH@MS ...] [--click X,Y@MS ...]
                                  [--move X,Y@MS ...] [--down X,Y@MS ...] [--up X,Y@MS ...]
-                                 [--shot OUT.png]
+                                 [--shot OUT.png] [--save OUT.reg[:SLOT]]
                                  [--gvd GVDDIR] [--pcm PCMDIR] [--wav OUT.wav [--headroom DB]] [--fps N] [--trace]
         load a scene, run its start-up code, then N milliseconds of frames (ONFRAME, posted events, 66 ms
         animation ticks, draw pass: view triggers, overlay videos, sound ends), raising the given events at the
@@ -17,7 +17,8 @@ the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
         full-screen video's hot spots); --move puts the pointer there (hover: OVER_ / EXIT_ events; below y 475 the purse
         opens, above y 20 it closes); --down / --up press / release the button (a drag = down, move, up; the
         release raises DROP_ events); --click = down, then up a frame later.  A scene with a full-screen video (type 9, e.g. dc850r1) runs as a
-        video scene: one pass per video frame, ending with the video.
+        video scene: one pass per video frame, ending with the video.  --save writes the save game gb.exe would
+        make at the end of the run (scene, variables, carried objects, purse) as a regedit file (tools/gbsave.py).
     hlvm.py smoke GSFDIR [FILE ...] [--list]
         start every scene and run 10 s of frames; report scripts that fail (unknown ops, bad objects);
         --list also names each scene that left and why
@@ -1649,6 +1650,10 @@ def main():
             im.save(opt['--shot']); print('view at scroll', sc.scroll, '->', opt['--shot'])
         hidden = [gsf.name(o['f24']) for o in vm.scene.objs if o['flags'] & 2]
         print('hidden at end:', ' '.join(hidden))
+        if opt.get('--save'):                   # OUT.reg[:slot]: the save gb.exe would write now (gbsave.py)
+            import gbsave
+            out, _, slot = opt['--save'].partition(':')
+            print('save slot', slot or 0, '"%s"' % gbsave.write_vm(vm, out, int(slot or 0)), '->', out)
     elif a[0] == 'smoke':
         gdir = a[1]
         listing = '--list' in a; a = [x for x in a if x != '--list']
