@@ -276,7 +276,8 @@ struct cb_vm {
     u32 hover;
     int has_pointer, px, py, pointer_out;
     int sliding, slide;         /* the purse is sliding; how far it has risen */
-    int warp;                   /* a scene change put the mouse in the middle of the screen (for the player) */     /* pointer_out: the mouse has left the player's window */
+    int warp, warp_x, warp_y;   /* gb.exe moved the mouse (SetCursorPos): where, for the player */
+    int fade_kind, fade_count, fade_off, fade_shake;    /* op 14 (list +0x38..+0x40) */     /* pointer_out: the mouse has left the player's window */
     u32 *queue;
     int nq, qcap;
     cb_overlay *player, *overlays;
@@ -732,6 +733,8 @@ static int in_use(cb_vm *vm, const u8 *p, size_t n)
 }
 
 /* Free the loaded files nothing refers to any more. */
+static cb_seg *snd_cur(cb_sound *s);
+
 static void collect(cb_vm *vm)
 {
     for (cb_file *f = vm->files; f; f = f->next) f->mark = 0;
@@ -758,7 +761,10 @@ static void collect(cb_vm *vm)
         cb_file *f = *pp;
         if (f->mark) { pp = &f->next; continue; }
         *pp = f->next;
-        /* its objects are gone: their sounds stop (the DirectSound buffers go with them) */
+        /* its objects are gone.  The unload (0x40F2E0) called each one's vfunc +0x38 with 1: for an in-memory
+         * sound that is Stop(1) (0x405D40), so a one-shot plays to its end and a loop finishes its pass (the
+         * trash-can sound before the sewer videos, 10 December 2026; we had cut them).  Streamed music and
+         * video soundtracks still stop here. */
         for (u32 i = 0; i < f->g.nobjs; i++) {
             cb_obj *top = f->g.objs[i];
             if (!top) continue;
@@ -767,7 +773,18 @@ static void collect(cb_vm *vm)
                 cb_sound *ss[2] = {o->snd, o->ovsnd};
                 for (int j = 0; j < 2; j++)
                     if (ss[j] && !ss[j]->dead) {
-                        snd_cut(ss[j], vm->t); ss[j]->playing = 0; ss[j]->dead = 1; ss[j]->grave = f;
+                        cb_seg *g = snd_cur(ss[j]);
+                        if (j == 0 && o->type == CB_T_SOUND && g && !g->has_cut) {
+                            if (g->loop) {
+                                double per = (double)(g->total * 1000) / g->rate;
+                                s64 done = per > 0 ? (s64)floor((vm->t - g->t0) / per) + 1 : 1;
+                                g->loop = 0; g->total *= done;
+                            }
+                            ss[j]->seg = -1;            /* closed, not cut: it plays out */
+                        } else {
+                            snd_cut(ss[j], vm->t);
+                        }
+                        ss[j]->playing = 0; ss[j]->dead = 1; ss[j]->grave = f;
                     }
             }
         }
@@ -1817,6 +1834,33 @@ static void edge_scroll(cb_vm *vm)
     scroll_by(sc, dx);
 }
 
+/* Op 14 (0x404CC0): a palette effect for some ticks.  Mode 1 red (grey level in red, 8 ticks), 2 dark red (green
+ * and blue 0x21, 10 ticks, shaking), 3 red (12, shaking), 4 brighter (x (r+g+b)/2+100 %, 10), 5 the colours as
+ * they are (14, shaking); 0 ends it at once.  Other modes: as 3. */
+static void fade(cb_vm *vm, int mode)
+{
+    if (mode == 0) {
+        if (vm->fade_count) vm->fade_kind = vm->fade_count = vm->fade_off = vm->fade_shake = 0;
+        return;
+    }
+    int kind = 1, count = 12, shake = 1;
+    if (mode == 1) { count = 8; shake = 0; }
+    else if (mode == 2) { kind = 2; count = 10; }
+    else if (mode == 4) { kind = 4; count = 10; shake = 0; }
+    else if (mode == 5) { kind = -1; count = 14; }
+    if (kind >= 0) vm->fade_kind = kind;
+    vm->fade_count = count; vm->fade_shake = shake;
+}
+
+/* 0x404920, each animation tick: count down; at 0 the colours come back and the picture goes back to its place;
+ * while shaking the background moves by the count, up and down in turn */
+static void fade_tick(cb_vm *vm)
+{
+    if (!vm->fade_count) return;
+    if (!--vm->fade_count) vm->fade_kind = vm->fade_off = 0;
+    else if (vm->fade_shake) vm->fade_off += vm->fade_off < 0 ? vm->fade_count : -vm->fade_count;
+}
+
 static void frame(cb_vm *vm, int has_dt, double dt)
 {
     if (vm->held && vm->has_pointer) place(vm, vm->held, vm->px, vm->py, 0);
@@ -1828,6 +1872,7 @@ static void frame(cb_vm *vm, int has_dt, double dt)
     free(q);
     while (vm->t >= vm->next_anim) {
         vm->next_anim += ANIM_MS;
+        fade_tick(vm);
         for (int i = 0; i < vm->scene->objs.n; i++) tick(vm, vm->scene->objs.v[i]);
     }
     int n = vm->scene->objs.n;
@@ -1852,7 +1897,7 @@ static void pan(cb_vm *vm, val tv)
 {
     /* 0x411B50: 8 px a frame the shorter way round the range; a target below 8 on a wrapping picture is its
      * end.  Each frame also runs the edge scroll.  (The original does one still frame when already there
-     * unless game +0x34; we do none, as before.) */
+     * unless game +0x34; we do none, as before.)  Each step parks the mouse at (320, 0). */
     cb_scene *sc = vm->scene;
     int R = sc->range, cur = sc->scroll, target = (int)S32(as_int(vm, tv));
     if (target < 8 && sc->wrap) target = R;
@@ -1860,6 +1905,9 @@ static void pan(cb_vm *vm, val tv)
     int steps = 0;
     while (step && abs(sc->scroll - target) >= 8 && steps < R / 8) {
         steps++;
+        /* each step parks the mouse at (320, 0) first (SetCursorPos), so the edge scroll can't fight the pan */
+        if (vm->has_pointer) { vm->px = SCREEN_W / 2; vm->py = 0; }
+        vm->warp = 1; vm->warp_x = SCREEN_W / 2; vm->warp_y = 0;
         edge_scroll(vm);
         scroll_by(sc, step);
         vm->t += vm->frame_ms;
@@ -2212,7 +2260,8 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
     case 0x11: vm->t += (double)as_int(vm, a[0]); break;
     case 0x12: if (obj) obj->scale = as_int(vm, a[1]); break;
     case 0x13: pan(vm, a[0]); break;
-    case 0x14: { sb b = {0}; sb_s(&b, "fade "); sb_str(&b, a[0]); say(vm, "%s", b.p); free(b.p); break; }
+    case 0x14: { sb b = {0}; sb_s(&b, "fade "); sb_str(&b, a[0]); say(vm, "%s", b.p); free(b.p);
+        fade(vm, (int)S32(as_int(vm, a[0]))); break; }
     case 0x15: {
         cb_overlay *ov = obj && obj->type == CB_T_OVERLAY ? obj->ov : NULL;
         if (ov) {
@@ -2442,7 +2491,7 @@ static void scene_change(cb_vm *vm)
     cb_obj *p = vm->pointer_obj, *h = vm->held;
     if (p && (!h || h == p)) p->flags &= ~2;
     if (vm->has_pointer) { vm->px = SCREEN_W / 2; vm->py = SCREEN_H / 2; }
-    vm->warp = 1;
+    vm->warp = 1; vm->warp_x = SCREEN_W / 2; vm->warp_y = SCREEN_H / 2;
     if (h) place(vm, h, SCREEN_W / 2, SCREEN_H / 2, 0);
     if (p && p->type == CB_T_ANIM) anim_named(p, 0);
     vm->hover = 0;
@@ -2506,6 +2555,7 @@ static void load(cb_vm *vm, const char *name, int scroll)
             say(vm, "video scene: video %s not found", sc->video);
         }
     }
+    vm->fade_kind = vm->fade_count = vm->fade_off = vm->fade_shake = 0;     /* a new list, its own palette */
     scene_change(vm);
     raise_event(vm, 0);
     if (vm->player) {
@@ -2759,6 +2809,12 @@ static int follow(cb_vm *vm, int r)
             char d[64];
             snprintf(d, sizeof d, "%s", vm->dest);
             vm->has_dest = 0;
+            if (has_ext(d, ".maz")) {           /* the 3D maze game (sewers): not written yet */
+                vm->stop.kind = CB_STOP_MAZE;
+                snprintf(vm->stop.scene, sizeof vm->stop.scene, "%s", d);
+                snprintf(vm->msg, sizeof vm->msg, "('maze', '%s')", d);
+                return CB_VM_STOP;
+            }
             r = guarded_load(vm, d, vm->dest_scroll);
         } else {
             break;
@@ -2813,6 +2869,7 @@ void cb_vm_view_info(const cb_vm *vm, cb_vm_view *v)
     v->scroll = sc->scroll; v->range = sc->range; v->wrap = sc->wrap;
     v->name = sc->name;
     v->palette = sc->pic ? sc->pic->palette : NULL;
+    v->fade = vm->fade_kind; v->shake = vm->fade_off;
     if (vm->player) {
         v->video = &vm->player->g;
         v->video_frame = vm->player->cur > 0 ? vm->player->cur : 0;
@@ -2839,7 +2896,7 @@ int cb_vm_take_warp(cb_vm *vm, int *x, int *y)
 {
     if (!vm->warp) return 0;
     vm->warp = 0;
-    *x = SCREEN_W / 2; *y = SCREEN_H / 2;
+    *x = vm->warp_x; *y = vm->warp_y;
     return 1;
 }
 
@@ -2899,5 +2956,23 @@ void cb_vm_hidden(cb_vm *vm, char *out, size_t outsz)
         int w = snprintf(out + k, outsz - k, "%s%s", k ? " " : "", nm(o->name));
         if (w < 0 || (size_t)w >= outsz - k) break;
         k += (size_t)w;
+    }
+}
+
+void cb_fade_palette(int kind, const u8 in[768], u8 out[768])
+{
+    memcpy(out, in, 768);
+    if (!kind) return;
+    for (int k = 1; k < 254; k++) {
+        const u8 *c = in + 3 * k;
+        u8 *o = out + 3 * k;
+        int sum = c[0] + c[1] + c[2];
+        if (kind == 4) {
+            int f = sum / 2 + 100;
+            for (int j = 0; j < 3; j++) { int v = c[j] * f / 100; o[j] = (u8)(v > 255 ? 255 : v); }
+        } else {
+            o[0] = (u8)(sum / 3);
+            o[1] = o[2] = kind == 2 ? 0x21 : 0;
+        }
     }
 }

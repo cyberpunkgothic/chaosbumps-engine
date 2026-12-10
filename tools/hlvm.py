@@ -385,6 +385,7 @@ class VM:
         self.up_pending = None                   # a --click's button-up, delivered the frame after
         self.carried = []                        # flag-0x2000 objects on their way to the next scene (+0x1C)
         self.hover = 0; self.pointer = None    # name under the pointer (game +0x30); pointer (x, y) or None
+        self.fade_kind = self.fade_count = self.fade_off = self.fade_shake = 0   # op 14 (list +0x38..+0x40)
 
     def say(self, *a):
         line = '%8.0f ms  %s' % (self.t, ' '.join(str(x) for x in a))
@@ -455,6 +456,7 @@ class VM:
                 self.say('video scene: full-screen video', os.path.basename(path))
             else:
                 self.say('video scene: video', self.scene.video, 'not found')
+        self.fade_kind = self.fade_count = self.fade_off = self.fade_shake = 0   # a new list, its own palette
         self.scene_change()
         self.raise_event(0)                      # start-up code (gb.exe 0x4119B0)
         if self.player:                          # 0x411A21: play from frame 0, the game as the clock's client
@@ -692,6 +694,31 @@ class VM:
                         sc['pixels'][y * w + x] = px[yy * (r - l) + xx]
         self.say('stamp', gsf.name(o['f24']), 'into the background') if self.trace else None
 
+    def fade(self, mode):
+        """Op 14 (0x404CC0): a palette effect for some ticks.  Mode 1 red (grey level in red, 8 ticks), 2 dark red
+        (green and blue 0x21, 10 ticks, shaking), 3 red (12, shaking), 4 brighter (x (r+g+b)/2+100 %, 10), 5 the
+        colours as they are (14, shaking); 0 ends it at once.  Other modes: as 3."""
+        mode = s32(mode)
+        if mode == 0:
+            if self.fade_count:
+                self.fade_kind = self.fade_count = self.fade_off = self.fade_shake = 0
+            return
+        kind, count, shake = {1: (1, 8, 0), 2: (2, 10, 1), 4: (4, 10, 0), 5: (None, 14, 1)}.get(mode, (1, 12, 1))
+        if kind is not None:
+            self.fade_kind = kind
+        self.fade_count, self.fade_shake = count, shake
+
+    def fade_tick(self):
+        """0x404920, each animation tick: count down; at 0 the colours come back and the picture goes back to
+        its place; while shaking the background moves by the count, up and down in turn."""
+        if not self.fade_count:
+            return
+        self.fade_count -= 1
+        if not self.fade_count:
+            self.fade_kind = self.fade_off = 0
+        elif self.fade_shake:
+            self.fade_off += self.fade_count if self.fade_off < 0 else -self.fade_count
+
     def anim_named(self, o, name):
         """Type 2 vfunc +0x34 (0x41B1B0): start the animation named `name` (table b); none named 0 = sequence 0."""
         for e in o['b']:                            # (name lo, name hi, first sequence entry)
@@ -869,6 +896,7 @@ class VM:
             self.raise_event(h)
         while self.t >= self.next_anim:
             self.next_anim += ANIM_MS
+            self.fade_tick()
             for o in list(self.scene.objs):
                 tick(self, o)
         for o in list(self.scene.objs):        # draw pass (0x4048E0 -> vfunc 0x24 of each object)
@@ -1415,6 +1443,7 @@ class VM:
             self.pan(a[0])
         elif op == 0x14:
             self.say('fade', a[0])
+            self.fade(a[0])
         elif op == 0x15:                           # overlay seek (0x4095C0 -> 0x41DFF0): a2 != 0 = relative
             ov = obj.get('ov') if obj and obj['type'] == 4 else None
             if ov:
@@ -1564,6 +1593,8 @@ class VM:
         steps = 0
         while step and abs(sc.scroll - target) >= 8 and steps < int(R / 8):
             steps += 1
+            if self.pointer is not None:         # SetCursorPos(320, 0): the edge scroll can't fight the pan
+                self.pointer = (320, 0)
             self.edge_scroll()
             sc.scroll_by(step)
             self.t += self.frame_ms                # one drawn frame per step (no timer in the original)

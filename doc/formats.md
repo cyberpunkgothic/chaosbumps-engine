@@ -209,7 +209,7 @@ as used by `gsf.py dis`:
 | 08 | obj_v44 | obj->vfunc[0x44]() (0x405DA0): sounds toggle: sounding -> stop(0), else play from 0 |
 | 09 / 0A | later / earlier | move obj one place later / earlier in the draw list (0x405350 / 0x4053B0) |
 | 0E | stamp | paint obj's current picture into the scene's background (0x4049B0 -> vfunc +0x1C, 0x4021D0: position at scroll 0, y less the picture's top, a panorama wraps; drawn whatever obj's own flags, so a hidden object can be stamped). wv100: when Lizzy's video ends her overlay is removed and the hidden `#10E3E801`, a tiny Lizzy at the stocks, is stamped. Until 10 December 2026 both VMs ignored it (taken for a repaint) and she vanished |
-| 14 | fade | palette fade, mode a0 0-5, 12 steps (0x404CC0) |
+| 14 | fade | palette flash, mode a0 0-5 (0x404CC0; red, dark red, brighter, shake; see **Fade** below) |
 | 0B | event | raise event a0 (0x4108A0; key presses use the same path with KEY_DOWN etc.) |
 | 0C | getpos | (obj, or the held object if a0 = POINTER) screen box left/top (scrolled) -> var a1, var a2 |
 | 0D | set | var a0 = a1 |
@@ -338,8 +338,23 @@ video player (its +0x18 = the current video's script).
 - **Pan** (0x411B50): range R = +0x30; a target below 8 on a wrapping picture means R; the step is -8 when
   the scroll is above the target by less than R / 2 or below it by more, else +8 (0 when there); then 8 px per
   drawn frame (no timer: speed depended on the PC) until within 8 or R / 8 frames. Each frame runs the edge
-  scroll. With game +0x34 clear it does one still frame even when already there; we do none. It parks the
-  pointer at (320, 0) meanwhile (not modelled).
+  scroll. With game +0x34 clear it does one still frame even when already there; we do none. Each step parks
+  the pointer at (320, 0) with SetCursorPos, so the edge scroll inside it does nothing; both VMs do this and
+  the player moves the real mouse there (10 December 2026).
+- **Fade** (op 14, 0x404CC0; found 10 December 2026): a1 picks a palette and a length in 66 ms ticks;
+  entries 1-253 change, 0, 254 and 255 stay. 0 = end a running fade now; 1 = red (R = (r+g+b)/3, G = B = 0),
+  8 ticks; 2 = dark red (R as 1, G = B = 0x21), 10, shaking; 3 = red, 12, shaking; 4 = brighter (each
+  channel x ((r+g+b)/2 + 100) / 100, at most 255), 10; 5 = palette unchanged, 14, shaking. The tick
+  (0x404920) counts down and puts the palette back at 0. The shake moves only the background (list +0x4C):
+  offset += count when below 0, else offset = -count, so it swings shrinking up and down. The plant in
+  wv140 grabbing the hand runs mode 1 (the red flash).
+- **Sounds at the unload** (0x40F2E0): each object gets vfunc +0x38(1); for an in-memory sound that is
+  Stop(1) (0x405D40), which lets a one-shot play to its end and a loop finish its current pass. So a goto
+  does not cut a sound just started (wv220's trash can: the 5.4 s fall sound runs on through the video).
+  Ours cut them until 10 December 2026.
+- **3D mazes:** a goto's scene can be a `mazeN.maz` (the sewers: wv101, wv102, wv220, wv330 trash cans ->
+  maze3.maz); that is the separate 3D maze game, not written yet. The VM stops with CB_STOP_MAZE after the
+  video and the player says so in its title, keeping the sound going (PageUp / PageDown move on).
 - **Frame rate (our choice, 10 December 2026): a fixed 30 fps loop.** The original loop had no cap, so panning
   and everything run per frame (ONFRAME handlers, e.g. wack's moles: each idle mole has a 1-in-101 chance a
   frame) went faster on faster PCs. At 30 fps wv100's opening pan (128 steps) takes 4.3 s and a mole comes up

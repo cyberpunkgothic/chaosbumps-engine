@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 /* The ChaosBumps player (SDL3).  Runs the game's scenes with their scripts and videos, over the game's own
- * archives, videos, and sound.  Not yet: clicks and the purse, menus and saves.
+ * archives, videos, and sound, with the mouse, clicks, and the purse.  Not yet: menus, saves, the 3D mazes.
  *
  *   chaosbumps DATADIR [SCENE.gsf|VIDEO.gvd [SCROLL]]
  *
@@ -64,6 +64,8 @@ typedef struct app {
     int quit, halted, want_scene, want_scroll, fullscreen_toggle;
     int row0, row1;             /* screen rows the scene draws in */
     int dy;                     /* and how far down (the purse slide) */
+    double halt_t;              /* halted: the sound clock carries on from here */
+    int fade;                   /* op 14's colours (cb_vm_view.fade), also put on video pixels */
     cb_vm_input inq[64];        /* mouse buttons and leaving the window, sent between steps */
     int ninq;
     char status[160];
@@ -161,10 +163,19 @@ static void video_freed(void *ctx, cb_gvd *g)
         if (a->cache[i].g == g) { cb_vdec_free(a->cache[i].d); a->cache[i].d = NULL; a->cache[i].g = NULL; }
 }
 
+/* op 14's colours on a full-colour pixel (in the original the videos went through the same palette) */
+static u32 fade_rgb(int kind, u32 c)
+{
+    u8 in[768] = {0}, out[768];
+    in[3] = (u8)(c >> 16); in[4] = (u8)(c >> 8); in[5] = (u8)c;
+    cb_fade_palette(kind, in, out);
+    return (u32)out[3] << 16 | (u32)out[4] << 8 | out[5];
+}
+
 /* the 256-colour look: video colours to the nearest colour of the screen palette */
 static u32 look(app *a, u32 c)
 {
-    if (!a->colour256) return c;
+    if (!a->colour256) return a->fade ? fade_rgb(a->fade, c) : c;
     if (!a->lut_ok || memcmp(a->lut_pal, a->pal, sizeof a->pal)) {
         if (!a->lut) a->lut = malloc(32768);
         for (int i = 0; i < 32768; i++) {
@@ -267,6 +278,10 @@ static void blit_smooth(app *a, const cb_vpic *p, int x0, int y0, int scale, con
                 acc[0] = c >> 16 & 255; acc[1] = c >> 8 & 255; acc[2] = c & 255; wsum = 1;
             }
             double cr = acc[0] / wsum, cg = acc[1] / wsum, cb = acc[2] / wsum;
+            if (a->fade) {
+                u32 f = fade_rgb(a->fade, (u32)(cr + 0.5) << 16 | (u32)(cg + 0.5) << 8 | (u32)(cb + 0.5));
+                cr = f >> 16 & 255; cg = f >> 8 & 255; cb = f & 255;
+            }
             int edge = 0;
             for (int k = 0; k < 4 && !edge; k++) {
                 int nx = x - l + (k == 0) - (k == 1), ny = y - t + (k == 2) - (k == 3);
@@ -346,7 +361,10 @@ static void render(app *a)
     int h = (int)v.pic->h;
     bands(a, v.pic);
     a->dy = 0;
+    u8 faded[768];
     const u8 *cp = v.palette ? v.palette : v.pic->palette;
+    a->fade = v.fade;
+    if (v.fade) { cb_fade_palette(v.fade, cp, faded); cp = faded; }
     for (int k = 0; k < 256; k++)
         a->pal[k] = (u32)cp[3 * k] << 16 | (u32)cp[3 * k + 1] << 8 | cp[3 * k + 2];
     if (v.video) {
@@ -366,7 +384,10 @@ static void render(app *a)
         }
     }
     if (v.sliding) render_slide(a, &v);
-    else cb_view_rgb(v.pic, v.objs, (u32)v.nobjs, v.scroll, a->screen, a->pal, draw_overlay, a);
+    else if (v.shake) {                 /* op 14's shake moves the background only (list +0x4C, 0x404920) */
+        cb_view_rgb_at(v.pic, v.objs, 0, v.scroll, v.shake, 1, a->screen, a->pal, draw_overlay, a);
+        cb_view_rgb_at(v.pic, v.objs, (u32)v.nobjs, v.scroll, 0, 0, a->screen, a->pal, draw_overlay, a);
+    } else cb_view_rgb(v.pic, v.objs, (u32)v.nobjs, v.scroll, a->screen, a->pal, draw_overlay, a);
     char t[200];
     snprintf(t, sizeof t, "ChaosBumps Engine - %s%s%s", v.name ? v.name : "", a->colour256 ? " (256 colours)" : "",
              a->status);
@@ -489,10 +510,23 @@ static void mix_to(app *a, double vm_t)
     cb_vm_mixed(a->vm, (double)a->mixed * 1000 / RATE);
 }
 
+/* gb.exe moved the mouse (SetCursorPos: between scenes, during pans): so do we, if it's over our window */
+static void warp(app *a)
+{
+    int wx, wy;
+    if (cb_vm_take_warp(a->vm, &wx, &wy) && !a->npans && !a->nclicks &&
+        (SDL_GetWindowFlags(a->win) & SDL_WINDOW_MOUSE_FOCUS)) {
+        float fx, fy;
+        SDL_RenderCoordinatesToWindow(a->ren, (float)wx, (float)wy, &fx, &fy);
+        SDL_WarpMouseInWindow(a->win, fx, fy);
+    }
+}
+
 /* after every frame the interpreter draws (pans and purse slides included) */
 static void on_frame(cb_vm *vm, void *ctx)
 {
     app *a = ctx;
+    warp(a);
     events(a);
     render(a);
     present(a);
@@ -520,7 +554,10 @@ static void result(app *a, int r)
     } else if (r == CB_VM_STOP) {
         const cb_vm_stop *s = cb_vm_stop_info(a->vm);
         snprintf(a->status, sizeof a->status, " - %s (not handled yet)", cb_vm_stop_text(a->vm));
-        a->halted = s->kind == CB_STOP_VIDEO_END || s->kind == CB_STOP_STOP;
+        a->halted = s->kind == CB_STOP_VIDEO_END || s->kind == CB_STOP_STOP || s->kind == CB_STOP_MAZE;
+        if (s->kind == CB_STOP_MAZE)
+            snprintf(a->status, sizeof a->status, " - the 3D maze (%s) isn't written yet: PageUp / PageDown",
+                     s->scene);
         if (s->kind == CB_STOP_SHELL) {             /* asked again with no time passing (ms210's game): wait */
             cb_vm_view v;
             cb_vm_view_info(a->vm, &v);
@@ -617,8 +654,11 @@ int main(int argc, char **argv)
             render(&a);
             present(&a);
             SDL_DelayNS(SDL_NS_PER_SECOND / FPS);
+            a.halt_t += 1000.0 / FPS;           /* sounds already playing still play out */
+            mix_to(&a, a.halt_t);
             continue;
         }
+        { cb_vm_view hv; cb_vm_view_info(a.vm, &hv); a.halt_t = hv.t; }
         if (a.next_click < a.nclicks) {
             cb_vm_view v;
             cb_vm_view_info(a.vm, &v);
@@ -633,13 +673,7 @@ int main(int argc, char **argv)
             result(&a, cb_vm_send(a.vm, &e));
             continue;
         }
-        int wx, wy;
-        if (cb_vm_take_warp(a.vm, &wx, &wy) && !a.npans && !a.nclicks &&
-            (SDL_GetWindowFlags(a.win) & SDL_WINDOW_MOUSE_FOCUS)) {   /* as gb.exe's SetCursorPos */
-            float fx, fy;
-            SDL_RenderCoordinatesToWindow(a.ren, (float)wx, (float)wy, &fx, &fy);
-            SDL_WarpMouseInWindow(a.win, fx, fy);
-        }
+        warp(&a);
         int d = key_pan(&a);
         if (a.npans) {
             cb_vm_view v;

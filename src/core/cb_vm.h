@@ -42,7 +42,8 @@ int cb_vm_load(cb_vm *vm, const char *name, int scroll);
 int cb_vm_run_for(cb_vm *vm, double ms, const cb_vm_input *in, int nin);
 
 const char *cb_vm_stop_text(const cb_vm *vm);  /* e.g. ('goto', 0, 'wv100.gsf', 1256) */
-enum { CB_STOP_NONE, CB_STOP_GOTO, CB_STOP_VIDEO_END, CB_STOP_SHELL, CB_STOP_STOP };
+enum { CB_STOP_NONE, CB_STOP_GOTO, CB_STOP_VIDEO_END, CB_STOP_SHELL, CB_STOP_STOP,
+       CB_STOP_MAZE /* follow: the next scene is a 3D maze (.maz), not written yet; stop.scene = it */ };
 typedef struct cb_vm_stop {
     int kind;
     char video[64], scene[64];  /* goto: the transition ("" = none), the scene */
@@ -82,6 +83,8 @@ typedef struct cb_vm_view {
     int npurse;
     const struct cb_obj *held;
     const u8 *palette;          /* the scene's colours, which the purse is kept in (0x405110) */
+    int fade;                   /* op 14's colours: 0 none, 1 red, 2 dark red, 4 brighter (cb_fade_palette) */
+    int shake;                  /* op 14's shake: the background (only) this many rows down */
 } cb_vm_view;
 void cb_vm_view_info(const cb_vm *vm, cb_vm_view *v);
 /* A playing, shown overlay: its video and frame. */
@@ -105,6 +108,9 @@ int cb_mix_out(const float *acc, int n, double headroom, s16 *out);
 void cb_vm_mixed(cb_vm *vm, double t);
 /* Told before a video is freed (a player drops its decoder). */
 void cb_vm_set_video_free(cb_vm *vm, void (*fn)(void *ctx, struct cb_gvd *g), void *ctx);
+
+/* op 14's colours (0x404E10 / 0x404E50 / 0x404ED0): entries 1-253 changed, 0, 254 and 255 kept */
+void cb_fade_palette(int kind, const u8 in[768], u8 out[768]);
 
 u32 cb_hash(const char *s);                     /* gb.exe 0x41B2D0 */
 
