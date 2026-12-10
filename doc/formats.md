@@ -330,9 +330,11 @@ video player (its +0x18 = the current video's script).
   own (wv100 -> wv1_2LZY.GVD -> wv200). Both VMs now do all of it (LEAVING aside); the default pointer is
   shown only when it is what's held (with an item held the original would show both; not checked). The
   player moves the real mouse too (cb_vm_take_warp).
-- **Sprites over the black bands:** the sprite draw culls against 0x444678 / 0x44467C, set from the screen
-  size (640 x 480), not the picture's rows, so sprites (the hand, low foreground pieces) show over the bands.
-  The player clipped them to the picture until 10 December 2026.
+- **Sprites and the black bands:** scene sprites stay inside the picture's rows, but the hand shows over
+  the bands (both seen in the original by the user, 10 December 2026). The sprite draw's own cull (0x444678 /
+  0x44467C) is against the full 640 x 480 screen, so the cut to the picture is elsewhere (not found). Ours:
+  screen-fixed sprites (flag 1, which the hand and anything held have) are cut only by the screen, the rest
+  by the picture.
 - **Pan** (0x411B50): range R = +0x30; a target below 8 on a wrapping picture means R; the step is -8 when
   the scroll is above the target by less than R / 2 or below it by more, else +8 (0 when there); then 8 px per
   drawn frame (no timer: speed depended on the PC) until within 8 or R / 8 frames. Each frame runs the edge
