@@ -633,6 +633,13 @@ int main(int argc, char **argv)
             result(&a, cb_vm_send(a.vm, &e));
             continue;
         }
+        int wx, wy;
+        if (cb_vm_take_warp(a.vm, &wx, &wy) && !a.npans && !a.nclicks &&
+            (SDL_GetWindowFlags(a.win) & SDL_WINDOW_MOUSE_FOCUS)) {   /* as gb.exe's SetCursorPos */
+            float fx, fy;
+            SDL_RenderCoordinatesToWindow(a.ren, (float)wx, (float)wy, &fx, &fy);
+            SDL_WarpMouseInWindow(a.win, fx, fy);
+        }
         int d = key_pan(&a);
         if (a.npans) {
             cb_vm_view v;

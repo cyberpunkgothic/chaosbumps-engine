@@ -275,7 +275,8 @@ struct cb_vm {
     cb_list carried;
     u32 hover;
     int has_pointer, px, py, pointer_out;
-    int sliding, slide;         /* the purse is sliding; how far it has risen */     /* pointer_out: the mouse has left the player's window */
+    int sliding, slide;         /* the purse is sliding; how far it has risen */
+    int warp;                   /* a scene change put the mouse in the middle of the screen (for the player) */     /* pointer_out: the mouse has left the player's window */
     u32 *queue;
     int nq, qcap;
     cb_overlay *player, *overlays;
@@ -1292,6 +1293,7 @@ static void overlay_pass(cb_vm *vm, cb_obj *o)
 }
 
 static void place(cb_vm *vm, cb_obj *o, s64 x, s64 y, int how);
+static void anim_named(cb_obj *o, u32 name);
 
 /* op 0E (0x4021D0): obj's current picture painted into the scene picture (its screen rectangle at scroll 0,
  * y less the picture's top), whatever obj's own flags, and again one wrap width on if it starts left of 640
@@ -2139,12 +2141,8 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
     switch (code) {
     case 0x01: case 0x02:
         if (!obj) break;
-        if (obj->type == CB_T_ANIM) {
-            for (u32 i = 0; i < obj->nb; i++) {
-                u16 *e = obj->seq_b[i];
-                if ((s64)(e[0] | (u32)e[1] << 16) == (as_int(vm, a[1]) & 0xFFFFFFFF)) { start_seq(obj, e[2]); break; }
-            }
-        } else if (obj->type == CB_T_OVERLAY) overlay_play(vm, obj, as_int(vm, a[1]));
+        if (obj->type == CB_T_ANIM) anim_named(obj, (u32)(as_int(vm, a[1]) & 0xFFFFFFFF));
+        else if (obj->type == CB_T_OVERLAY) overlay_play(vm, obj, as_int(vm, a[1]));
         else if (obj->type == CB_T_SOUND || obj->type == CB_T_STREAM) sound_play(vm, obj, as_int(vm, a[1]));
         break;
     case 0x03: if (obj) obj->name = (u32)(u64)as_int(vm, a[1]); break;
@@ -2423,6 +2421,34 @@ static int same_name(const char *a, const char *b)
     return *a == *b;
 }
 
+/* type 2 vfunc +0x34 (0x41B1B0): start the animation named `name` (table b); none named 0 = sequence 0 */
+static void anim_named(cb_obj *o, u32 name)
+{
+    for (u32 i = 0; i < o->nb; i++) {
+        u16 *e = o->seq_b[i];
+        if ((e[0] | (u32)e[1] << 16) == name) { start_seq(o, e[2]); return; }
+    }
+    if (!name) start_seq(o, 0);
+}
+
+/* Between scenes (0x411B08, the scene loop's end, which runs after a goto has put the next scene in; then
+ * 0x41186B, as the unload set game +0x34; then 0x411976, the next loop's start): the default pointer is shown,
+ * the mouse goes to the middle of the screen (SetCursorPos) with the held object there, the default pointer
+ * restarts its animation 0 (its normal look) and nothing is hovered; then the held object is shown.  (We show
+ * the default pointer only when it is what's held; with an item held the original would show both, not
+ * checked.) */
+static void scene_change(cb_vm *vm)
+{
+    cb_obj *p = vm->pointer_obj, *h = vm->held;
+    if (p && (!h || h == p)) p->flags &= ~2;
+    if (vm->has_pointer) { vm->px = SCREEN_W / 2; vm->py = SCREEN_H / 2; }
+    vm->warp = 1;
+    if (h) place(vm, h, SCREEN_W / 2, SCREEN_H / 2, 0);
+    if (p && p->type == CB_T_ANIM) anim_named(p, 0);
+    vm->hover = 0;
+    if (h) h->flags &= ~2;
+}
+
 static void load(cb_vm *vm, const char *name, int scroll)
 {
     int first = vm->scene == NULL;
@@ -2480,6 +2506,7 @@ static void load(cb_vm *vm, const char *name, int scroll)
             say(vm, "video scene: video %s not found", sc->video);
         }
     }
+    scene_change(vm);
     raise_event(vm, 0);
     if (vm->player) {
         ov_start(vm->player, vm->t, 0);
@@ -2806,6 +2833,14 @@ void cb_vm_view_info(const cb_vm *vm, cb_vm_view *v)
         v->scroll = p->scroll; v->range = p->range; v->wrap = p->wrap;
         v->held = vm->held;
     }
+}
+
+int cb_vm_take_warp(cb_vm *vm, int *x, int *y)
+{
+    if (!vm->warp) return 0;
+    vm->warp = 0;
+    *x = SCREEN_W / 2; *y = SCREEN_H / 2;
+    return 1;
 }
 
 void cb_vm_pointer(cb_vm *vm, int x, int y)

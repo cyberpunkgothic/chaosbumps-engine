@@ -455,6 +455,7 @@ class VM:
                 self.say('video scene: full-screen video', os.path.basename(path))
             else:
                 self.say('video scene: video', self.scene.video, 'not found')
+        self.scene_change()
         self.raise_event(0)                      # start-up code (gb.exe 0x4119B0)
         if self.player:                          # 0x411A21: play from frame 0, the game as the clock's client
             self.player.start(self.t, 0); self.mgr_start(self.player, 2)
@@ -690,6 +691,34 @@ class VM:
                     if m[yy * (r - l) + xx] == 1 and 0 <= x < w:
                         sc['pixels'][y * w + x] = px[yy * (r - l) + xx]
         self.say('stamp', gsf.name(o['f24']), 'into the background') if self.trace else None
+
+    def anim_named(self, o, name):
+        """Type 2 vfunc +0x34 (0x41B1B0): start the animation named `name` (table b); none named 0 = sequence 0."""
+        for e in o['b']:                            # (name lo, name hi, first sequence entry)
+            if (e[0] | e[1] << 16) == (name & 0xFFFFFFFF):
+                start_seq(o, e[2]); return
+        if name & 0xFFFFFFFF == 0:
+            start_seq(o, 0)
+
+    def scene_change(self):
+        """Between scenes (0x411B08, the scene loop's end, which runs after a goto has put the next scene in;
+        then 0x41186B, as the unload set game +0x34; then 0x411976, the next loop's start): the default pointer
+        is shown, the mouse goes to the middle of the screen (SetCursorPos) with the held object there, the
+        default pointer restarts its animation 0 (its normal look) and nothing is hovered; then the held object
+        is shown.  (We show the default pointer only when it is what's held; with an item held the original
+        would show both, not checked.)"""
+        p, h = self.pointer_obj, self.held
+        if p is not None and h in (None, p):
+            p['flags'] &= ~2
+        if self.pointer is not None:
+            self.pointer = (320, 240)
+        if h is not None:
+            self.place(h, 320, 240, 0)
+        if p is not None and p['type'] == 2:
+            self.anim_named(p, 0)
+        self.hover = 0
+        if h is not None:
+            h['flags'] &= ~2
 
     def place(self, o, x, y, how=0):
         """0x41A340: put o's box at (x, y); how 4/8 = x is the left/right edge, 1/2 = y is the top/bottom
@@ -1319,9 +1348,7 @@ class VM:
             if obj is None:
                 return
             if obj['type'] == 2:
-                for e in obj['b']:                  # (name lo, name hi, first sequence entry)
-                    if (e[0] | e[1] << 16) == (a[1] & 0xFFFFFFFF):
-                        start_seq(obj, e[2]); break
+                self.anim_named(obj, a[1])
             elif obj['type'] == 4:
                 self.overlay_play(obj, a[1])
             elif obj['type'] in (0x18, 0x19):

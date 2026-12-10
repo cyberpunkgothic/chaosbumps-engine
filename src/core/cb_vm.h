@@ -91,6 +91,9 @@ void cb_vm_scroll_by(cb_vm *vm, int dx);                  /* tests: a scripted p
 /* The pointer where the mouse is now, from inside the frame callback (during a pan or the purse slide, where
  * input waits): no events, just the position the loop reads. */
 void cb_vm_pointer(cb_vm *vm, int x, int y);
+/* A scene change moved the mouse to the middle of the screen (SetCursorPos(320, 240) in gb.exe): returns 1 once,
+ * with where, for the player to move the real mouse. */
+int cb_vm_take_warp(cb_vm *vm, int *x, int *y);
 
 /* The sound of the run, as hlvm --wav mixes it: output samples [i0, i0 + n) at `rate` (sample i = time
  * i * 1000 / rate ms, nothing after `until`) added into acc. */

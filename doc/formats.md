@@ -319,6 +319,20 @@ video player (its +0x18 = the current video's script).
   ceil(1000 / frame ms) - 1 = 29 on the fixed 30 fps clock, so 32 / 16 / 8 px a frame; the player stops it
   when the mouse leaves its window (CB_IN_LEAVE) and pins the pointer to the screen edge over the window's
   black borders. Both VMs run it, so `--move` tests compare.
+- **Between scenes** (found 10 December 2026): a goto runs the unload (0x40F2E0, which sets game +0x34) and
+  installs the next scene from inside the scene loop; the loop's end (0x411B08) then raises LEAVING and shows
+  the default pointer (+0x18, flag 2 off); the outer loop (0x41186B, +0x34 set) moves the mouse to (320, 240)
+  (SetCursorPos) with the held object (+0x14) placed there, restarts the default pointer with vfunc +0x34(0)
+  and clears the hovered name (+0x30); the next loop's start (0x411976) shows the held object. Type 2's
+  vfunc +0x34 (0x41B1B0) starts the animation named a1 from table b, and with no such name and a1 = 0
+  starts sequence 0: so the hand drops its "exit" look. Without the showing, the hand stayed hidden after a
+  transition video (carried objects are hidden in video scenes, 0x40F730) into a scene with no POINTER of its
+  own (wv100 -> wv1_2LZY.GVD -> wv200). Both VMs now do all of it (LEAVING aside); the default pointer is
+  shown only when it is what's held (with an item held the original would show both; not checked). The
+  player moves the real mouse too (cb_vm_take_warp).
+- **Sprites over the black bands:** the sprite draw culls against 0x444678 / 0x44467C, set from the screen
+  size (640 x 480), not the picture's rows, so sprites (the hand, low foreground pieces) show over the bands.
+  The player clipped them to the picture until 10 December 2026.
 - **Pan** (0x411B50): range R = +0x30; a target below 8 on a wrapping picture means R; the step is -8 when
   the scroll is above the target by less than R / 2 or below it by more, else +8 (0 when there); then 8 px per
   drawn frame (no timer: speed depended on the PC) until within 8 or R / 8 frames. Each frame runs the edge

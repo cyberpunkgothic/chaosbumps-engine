@@ -118,7 +118,9 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, i
             continue;
         for (int yy = 0; yy < sh; yy++) {
             int sy = y + dy + rc.t + yy - shift;
-            if (sy < row0 || sy >= row1)
+            /* sprites are cut only by the screen (0x4014F0 tests against 0x444678 / 0x44467C, 640 x 480), so
+             * the hand shows over the black bands; a picture-sized out8 view keeps to the picture */
+            if (out32 ? sy < 0 || sy >= CB_SCREEN_H : sy < row0 || sy >= row1)
                 continue;
             for (int xx = 0; xx < sw; xx++) {
                 int sx = x + rc.l + xx;
