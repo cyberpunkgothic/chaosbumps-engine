@@ -233,6 +233,8 @@ as used by `gsf.py dis`:
 - 2 (0x40C7A0): move the mouse (SetCursorPos(a1, a2)) and put the held object's left/top there (wr100).
 - 3 (0x40C7E0): game +0x5C = a1 (dc850, wrstart; install sets it to 1 after a video scene).
 - 4 (0x40CD00): ms210's magnet-fishing game, `4, #488F979A, #6A171018` (not decoded).
+- `hlvm` models 0, 2 and 3 (so dc850 and wrstart now go on into their video scenes, and the riddle wall
+  plays its video); 1 and 4 end the run as `('scene', args)`.
 - The string forms in keep.gsf and at the end of wv130 are never reached: they only list files (videos,
   maze data, sounds) so that the makers' tools ship them.
 

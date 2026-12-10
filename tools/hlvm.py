@@ -43,6 +43,9 @@ FONTCOUNT = gbhash('fontCOUNT')
 COMBOS = [(gbhash('SCARAB'), gbhash('invHAND'), gbhash('invHANDSCARAB')),
           (gbhash('MAGNET'), gbhash('STRING'), gbhash('MAGNETSTRING'))]
 TOKENS_VAR = 0xC000000F
+RIDWALL = ['wv130r1.gvd', 'wv130r2.gvd', 'wv130n3.gvd', 'wv130r5.gvd', 'wv130r6.gvd', 'wv130r7.gvd', 'wv130r8.gvd',
+           'wv130r9.gvd', 'wv130r10.gvd', 'wv130r12.gvd', 'wv130r13.gvd', 'wv130r15.gvd', 'wv130r19.gvd',
+           'wv130n4.gvd', 'wv130n11.gvd', 'wv130n14.gvd', 'wv130n16.gvd', 'wv130n17.gvd', 'wv130n18.gvd']   # 0x442888
 END = gbhash('END')                     # gb.exe 0x4421A0: END_<overlay> is posted when an overlay video ends
 EVENT_NAMES = {h: n for n, h in (('ONFRAME', ONFRAME), ('BACKGROUND', BACKGROUND), ('POINTER', POINTER),
                                  ('LEAVING', LEAVING), ('DROP', DROP), ('OVER', OVER), ('EXIT', EXIT))}
@@ -1348,9 +1351,26 @@ class VM:
                     self.unlist(sc, obj); self.purse.objs.append(obj)
                 obj['flags'] |= 2
                 self.say('inventory: put away', gsf.name(obj['f24']))
-        elif op == 0x1E:
-            self.say('scene op', a)
-            raise Stop(('scene', a))
+        elif op == 0x1E:                           # 0x40C6F0: sub-function a0 (hlvm's list has no count)
+            sub = a[0] if a else None
+            if sub == 0 and len(a) > 1:            # 0x40C710: ridwall's video = table entry a1
+                o = (self.view or sc).find(gbhash('ridwall'))
+                if o and o['type'] == 4 and 0 <= s32(a[1]) < len(RIDWALL):
+                    if o.get('playing'):
+                        self.mgr_stop(o, True)
+                    o['ov'] = None; o['playing'] = False
+                    o['video'] = {'type': 9, 'file': RIDWALL[s32(a[1])]}
+                    self.say('ridwall video', RIDWALL[s32(a[1])])
+            elif sub == 2 and len(a) > 2:          # 0x40C7A0: move the mouse; the held object's left/top there
+                if self.held:
+                    self.pointer = (s32(a[1]), s32(a[2]))
+                    self.place(self.held, s32(a[1]), s32(a[2]), 5)
+                    self.say('pointer moved to', self.pointer)
+            elif sub == 3 and len(a) > 1:          # 0x40C7E0: game +0x5C
+                self.f5c = a[1]
+            else:                                  # 1: a shell request (game +4..+0xC); 4: ms210's game
+                self.say('scene op', a)
+                raise Stop(('scene', a))
         elif op == 0x1F:
             self.say('stop'); raise Stop(('stop',))
         elif op == 0x20:
