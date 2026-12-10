@@ -9,6 +9,8 @@
         --scroll N        the scene's scroll (default 0)
         --set VAR=VALUE   a variable (name or 0x... hash; flags 0x8..., numbers 0xC...); repeatable
         --item NAME       an inventory item (purse.gsf object) to own, shown at its purse.gsf place; repeatable
+        --carry NAME=FLAGS  a keep.gsf object to carry in (e.g. the background sounds the game's own saves carry,
+                          #3A9B00FC=0x2889 #32C4B825=0x2882); repeatable
         --held NAME       the object in hand when the game resumes (default: the hand)
         --mazes MASK      the won-mazes mask (game +0x10, default 0)
 
@@ -19,7 +21,7 @@ Blob, little-endian:
     u32 mazes won (game +0x10, one bit per maze)
     u32 n, n bytes: the scene's file name with its NUL (n <= 0x40)
     u32 scene scroll (+0x48)
-    u16 flag count, count/8 + 1 bytes of flags (bit k = byte k>>3, 1 << (k & 7))
+    u16 flag count (500 in the game's saves), count/8 + 1 bytes of flags (bit k = byte k>>3, 1 << (k & 7))
     u16 number count, count x s32 numbers
     u32 n, n x (u32 name, s16 x, s16 y, u16 flags): scene objects with flag 0x2000 (carry) and the held one
     u32 n, n x (u32 name, s16 x, s16 y, u16 flags): the purse's objects
@@ -34,6 +36,7 @@ from gbhash import gbhash  # noqa: E402
 KEY = r'HKEY_LOCAL_MACHINE\Software\DreamWorks Interactive\Horrorland'
 POINTER = 0x4EA4949B
 NUMBERS = 400        # the number table's size at install (0x40F454)
+FLAGS = 500          # the flag table's size in the game's own saves
 
 
 def pack(s):
@@ -45,7 +48,7 @@ def pack(s):
     o += struct.pack('<I', len(nm)) + nm
     o += struct.pack('<I', s['scroll'] & 0xFFFFFFFF)
     bits = s['bits']
-    nb = max(bits) + 1 if bits else 0
+    nb = max(s.get('nbits', FLAGS), max(bits) + 1 if bits else 0)
     o += struct.pack('<H', nb)
     if nb:
         raw = bytearray(nb // 8 + 1)
@@ -53,7 +56,7 @@ def pack(s):
             raw[k >> 3] |= 1 << (k & 7)
         o += raw
     ints = s['ints']
-    ni = max(NUMBERS, max(ints) + 1 if ints else 0)
+    ni = max(s.get('nints', NUMBERS), max(ints) + 1 if ints else 0)
     o += struct.pack('<H', ni)
     for k in range(ni):
         o += struct.pack('<i', ints.get(k, 0))
@@ -77,12 +80,12 @@ def unpack(b):
     n = take('<I')
     s['scene'] = b[p:p + n].rstrip(b'\0').decode('latin-1'); p += n
     s['scroll'] = take('<I')
-    nb = take('<H')
+    nb = s['nbits'] = take('<H')
     s['bits'] = set()
     if nb:
         raw = b[p:p + nb // 8 + 1]; p += nb // 8 + 1
         s['bits'] = {k for k in range(len(raw) * 8) if raw[k >> 3] >> (k & 7) & 1}
-    ni = take('<H')
+    ni = s['nints'] = take('<H')
     s['ints'] = {k: v for k, v in enumerate(struct.unpack_from('<%di' % ni, b, p)) if v}; p += 4 * ni
     for lst in ('carried', 'purse'):
         s[lst] = [take('<IhhH') for _ in range(take('<I'))]
@@ -171,13 +174,15 @@ def var(t):
 def make(gsfdir, scene, a):
     import gsf, hlvm
     opt = {'--slot': '0', '--label': None, '--scroll': '0', '--held': None, '--mazes': '0', '-o': None}
-    sets, items = [], []
+    sets, items, carry = [], [], []
     i = 0
     while i < len(a):
         if a[i] == '--set':
             sets.append(var(a[i + 1]))
         elif a[i] == '--item':
             items.append(a[i + 1])
+        elif a[i] == '--carry':
+            carry.append(a[i + 1])
         else:
             opt[a[i]] = a[i + 1]
         i += 2
@@ -205,7 +210,14 @@ def make(gsfdir, scene, a):
         raise SystemExit('not in purse.gsf: ' + ' '.join('#%08X' % m for m in missing))
     # carried objects come back from keep.gsf (0x41F6F0); the hand is one of them, and so is a held item
     keep = hlvm.Scene(vm.path('keep.gsf'))
-    s['carried'].append((POINTER, 300, 220, 0x1001))
+    for c in carry:
+        k, _, f = c.partition('=')
+        h = int(k[1:], 16) if k.startswith('#') else int(k, 16) if k.lower().startswith('0x') else gbhash(k)
+        o = keep.find(h)
+        if o is None:
+            raise SystemExit('not in keep.gsf: #%08X' % h)
+        s['carried'].append((h, o['x'], o['y'], int(f, 0) if f else o['flags'] | 0x2000))
+    s['carried'].append((POINTER, 300, 220, 0x3001))       # as in the game's own saves
     s['held'] = POINTER
     if opt['--held']:
         t = opt['--held']
@@ -218,7 +230,8 @@ def make(gsfdir, scene, a):
         s['held'] = h
     label = opt['--label'] or os.path.splitext(scene)[0].upper()
     blob = pack(s)
-    assert unpack(blob) == {**s, 'ints': {k: v for k, v in s['ints'].items() if v}}
+    back = unpack(blob); back.pop('nbits'); back.pop('nints')
+    assert back == {**s, 'ints': {k: v for k, v in s['ints'].items() if v}}
     with open(opt['-o'], 'w', newline='') as f:
         f.write(reg(int(opt['--slot']), label[:0x13], blob))
     print('slot %s "%s" -> %s (%d bytes)' % (opt['--slot'], label[:0x13], opt['-o'], len(blob)))

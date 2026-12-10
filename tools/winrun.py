@@ -3,12 +3,13 @@
 """Boot a reference Windows 95 pack in DOSBox-X and capture its window, for comparing with our engine.
 
     python tools/winrun.py PACK OUTDIR [--secs N] [--shots 10,20,...] [--every S] [--menu "SECS:text;..."]
-                                       [--keys "SECS:keys;..."] [--fresh]
+                                       [--keys "SECS:keys;..."] [--fresh] [--img IMG]
 
 PACK is a folder holding the Win95 hard-disk image (*.img, or HDD/*.img) and CD/*.iso, e.g.
 "D:/Desktop/DreamWorks reference/HorrorLand (DOSBox)".  The disk image is copied to .tmp/winrun/<pack>.img
 first (Windows writes to it), so the pack is never touched; --fresh re-copies it, otherwise a previous
-copy is reused (faster, but carries over state from earlier runs).
+copy is reused (faster, but carries over state from earlier runs).  --img boots a given image (e.g. a copy
+with test saves imported, see doc/formats.md "The shell") as it is.
 Screenshots use PrintWindow, so the window may be covered but must not be minimised.
 --keys sends DOSBox-X AUTOTYPE-style key names at given seconds, through the window (WM_KEYDOWN/UP).
 """
@@ -147,6 +148,7 @@ def main():
     ap.add_argument("--menu", default="")
     ap.add_argument("--keys", default="")
     ap.add_argument("--fresh", action="store_true")
+    ap.add_argument("--img", help="boot this disk image instead (used as is, not copied)")
     a = ap.parse_args()
     pack = Path(a.pack)
     imgs = glob.glob(str(pack / "*.img")) + glob.glob(str(pack / "HDD" / "*.img"))
@@ -156,7 +158,9 @@ def main():
     work = ROOT / ".tmp" / "winrun"
     work.mkdir(parents=True, exist_ok=True)
     img = work / (pack.name.replace(" ", "_") + ".img")
-    if a.fresh or not img.exists():
+    if a.img:
+        img = Path(a.img).resolve()
+    elif a.fresh or not img.exists():
         shutil.copyfile(imgs[0], img)
     out = Path(a.out).resolve(); out.mkdir(parents=True, exist_ok=True)
     conf = out / "winrun.conf"

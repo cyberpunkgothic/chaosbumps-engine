@@ -544,7 +544,8 @@ request that op 1E sub 1 left in game +4 after each one. At the end it unloads, 
 `start` to the default pointer (its vfunc +0x34), and redraws. The options menu first closes the purse
 (0x404F80; a held item goes back to the scene list) and calls 0x412000(2).
 
-**Options** (`options.gsf`; switch 0x42083C): 0 = back to the game (+0x54 = 1); 1 = back; 2 = save (a held
+**Options** (`options.gsf`; switch 0x42083C): the menu reads SAVE GAME, LOAD GAME, CONTINUE, RESTART, SCORE, ABOUT, QUIT. 0 = **quit** (+0x54 = 1, the
+quit flag; seen in DOSBox-X: QUIT ends the game); 1 = continue (back); 2 = save (a held
 item is put in the purse first, 0x40F850); 3 = restore; 4 = new game (clear every variable 0x40BCE0, mazes
 won = 0, drop a held item, reload `purse.gsf`, go to `ENTRY.GSF`); 5 = show the page named in a2
 (`score.gsf`, `about.gsf`; 0x420860 runs it the same way).
@@ -561,7 +562,7 @@ Requests:
 - 16: stop typing (the old label comes back); 17: as if Enter were pressed.
 - 20: **save** (0x41FB70: put the game's own scene back, write the slot with 0x41F370, park it again); success
   leaves the menu, failure shows `ERRORSAVINGGAME` and `ERRORSAVINGGAMEOK`; 25 hides them.
-- 0: leave and go back to the game; 1: leave.
+- 0: quit the game (+0x54 = 1); 1: leave the menu.
 
 **Restore menu** (`restoregame.gsf`, 0x420230; switch 0x4204F4 -> 0x4204E0): the same labels. 10-15: a slot
 with a name is loaded (0x41F6F0); if that fails, `ERRORLOADINGGAME` and `ERRORLOADINGGAMEOK` show (25 hides
@@ -601,7 +602,14 @@ x, y are the object's left and top (0x41A410 out; 0x41A340 with 5 back in). Load
 
 Saves can be made and read with `tools/gbsave.py` (`make` builds one for any scene with chosen variables and
 items; `show` prints one), and `hlvm.py run ... --save OUT.reg:SLOT` writes the save of a run's end state.
-Both write REGEDIT4 files for `regedit`. Not yet checked against the real game.
+Both write REGEDIT4 files for `regedit`. **Checked 10 December 2026:** the decoder re-encodes the reference
+pack's own two saves (bb310 "CHAMBER", wv100) byte for byte, and a `make` save for wv130 (3 tokens, the token
+pile) loaded in DOSBox-X exactly where intended; the pack's saves loaded too.
+
+To put saves into a **copy** of the Win95 image without booting Windows, run Win95's real-mode regedit in
+DOSBox-X's own shell: `imgmount c COPY.img -size 512,63,16,520 -t hdd`, `ver set 7 10` (else "Incorrect MS-DOS
+version"), then `c:\windows\regedit /L:c:\windows\system.dat /R:c:\windows\user.dat FILE.reg` (`/E OUT.reg`
+exports; a full export takes about 40 s). Boot the copy with `tools/winrun.py PACK OUT --img COPY.img`.
 
 ### HorrorLand `.gvd` video
 
