@@ -175,6 +175,8 @@ typedef struct cb_file {
     int mark;
 } cb_file;
 
+typedef struct blob { u8 *p; size_t n; } blob;
+
 typedef struct cb_script {
     const u8 *d;                /* the whole file or video block */
     size_t dn;
@@ -209,7 +211,8 @@ typedef struct cb_seg {         /* plays virtual[off .. off+total), virtual[k] =
 } cb_seg;
 
 typedef struct cb_sound {
-    struct cb_sound *next_all;
+    int dead;                   /* its object is gone: no more segments; freed once they have played */
+    struct cb_file *grave;      /* ... and the let-go file its bytes may be in (kept until then) */
     const u8 *data;
     size_t len;
     s64 rate;
@@ -229,6 +232,7 @@ typedef struct cb_sound {
 
 typedef struct cb_overlay {
     struct cb_overlay *next_all;
+    int dead, mark;             /* nothing refers to it: freed once its soundtrack has played */
     u8 *file;
     size_t size;
     cb_gvd g;
@@ -274,14 +278,18 @@ struct cb_vm {
     int nq, qcap;
     cb_overlay *player, *overlays;
     cb_obj player_obj;
-    cb_sound *sounds;
+    cb_sound **snds;            /* in the order they were made (the mix adds them up in this order) */
+    int nsnds, sndcap;
+    cb_file *grave;             /* files let go at the last load, freed at the next */
+    void (*video_free_fn)(void *ctx, struct cb_gvd *g);
+    void *video_free_ctx;
     int mgr_kind, mgr_prio, mgr_timer;
     void *mgr_client;
     jmp_buf *jb;
     char msg[1024];
     int depth;
     cb_arena arena;             /* strings */
-    void **blobs;
+    blob *blobs;
     int nblobs, blobcap;
     char line[4096];
     cb_vm_stop stop;            /* why the last run stopped */
@@ -427,14 +435,15 @@ static const char *vm_strdup(cb_vm *vm, const char *s)
     return d;
 }
 
-static void keep_blob(cb_vm *vm, void *p)
+static void keep_blob(cb_vm *vm, void *p, size_t n)
 {
     if (vm->nblobs == vm->blobcap) {
         vm->blobcap = vm->blobcap ? 2 * vm->blobcap : 64;
         vm->blobs = realloc(vm->blobs, vm->blobcap * sizeof *vm->blobs);
         if (!vm->blobs) abort();
     }
-    vm->blobs[vm->nblobs++] = p;
+    vm->blobs[vm->nblobs].p = p; vm->blobs[vm->nblobs].n = n;
+    vm->nblobs++;
 }
 
 static int truthy(val v) { return v.s ? v.s[0] != 0 : v.i != 0; }
@@ -681,6 +690,22 @@ static void scene_free(cb_scene *sc)
 
 static void mark(cb_obj *o) { if (o && o->owner) ((cb_file *)o->owner)->mark = 1; }
 
+static void snd_cut(struct cb_sound *s, double t);
+static void blk_free(cb_gsf *g);
+
+/* does a sound still use bytes in [p, p+n)? */
+static int in_use(cb_vm *vm, const u8 *p, size_t n)
+{
+    for (int i = 0; i < vm->nsnds; i++) {
+        cb_sound *s = vm->snds[i];
+        if (!s->dead && s->data >= p && s->data < p + n) return 1;
+        if (s->has_rest && s->rest_src >= p && s->rest_src < p + n) return 1;
+        for (int k = 0; k < s->nsegs; k++)
+            if (s->segs[k].src >= p && s->segs[k].src < p + n) return 1;
+    }
+    return 0;
+}
+
 /* Free the loaded files nothing refers to any more. */
 static void collect(cb_vm *vm)
 {
@@ -694,12 +719,60 @@ static void collect(cb_vm *vm)
     for (int i = 0; i < vm->carried.n; i++) mark(vm->carried.v[i]);
     mark(vm->held); mark(vm->pointer_obj);
     if (vm->mgr_kind == MGR_OBJ) mark(vm->mgr_client);
+    /* let-go files whose cut sounds have all played (a player prunes them as it mixes; cbtool never does) */
+    for (cb_file **pp = &vm->grave; *pp;) {
+        cb_file *f = *pp;
+        int used = 0;
+        for (int i = 0; i < vm->nsnds && !used; i++) used = vm->snds[i]->grave == f;
+        if (used) { pp = &f->next; continue; }
+        *pp = f->next;
+        cb_gsf_free(&f->g);
+        free(f);
+    }
     for (cb_file **pp = &vm->files; *pp;) {
         cb_file *f = *pp;
         if (f->mark) { pp = &f->next; continue; }
         *pp = f->next;
-        cb_gsf_free(&f->g);
-        free(f);
+        /* its objects are gone: their sounds stop (the DirectSound buffers go with them) */
+        for (u32 i = 0; i < f->g.nobjs; i++) {
+            cb_obj *top = f->g.objs[i];
+            if (!top) continue;
+            for (u32 k = 0; k < (top->type == CB_T_SCENE ? top->nchildren : 1); k++) {
+                cb_obj *o = top->type == CB_T_SCENE ? top->children[k] : top;
+                cb_sound *ss[2] = {o->snd, o->ovsnd};
+                for (int j = 0; j < 2; j++)
+                    if (ss[j] && !ss[j]->dead) {
+                        snd_cut(ss[j], vm->t); ss[j]->playing = 0; ss[j]->dead = 1; ss[j]->grave = f;
+                    }
+            }
+        }
+        f->next = vm->grave; vm->grave = f;
+    }
+    /* videos nothing refers to; freed once no sound plays from them */
+    for (cb_overlay *ov = vm->overlays; ov; ov = ov->next_all) ov->mark = 0;
+    if (vm->player) vm->player->mark = 1;
+    for (int k = 0; k < 2; k++)
+        if (ls[k])
+            for (int i = 0; i < ls[k]->objs.n; i++)
+                if (ls[k]->objs.v[i]->ov) ls[k]->objs.v[i]->ov->mark = 1;
+    for (int i = 0; i < vm->carried.n; i++) if (vm->carried.v[i]->ov) vm->carried.v[i]->ov->mark = 1;
+    if (vm->held && vm->held->ov) vm->held->ov->mark = 1;
+    if (vm->mgr_kind == MGR_PLAYER) ((cb_overlay *)vm->mgr_client)->mark = 1;
+    else if (vm->mgr_kind == MGR_OBJ && ((cb_obj *)vm->mgr_client)->ov) ((cb_obj *)vm->mgr_client)->ov->mark = 1;
+    for (cb_overlay **pp = &vm->overlays; *pp;) {
+        cb_overlay *ov = *pp;
+        if (!ov->mark) ov->dead = 1;
+        if (!ov->dead || (ov->audio && in_use(vm, ov->audio, ov->audio_len))) { pp = &ov->next_all; continue; }
+        *pp = ov->next_all;
+        if (vm->video_free_fn) vm->video_free_fn(vm->video_free_ctx, &ov->g);
+        cb_gvd_close(&ov->g); free(ov->file); blk_free(ov->blk); free(ov->hot.v); free(ov->audio); free(ov->astart);
+        free(ov);
+    }
+    /* sound buffers (streams' files and what their rings played) */
+    for (int i = 0; i < vm->nblobs;) {
+        if (in_use(vm, vm->blobs[i].p, vm->blobs[i].n)) { i++; continue; }
+        free(vm->blobs[i].p);
+        vm->blobs[i] = vm->blobs[--vm->nblobs];
     }
 }
 
@@ -845,7 +918,12 @@ static cb_sound *sound_new(cb_vm *vm, const u8 *data, size_t len, s64 rate, s32 
     s->gain = pow(10.0, f38 / 2000.0);
     memset(s->ring, 0x80, sizeof s->ring);
     s->seg = -1;
-    s->next_all = vm->sounds; vm->sounds = s;
+    if (vm->nsnds == vm->sndcap) {
+        vm->sndcap = vm->sndcap ? 2 * vm->sndcap : 64;
+        vm->snds = realloc(vm->snds, vm->sndcap * sizeof *vm->snds);
+        if (!vm->snds) abort();
+    }
+    vm->snds[vm->nsnds++] = s;
     return s;
 }
 
@@ -860,7 +938,7 @@ static void sound_data(cb_vm *vm, cb_obj *o, const u8 **data, size_t *len)
         char real[64];
         size_t size;
         u8 *d = vm->open(vm->ctx, CB_FILE_PCM, name, &size, real, sizeof real);
-        if (d) { keep_blob(vm, d); *data = d; *len = size; }
+        if (d) { keep_blob(vm, d, size); *data = d; *len = size; }
         else say(vm, "sound %s %s not found", nm(o->name), name);
     } else if (!o->data.p) {
         say(vm, "sound %s has no data (flags 4, not linked)", nm(o->name));
@@ -923,7 +1001,7 @@ static u8 *stream_output(cb_vm *vm, const u8 *data, size_t len, u8 *ring, s64 ra
 #undef FILL
     if (*once_at < 0) { free(out.p); vm_err(vm, "TypeError: a stream that never ends"); }
     if (!out.p) sb_add(&out, "", 0);
-    keep_blob(vm, out.p);
+    keep_blob(vm, out.p, out.n);
     *outlen = out.n;
     return (u8 *)out.p;
 }
@@ -2088,6 +2166,12 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
             o->ref.p = ref; o->ref.n = (u32)len + 1;
             if (o->snd) {
                 cb_sound *s = o->snd;
+                for (int i = 0; i < vm->nsnds; i++)     /* hlvm makes a new Sound: last in the list */
+                    if (vm->snds[i] == s) {
+                        memmove(vm->snds + i, vm->snds + i + 1, (vm->nsnds - i - 1) * sizeof *vm->snds);
+                        vm->snds[vm->nsnds - 1] = s;
+                        break;
+                    }
                 snd_cut(s, vm->t);
                 const u8 *d; size_t dn;
                 sound_data(vm, o, &d, &dn);
@@ -2166,6 +2250,9 @@ static void load(cb_vm *vm, const char *name, int scroll)
     vm->scene = has_ext(name, ".gvd") ? scene_video(name) : scene_new(vm, name, scroll);
     if (old == vm->view) vm->view = NULL;
     scene_free(old);
+    if (vm->player && vm->player_obj.ovsnd && !vm->player_obj.ovsnd->dead) {
+        snd_cut(vm->player_obj.ovsnd, vm->t); vm->player_obj.ovsnd->dead = 1;
+    }
     vm->player = NULL;
     say(vm, "scene %s scroll %d", vm->scene->name, vm->scene->scroll);
     purse_load(vm);
@@ -2242,14 +2329,111 @@ void cb_vm_free(cb_vm *vm)
     for (cb_file *f = vm->files, *nx; f; f = nx) { nx = f->next; cb_gsf_free(&f->g); free(f); }
     for (cb_overlay *o = vm->overlays, *nx; o; o = nx) {
         nx = o->next_all;
+        if (vm->video_free_fn) vm->video_free_fn(vm->video_free_ctx, &o->g);
         cb_gvd_close(&o->g); free(o->file); blk_free(o->blk); free(o->hot.v); free(o->audio); free(o->astart); free(o);
     }
-    for (cb_sound *s = vm->sounds, *nx; s; s = nx) { nx = s->next_all; free(s->segs); free(s); }
-    for (int i = 0; i < vm->nblobs; i++) free(vm->blobs[i]);
+    for (cb_file *f = vm->grave, *nx; f; f = nx) { nx = f->next; cb_gsf_free(&f->g); free(f); }
+    for (int i = 0; i < vm->nsnds; i++) { free(vm->snds[i]->segs); free(vm->snds[i]); }
+    free(vm->snds);
+    for (int i = 0; i < vm->nblobs; i++) free(vm->blobs[i].p);
     free(vm->blobs); free(vm->queue); free(vm->carried.v);
     vmap_free(&vm->bits); vmap_free(&vm->ints);
     cb_arena_free(&vm->arena);
     free(vm);
+}
+
+/* --- the mix (hlvm.mix): 8-bit samples centred on 0x80, scaled by volume, summed ---------------------------- */
+
+void cb_vm_mix(cb_vm *vm, s64 i0, int n, int rate, double until, float *acc)
+{
+    s64 iend = i0 + n;
+    for (int si = 0; si < vm->nsnds; si++) {
+        cb_sound *snd = vm->snds[si];
+        for (int g = 0; g < snd->nsegs; g++) {
+            const cb_seg *s = &snd->segs[g];
+            s64 L = s->loop ? (s64)s->srclen : s->total;
+            if (L <= 0 || !s->srclen) continue;
+            double frm = s->has_from ? s->from : s->t0;
+            double end = s->has_cut ? s->cut : until;
+            if (end > until) end = until;
+            if (!s->loop) {
+                double e2 = s->t0 + (double)(L * 1000) / s->rate;
+                if (e2 < end) end = e2;
+            }
+            s64 a = (s64)(frm * rate / 1000), b = (s64)(end * rate / 1000);
+            if (a < 0) a = 0;
+            if (a < i0) a = i0;
+            if (b > iend) b = iend;
+            double step = s->rate / rate;
+            for (s64 i = a; i < b; i++) {
+                s64 k = (s64)(((double)i - s->t0 * rate / 1000) * step);
+                if (s->loop) { k %= L; if (k < 0) k += L; }
+                else if (k >= L) break;
+                if (k < 0) continue;
+                u8 v = s->src[(s->off + (size_t)k) % s->srclen];
+                float *q = &acc[i - i0];
+                *q = (float)((double)*q + (v - 128) * s->gain);
+            }
+        }
+    }
+}
+
+int cb_mix_out(const float *acc, int n, double headroom, s16 *out)
+{
+    double g = 256 * pow(10.0, -headroom / 20), full = 32767.0, knee = 0.8 * full;
+    int over = 0;
+    for (int i = 0; i < n; i++) {
+        double v = acc[i] * g;
+        if (fabs(v) > 32767) over++;
+        if (headroom) {
+            double a = fabs(v);
+            if (a > knee) {
+                double y = knee + (full - knee) * tanh((a - knee) / (full - knee));
+                v = v > 0 ? y : -y;
+            }
+            out[i] = (s16)(s64)v;
+        } else {
+            s64 k = (s64)v;
+            out[i] = (s16)(k < -32768 ? -32768 : k > 32767 ? 32767 : k);
+        }
+    }
+    return over;
+}
+
+void cb_vm_mixed(cb_vm *vm, double t)
+{
+    for (int si = 0; si < vm->nsnds;) {
+        cb_sound *snd = vm->snds[si];
+        for (int g = 0; g < snd->nsegs;) {
+            cb_seg *s = &snd->segs[g];
+            int open = g == snd->seg;
+            double end = s->has_cut ? s->cut : 1e300;
+            if (!s->loop) {
+                s64 L = s->total;
+                double e2 = s->t0 + (double)(L * 1000) / s->rate;
+                if (e2 < end) end = e2;
+            }
+            if (end <= t && !open) {
+                memmove(s, s + 1, (snd->nsegs - g - 1) * sizeof *s);
+                snd->nsegs--;
+                if (snd->seg > g) snd->seg--;
+            } else {
+                g++;
+            }
+        }
+        if (snd->dead && !snd->nsegs) {
+            free(snd->segs); free(snd);
+            memmove(vm->snds + si, vm->snds + si + 1, (vm->nsnds - si - 1) * sizeof *vm->snds);
+            vm->nsnds--;
+        } else {
+            si++;
+        }
+    }
+}
+
+void cb_vm_set_video_free(cb_vm *vm, void (*fn)(void *ctx, struct cb_gvd *g), void *ctx)
+{
+    vm->video_free_fn = fn; vm->video_free_ctx = ctx;
 }
 
 void cb_vm_set_log(cb_vm *vm, void (*fn)(void *, const char *), void *ctx) { vm->log_fn = fn; vm->log_ctx = ctx; }

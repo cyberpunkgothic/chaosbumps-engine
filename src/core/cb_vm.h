@@ -79,6 +79,17 @@ int cb_vm_overlay(const cb_vm *vm, const struct cb_obj *o, struct cb_gvd **g, s6
 int cb_vm_screen_x(cb_vm *vm, const struct cb_obj *o);
 void cb_vm_scroll_by(cb_vm *vm, int dx);                  /* the player's edge scrolling */
 
+/* The sound of the run, as hlvm --wav mixes it: output samples [i0, i0 + n) at `rate` (sample i = time
+ * i * 1000 / rate ms, nothing after `until`) added into acc. */
+void cb_vm_mix(cb_vm *vm, s64 i0, int n, int rate, double until, float *acc);
+/* To 16 bits: `headroom` dB below the original and a soft limiter (our choice, 6 dB), or 0 = the original's
+ * hard clipping.  Returns how many samples were over full scale. */
+int cb_mix_out(const float *acc, int n, double headroom, s16 *out);
+/* The mix has reached t (ms): sound before then can go (a player calls this; without it every sound is kept). */
+void cb_vm_mixed(cb_vm *vm, double t);
+/* Told before a video is freed (a player drops its decoder). */
+void cb_vm_set_video_free(cb_vm *vm, void (*fn)(void *ctx, struct cb_gvd *g), void *ctx);
+
 u32 cb_hash(const char *s);                     /* gb.exe 0x41B2D0 */
 
 #endif

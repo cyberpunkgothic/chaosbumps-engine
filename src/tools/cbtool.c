@@ -13,6 +13,7 @@
  *              [--event NAME|0xHASH@MS] [--click X,Y@MS] [--move X,Y@MS] [--down X,Y@MS] [--up X,Y@MS]
  *                                               run a scene with the script VM; prints the same log as
  *                                               tools/hlvm.py run
+ *              [--wav OUT.wav [--headroom DB]] ... the run's sound, as hlvm mixes it (6 dB headroom default)
  *              [--follow]                      ... or as the player: through gotos and their transitions
  *   cbtool smoke GSFDIR [FILE...] [--list]      start every scene and run 10 s (as hlvm.py smoke)
  *   cbtool vrgb FILE.gvd OUT.rgb [FIRST [LAST]] every frame's picture as raw rgb24 in the video's frame size
@@ -256,6 +257,30 @@ static int parse_xy(const char *s, int *x, int *y, double *ms)
     return sscanf(s, "%d,%d", x, y) == 2;
 }
 
+/* the run's sound as hlvm --wav writes it: 16-bit mono at 22050 Hz, 0 .. the end time */
+static int write_mix(cb_vm *vm, const char *path, double headroom)
+{
+    cb_vm_view v;
+    cb_vm_view_info(vm, &v);
+    const int rate = 22050;
+    int n = (int)(v.t * rate / 1000) + 1;
+    float *acc = calloc(n, sizeof *acc);
+    s16 *pcm = malloc(n * sizeof *pcm);
+    cb_vm_mix(vm, 0, n, rate, v.t, acc);
+    int over = cb_mix_out(acc, n, headroom, pcm);
+    FILE *f = fopen(path, "wb");
+    if (!f) { fprintf(stderr, "can't write %s\n", path); free(acc); free(pcm); return 1; }
+    u32 data = (u32)n * 2, h[11];
+    memcpy(&h[0], "RIFF", 4); h[1] = 36 + data; memcpy(&h[2], "WAVE", 4); memcpy(&h[3], "fmt ", 4);
+    h[4] = 16; h[5] = 1 | 1 << 16; h[6] = rate; h[7] = rate * 2; h[8] = 2 | 16 << 16;
+    memcpy(&h[9], "data", 4); h[10] = data;
+    fwrite(h, 4, 11, f); fwrite(pcm, 2, n, f); fclose(f);
+    printf("sound mix %.2f s, %g dB headroom, %d samples %s -> %s\n", v.t / 1000, headroom, over,
+           headroom ? "soft-limited" : "clipped", path);
+    free(acc); free(pcm);
+    return 0;
+}
+
 static int vm_run(int argc, char **argv)
 {
     dirs d;
@@ -263,7 +288,8 @@ static int vm_run(int argc, char **argv)
     sibling(argv[2], "gvd", d.gvd, sizeof d.gvd);
     sibling(argv[2], "pcm", d.pcm, sizeof d.pcm);
     int scroll = 0, follow = 0;
-    double ms = 0, fps = 30;
+    double ms = 0, fps = 30, headroom = 6;
+    const char *wav = NULL;
     cb_vm_input *in = calloc(argc, sizeof *in);
     int nin = 0;
     for (int i = 4; i + 1 < argc + 1; i++) {
@@ -274,6 +300,8 @@ static int vm_run(int argc, char **argv)
         if (!strcmp(o, "--scroll")) scroll = atoi(v);
         else if (!strcmp(o, "--ms")) ms = atof(v);
         else if (!strcmp(o, "--fps")) fps = atof(v);
+        else if (!strcmp(o, "--wav")) wav = v;
+        else if (!strcmp(o, "--headroom")) headroom = atof(v);
         else if (!strcmp(o, "--gvd")) snprintf(d.gvd, sizeof d.gvd, "%s", v);
         else if (!strcmp(o, "--pcm")) snprintf(d.pcm, sizeof d.pcm, "%s", v);
         else if (!strcmp(o, "--event") || !strcmp(o, "--click")) {
@@ -303,10 +331,14 @@ static int vm_run(int argc, char **argv)
         r = cb_vm_start(vm, argv[3], scroll);
         cb_vm_view v;
         cb_vm_view_info(vm, &v);
-        double end = v.t + ms;
+        double end = v.t + ms, shell_t = -1;
         while (r == CB_VM_OK || (r == CB_VM_STOP && cb_vm_stop_info(vm)->kind == CB_STOP_SHELL)) {
             cb_vm_view_info(vm, &v);
             if (v.t >= end) break;
+            if (r == CB_VM_STOP) {                  /* a shell request asked again at once (ms210's game): stop */
+                if (v.t == shell_t) break;
+                shell_t = v.t;
+            }
             r = cb_vm_step(vm);
         }
     } else {
@@ -317,6 +349,7 @@ static int vm_run(int argc, char **argv)
     if (r == CB_VM_ERROR) { printf("ERROR %s\n", cb_vm_error(vm)); }
     else {
         static char hidden[65536];
+        if (wav) write_mix(vm, wav, headroom);
         cb_vm_hidden(vm, hidden, sizeof hidden);
         printf("hidden at end: %s\n", hidden);
     }

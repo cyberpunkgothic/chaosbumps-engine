@@ -520,7 +520,7 @@ current block script (0x4108A0), during the one pass it lives. In the scene's sc
   - A video that ends by itself only kills the timer (0x41D277), so streams can start again; stopping it
     (0x41D350, op 07) also frees the slot.
   - In the shipped scenes the clash is avoided by hand: only bb300 has both an overlay (tracy1) and a stream,
-    and the handler that plays Luke's stream (`#1B1018E6`) stops the Tracy overlay first. wv500 / wv600 start
+    and the handler that plays Luke's stream (`#1B1018E6`) stops the tennis zombie's overlay (`tracy1`) first. wv500 / wv600 start
     their music streams (Mdc07 / Mdc05) at start-up and stop them before leaving; the transition videos that
     end coffin and vk700 come after the scene, when its objects are gone.
 
@@ -528,11 +528,15 @@ current block script (0x4108A0), during the one pass it lives. In the scene's sc
 0x80, scaled by volume and summed, as DirectSound did. The original then clipped (wv100's loudest moment is
 1.3 dB over full scale). **Our choice** (10 December 2026): mix 6 dB lower and soft-limit anything still over
 (straight up to 80 % of full scale, then a tanh bend), so nothing hard-clips; `--headroom 0` gives the
-original's hard clipping. The C engine's mixer should do the same.
+original's hard clipping. The C engine's mixer does the same (`cb_vm_mix` / `cb_mix_out`): `cbtool run ...
+--wav OUT.wav [--headroom DB]` writes the same WAV, sample for sample, as `hlvm.py run ... --wav` on all 258
+scenes (10 s and 60 s runs). The player mixes up to the interpreter's time after every frame and queues it
+for the sound device (SDL3 stream, 16-bit mono 22050 Hz, 50 ms of slack after a gap, the queue dropped if it
+gets 0.3 s behind); `--raw OUT.s16` copies what it sends.
 
 **The C scene runner** (`src/core/cb_vm.c`, 10 December 2026) is a line-for-line port of `hlvm.py`: the same
 model, the same order of events and the same log lines, so `cbtool run GSFDIR SCENE.gsf ...` (same options
-as `hlvm.py run` except `--trace`, `--shot`, `--wav` and `--save`) can be diffed against it. Values keep
+as `hlvm.py run` except `--trace`, `--shot` and `--save`) can be diffed against it. Values keep
 Python's behaviour: 64-bit numbers (constants raw u32, results s32), strings as a second kind of value, and
 the Python errors as VM errors (a string in arithmetic, a position outside s16, a stream that never ends).
 Checked on all 258 scenes, identical logs each time: 10 s and 60 s runs; a 12 s run with pointer moves,
@@ -540,8 +544,14 @@ clicks, a drag and the purse opening and closing; a 48-click grid over the scree
 47 fps; dc850r1's choice clicks and wolfrun's dodge game (hot-spot polygons); `smoke --list` (identical
 output, 0.9 s against 46 s). Not covered by the diff: taking items out of the purse and putting them back
 (no scene gives an item without a longer chain of clicks). Loaded scene files are freed once nothing refers
-to them (carried objects, the purse and the sound timer's client keep theirs); videos and sound buffers are
-kept until the VM is freed, for now.
+to them (carried objects, the purse and the sound timer's client keep theirs). When a load lets a file go its
+objects' sounds and soundtracks stop at that moment (assumed: gb.exe's DirectSound buffers should go with
+their objects, not yet checked in the disassembly; `hlvm.py` keeps them, but in a single-scene run nothing is let go, so the diffs are unaffected); the file is
+freed at the next load. Videos nothing refers to, and sound buffers (stream files, what the rings played),
+are freed once no sound segment still plays from them; a player calls `cb_vm_mixed` as it mixes so that
+played segments can go. The player is told before a video is freed (it drops the decoder). Until the shell is written, a shell
+request asked again with no time passing (ms210 asks for its mini-game, `scene op [4, ...]`, every frame)
+halts the player and ends a `cbtool run --follow`, instead of looping at 0 ms.
 
 Screen size globals (static start-up 0x40EDE0, never written again): 0x444AC4/0x444AC8 = 640 x 480 (screen,
 used by triggers and overlay clipping), 0x444ACC/0x444AD0 = 640 x 348 (scene view).

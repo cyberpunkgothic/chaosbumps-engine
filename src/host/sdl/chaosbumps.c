@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 /* The ChaosBumps player (SDL3).  Runs the game's scenes with their scripts and videos, over the game's own
- * archives.  Not yet: sound, clicks and the purse, menus and saves.
+ * archives, videos, and sound.  Not yet: clicks and the purse, menus and saves.
  *
  *   chaosbumps DATADIR [SCENE.gsf|VIDEO.gvd [SCROLL]]
  *
@@ -9,9 +9,10 @@
  * entry.gsf (the intro).  Keys: Space skips a video (where the game allows it), the pointer at a screen edge
  * (or Left / Right) pans, PageUp / PageDown go to the previous / next scene, F9 switches between full colour
  * and the original's 256-colour look for videos, F11 or Alt+Enter toggle full screen, Escape quits.  The
- * scenes run at a fixed 30 fps on the interpreter's clock (doc/formats.md, the frame-rate decision).
+ * scenes run at a fixed 30 fps on the interpreter's clock (doc/formats.md, the frame-rate decision).  Sound
+ * is mixed as the original's DirectSound did, 6 dB quieter with a soft limiter (the headroom decision).
  * For tests: --click X,Y@MS clicks there at that interpreter time (repeatable); --256 starts in the
- * 256-colour look. */
+ * 256-colour look; --raw OUT.s16 copies the sound sent to the device (16-bit mono 22050 Hz, no header). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <stdio.h>
@@ -29,6 +30,8 @@
 #define W CB_SCREEN_W
 #define H CB_SCREEN_H
 #define NCACHE 8
+#define RATE 22050
+#define HEADROOM 6.0
 
 typedef struct vslot {
     cb_gvd *g;
@@ -60,6 +63,13 @@ typedef struct app {
     char status[160];
     cb_vm_input clicks[32];
     int nclicks, next_click;
+    double shell_t;             /* time of the last shell request (the shell isn't done yet) */
+    SDL_AudioStream *audio;     /* NULL: no sound device (the mix still runs, so sounds are let go) */
+    s64 mixed;                  /* the next output sample to mix */
+    float *acc;
+    s16 *pcm;
+    int bufcap;
+    FILE *raw;                  /* --raw: a copy of what goes to the device (tests) */
 } app;
 
 /* --- the game's files ------------------------------------------------------------------------------------- */
@@ -131,6 +141,14 @@ static cb_vdec *decoder(app *a, cb_gvd *g)
     if (s->d) cb_vdec_free(s->d);
     s->g = g; s->d = cb_vdec_new(g); s->used = a->uses;
     return s->d;
+}
+
+/* the interpreter is freeing a video: drop its decoder */
+static void video_freed(void *ctx, cb_gvd *g)
+{
+    app *a = ctx;
+    for (int i = 0; i < NCACHE; i++)
+        if (a->cache[i].g == g) { cb_vdec_free(a->cache[i].d); a->cache[i].d = NULL; a->cache[i].g = NULL; }
 }
 
 /* the 256-colour look: video colours to the nearest colour of the screen palette */
@@ -297,6 +315,42 @@ static void pace(app *a, double vm_t)
     if (target > now) SDL_DelayNS(target - now);
 }
 
+/* --- sound: everything up to the interpreter's time goes to the device -------------------------------------- */
+
+static void mix_to(app *a, double vm_t)
+{
+    s64 target = (s64)(vm_t * RATE / 1000);
+    if (target < a->mixed) a->mixed = target;              /* the clock started again (a new scene chain) */
+    if (target - a->mixed > RATE) a->mixed = target - RATE; /* a long stall: no more than a second of catch-up */
+    int n = (int)(target - a->mixed);
+    if (n > 0) {
+        if (n > a->bufcap) {
+            a->bufcap = n;
+            a->acc = realloc(a->acc, n * sizeof *a->acc);
+            a->pcm = realloc(a->pcm, n * sizeof *a->pcm);
+            if (!a->acc || !a->pcm) abort();
+        }
+        memset(a->acc, 0, n * sizeof *a->acc);
+        cb_vm_mix(a->vm, a->mixed, n, RATE, vm_t, a->acc);
+        cb_mix_out(a->acc, n, HEADROOM, a->pcm);
+        if (a->audio) {
+            int queued = SDL_GetAudioStreamQueued(a->audio);
+            if (queued > RATE * 2 * 3 / 10) {                /* 0.3 s behind: start afresh */
+                SDL_ClearAudioStream(a->audio);
+                queued = 0;
+            }
+            if (queued == 0) {                              /* ran dry (or the start): a little slack first */
+                static const s16 quiet[RATE / 20] = {0};
+                SDL_PutAudioStreamData(a->audio, quiet, sizeof quiet);
+            }
+            SDL_PutAudioStreamData(a->audio, a->pcm, n * (int)sizeof *a->pcm);
+        }
+        if (a->raw) { fwrite(a->pcm, 2, n, a->raw); fflush(a->raw); }
+        a->mixed = target;
+    }
+    cb_vm_mixed(a->vm, (double)a->mixed * 1000 / RATE);
+}
+
 /* after every frame the interpreter draws (pans and purse slides included) */
 static void on_frame(cb_vm *vm, void *ctx)
 {
@@ -306,6 +360,7 @@ static void on_frame(cb_vm *vm, void *ctx)
     present(a);
     cb_vm_view v;
     cb_vm_view_info(vm, &v);
+    mix_to(a, v.t);
     pace(a, v.t);
 }
 
@@ -321,6 +376,12 @@ static void result(app *a, int r)
         const cb_vm_stop *s = cb_vm_stop_info(a->vm);
         snprintf(a->status, sizeof a->status, " - %s (not handled yet)", cb_vm_stop_text(a->vm));
         a->halted = s->kind == CB_STOP_VIDEO_END || s->kind == CB_STOP_STOP;
+        if (s->kind == CB_STOP_SHELL) {             /* asked again with no time passing (ms210's game): wait */
+            cb_vm_view v;
+            cb_vm_view_info(a->vm, &v);
+            if (v.t == a->shell_t) a->halted = 1;
+            a->shell_t = v.t;
+        }
     }
 }
 
@@ -341,6 +402,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        SDL_AudioSpec spec = {SDL_AUDIO_S16, 1, RATE};
+        a.audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+        if (a.audio) SDL_ResumeAudioStreamDevice(a.audio);
+    }
+    if (!a.audio) SDL_Log("no sound: %s", SDL_GetError());
     if (!SDL_CreateWindowAndRenderer("ChaosBumps Engine", W * 2, H * 2, SDL_WINDOW_RESIZABLE, &a.win, &a.ren)) {
         fprintf(stderr, "window: %s\n", SDL_GetError());
         return 1;
@@ -353,12 +420,14 @@ int main(int argc, char **argv)
     a.vm = cb_vm_new(open_file, &a, FPS);
     cb_vm_set_log(a.vm, log_line, NULL);
     cb_vm_set_on_frame(a.vm, on_frame, &a);
+    cb_vm_set_video_free(a.vm, video_freed, &a);
     cb_vm_set_follow(a.vm, 1);
     int pos = 0;
     const char *first = "entry.gsf";
     int scroll = 0;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--256")) a.colour256 = 1;
+        else if (!strcmp(argv[i], "--raw") && i + 1 < argc) a.raw = fopen(argv[++i], "wb");
         else if (!strcmp(argv[i], "--click") && i + 1 < argc && a.nclicks < 32) {
             cb_vm_input *e = &a.clicks[a.nclicks++];
             const char *at = strchr(argv[++i], '@');
@@ -371,6 +440,7 @@ int main(int argc, char **argv)
     for (int s = 0; s < a.nscenes; s++)
         if (!SDL_strcasecmp(a.scenes[s], first)) a.cur = s;
     a.want_scene = -1;
+    a.shell_t = -1;
     a.real0 = SDL_GetTicksNS();
     result(&a, cb_vm_start(a.vm, first, scroll));
 
@@ -400,8 +470,12 @@ int main(int argc, char **argv)
         if (d) cb_vm_scroll_by(a.vm, d);
         result(&a, cb_vm_step(a.vm));
     }
+    if (a.audio) SDL_DestroyAudioStream(a.audio);
     cb_vm_free(a.vm);
     for (int i = 0; i < NCACHE; i++) cb_vdec_free(a.cache[i].d);
+    free(a.acc);
+    free(a.pcm);
+    if (a.raw) fclose(a.raw);
     free(a.lut);
     free(a.screen);
     for (int k = 0; k < a.narc; k++) cb_fsh2_close(&a.arc[k]);
