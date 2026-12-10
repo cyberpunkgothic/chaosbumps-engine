@@ -419,11 +419,18 @@ class VM:
 
     def hit_scene(self, x, y):
         """0x4051D0: the last object in draw order that is hit; skips the held object and objects with flags
-        2 (hidden) or 0x4000 (not clickable).  (Near the top/bottom edges only flag-0x1000 objects count; that
-        band is not modelled.)"""
+        2 (hidden) or 0x4000 (not clickable).  In the strips above and below the scene picture only flag-0x1000
+        objects (inventory items) count.  Points are screen coordinates."""
+        # list +0x10 = 480, +0x20 = the scene picture's height (loader 0x4055EA reads width, height into
+        # +0x1C / +0x20): inside the picture iff half <= y <= height + half.  A video scene has no picture
+        # (height 0), so only row 240 is "inside": there only flag-0x1000 objects can be hit, and clicks
+        # fall through to the video's hot spots
+        pic_h = self.scene.pic.get('h') or 0
+        half = (SCREEN_H - pic_h) >> 1
+        edge = y < half or y > pic_h + half
         found = None
         for o in self.scene.objs:
-            if o is self.held or o['flags'] & 0x4002:
+            if o is self.held or o['flags'] & 0x4002 or (edge and not o['flags'] & 0x1000):
                 continue
             if self.hit(o, x, y):
                 found = o

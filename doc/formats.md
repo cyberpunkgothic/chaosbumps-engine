@@ -310,7 +310,9 @@ timing comes from the data.
 **Clicks and hit tests.** A click (0x410900) takes the pointer relative to the view (game +0x60 / +0x64) and
 asks the scene list (0x4051D0): the **last** object in draw order whose vfunc 0x2C says hit, skipping the
 held object and objects with flags 2 (hidden) or **0x4000 (not clickable)**; near the edges of the view (a
-band worked out from two fields of the list, not yet decoded) only objects with flag 0x1000 count. If no scene
+strips above and below the scene picture: list +0x10 = screen height 480, +0x20 = picture height read by the
+loader at 0x4055EA; inside iff `(480 - h) / 2 <= y <= h + (480 - h) / 2`) only objects with flag 0x1000
+(inventory items) count. In a video scene (no picture, h = 0) that is everywhere but row 240. If no scene
 object is hit and a full-screen video plays, its current hot spots are asked (0x41CAC0: again the last one
 hit). Then as before: `held_name` / `name`, or `held_BACKGROUND` / `BACKGROUND`. Hover (0x41155C) uses the
 same two steps but only counts an object with flag 0x100; a scene object without it hides the video's hot
@@ -351,12 +353,19 @@ current block script (0x4108A0), during the one pass it lives. In the scene's sc
   posts `#2794E2CC`, whose handler pauses the video and grabs the hand. The `#5449434B` animation tick counts
   60 ticks (~4 s); a click on hot spot `#73D8DEE8` resumes straight on, `#68A5100F` sets the seek target 530
   (also the default when nothing is clicked in time), which the frame 369 script performs.
-- **Quirk (predicted from the code, to check in DOSBox-X):** the two glow sprites (`#63F64CD2/3`) are scene
-  objects drawn over the hot spots and have no handler, so a click on their opaque pixels hits them and does
-  nothing; only the parts of the hot spots outside the glows work.
-- `hlvm.py run ... dc850r1.gsf --click X,Y@MS` reproduces this; `build/preview/dc850r1_frame362_hotspots.png`
-  shows the paused frame, the glows and the hot-spot polygons (green = a click that reaches `#68A5100F`, red =
-  one taken by the glow). The video is placed centred in the 640 x 348 view (an assumption; the outlines fit).
+- The two glow sprites (`#63F64CD2/3`, shown by the frame 363 script, hidden by frame 365's, so they stay up
+  for the whole pause: blocks load as frames are shown, 0x41CED2 in 0x41CBB0) lie over 46-55 % of each hot
+  spot and have no handler, but they never take the click: a video scene has no scene picture (height 0), so
+  the 0x4051D0 band leaves only row 240 "inside the picture", and everywhere else only flag-0x1000 objects can
+  be hit. The click falls through to the hot spot, so clicking the glowing pocket works, as the user remembers
+  from the original. (A first reading missed this and predicted the glows would swallow clicks.)
+- Coordinates: object and hot-spot positions, and the click point, are **screen** coordinates (640 x 480;
+  the 0x4051D0 band is `(480 - picture height) / 2` above and below the picture). A full-screen 320 x 172
+  video is shown doubled, centred at y 68. `build/preview/dc850r1_frame362_hotspots.png`: the paused frame
+  alone (left) and with the glows and hot-spot outlines (right); the glows sit on the pockets. (A first
+  version drew sprites and hot spots in picture coordinates, 66 px too low.)
+- `hlvm.py run ... dc850r1.gsf --click X,Y@MS` runs the choice; clicks at (405, 162) and at (401, 215), on
+  the glow, both reach `#68A5100F`.
 
 **Sounds at run time.** Both kinds sit on a DirectSound buffer at +0x2C, created with pan and volume control
 (flags 0xC2); `+0x38` goes to SetVolume (gain = 10^(v / 2000)); nothing calls SetPan. Flag byte +0x30: 1 = loop,
