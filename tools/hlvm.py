@@ -1539,13 +1539,18 @@ def draw_overlay(vm, o, im):
         im.paste(sp.convert('RGB'), (vm.screen_x(o) + o['rect'][0] + l, o['y'] + o['rect'][1] + t - pic_y), m)
         return
     xo, x = c['extra']
-    if not x:
-        return
-    (l, t, r, b), m = gvd.matte(gvd.buf(ov.d, c)[xo:xo + x])
+    if not x and ov.g['flags'] & 1:
+        return                                          # 0x41CF42: a file with mattes, none this frame
     fr = video_frame(ov.path, i)
-    # 0x41DA7B: doubled when header flag 4 is set, or (when asked) the video is at most 320 wide
-    scale = 2 if ov.g['flags'] & 4 or ov.g['w'] <= 320 else 1
+    # 0x41DA7B: an overlay (opened with 0, 0x409625) is doubled only when header flag 4 is set, never when
+    # BI_RLE8 (the full-screen player passes 1: also when at most 320 wide)
+    rle8 = ov.g['fourcc'][:1] == b'\x01'
+    scale = 2 if ov.g['flags'] & 4 and not rle8 else 1
     fr = fr.resize((fr.width * scale, fr.height * scale), Image.NEAREST)
+    if x:
+        (l, t, r, b), m = gvd.matte(gvd.buf(ov.d, c)[xo:xo + x])
+    else:                                               # no matte at all: the whole frame (0x402500 -> 0x4023E0)
+        l, t, r, b = 0, 0, fr.width, fr.height; m = b'\1' * (r * b)
     mask = Image.frombytes('L', (r - l, b - t), bytes(255 * v for v in m))
     pic_y = (SCREEN_H - vm.scene.pic['h']) // 2        # the scene picture is centred (y 66 for 348 rows)
     im.paste(fr.crop((l, t, r, b)), (vm.screen_x(o) + o['rect'][0] + l, o['y'] + o['rect'][1] + t - pic_y), mask)

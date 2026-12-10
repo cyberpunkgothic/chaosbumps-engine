@@ -1,13 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
-/* The ChaosBumps player (SDL3).  First stage: a scene viewer over the game's own archives.
+/* The ChaosBumps player (SDL3).  Runs the game's scenes with their scripts and videos, over the game's own
+ * archives.  Not yet: sound, clicks and the purse, menus and saves.
  *
- *   chaosbumps DATADIR [SCENE.gsf [SCROLL]]
+ *   chaosbumps DATADIR [SCENE.gsf|VIDEO.gvd [SCROLL]]
  *
- * DATADIR holds the game's disk1.cfs / disk2.cfs (the CD's DATA folder).  Keys: Left / Right (or the
- * pointer at a screen edge) pan 8 px a frame, PageUp / PageDown go to the previous / next scene, F11 or
- * Alt+Enter toggle full screen, Escape quits.  The loop runs at a fixed 30 fps (doc/formats.md, the frame-rate
- * decision). */
+ * DATADIR holds the game's disk1.cfs / disk2.cfs (the CD's DATA folder); without a scene the game starts at
+ * entry.gsf (the intro).  Keys: Space skips a video (where the game allows it), the pointer at a screen edge
+ * (or Left / Right) pans, PageUp / PageDown go to the previous / next scene, F9 switches between full colour
+ * and the original's 256-colour look for videos, F11 or Alt+Enter toggle full screen, Escape quits.  The
+ * scenes run at a fixed 30 fps on the interpreter's clock (doc/formats.md, the frame-rate decision).
+ * For tests: --click X,Y@MS clicks there at that interpreter time (repeatable); --256 starts in the
+ * 256-colour look. */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <stdio.h>
@@ -17,23 +21,48 @@
 #include "cb_fsh2.h"
 #include "cb_gsf.h"
 #include "cb_view.h"
+#include "cb_vm.h"
+#include "cb_video.h"
 
 #define FPS 30
 #define PAN 8
+#define W CB_SCREEN_W
+#define H CB_SCREEN_H
+#define NCACHE 8
 
-typedef struct game {
+typedef struct vslot {
+    cb_gvd *g;
+    cb_vdec *d;
+    Uint64 used;
+} vslot;
+
+typedef struct app {
     cb_fsh2 arc[4];
     int narc;
-    /* scene names, from every archive */
-    const cb_fsh2_entry **scenes;
-    int *scene_arc;
+    const char **scenes;        /* .gsf names, for PageUp / PageDown */
     int nscenes, cur;
-    cb_gsf gsf;
-    cb_obj *sc;
-    int scroll, loaded;
-    u8 *view;
-    u32 *rgba;
-} game;
+    cb_vm *vm;
+    SDL_Window *win;
+    SDL_Renderer *ren;
+    SDL_Texture *tex;
+    u32 *screen;
+    u32 pal[256];
+    vslot cache[NCACHE];
+    Uint64 uses;
+    int colour256;
+    u32 lut_pal[256];
+    int lut_ok;
+    u8 *lut;                    /* 15-bit colour -> palette index */
+    Uint64 real0;
+    double vm0;
+    int quit, halted, want_scene, want_scroll, fullscreen_toggle;
+    int row0, row1;             /* screen rows the scene draws in */
+    char status[160];
+    cb_vm_input clicks[32];
+    int nclicks, next_click;
+} app;
+
+/* --- the game's files ------------------------------------------------------------------------------------- */
 
 static int has_ext(const char *n, const char *ext)
 {
@@ -41,92 +70,258 @@ static int has_ext(const char *n, const char *ext)
     return a >= b && !SDL_strcasecmp(n + a - b, ext);
 }
 
-static int open_data(game *g, const char *dir)
+static const cb_fsh2_entry *find_file(app *a, const char *name, int *arc)
+{
+    for (int k = 0; k < a->narc; k++) {
+        const cb_fsh2_entry *e = cb_fsh2_find(&a->arc[k], name);
+        if (e) { *arc = k; return e; }
+    }
+    return NULL;
+}
+
+static u8 *open_file(void *ctx, int kind, const char *name, size_t *size, char *real, size_t realsz)
+{
+    (void)kind;
+    app *a = ctx;
+    int k;
+    const cb_fsh2_entry *e = find_file(a, name, &k);
+    if (!e) return NULL;
+    snprintf(real, realsz, "%s", e->name);
+    return cb_fsh2_read(&a->arc[k], e, size);
+}
+
+static int name_cmp(const void *x, const void *y) { return SDL_strcasecmp(*(char *const *)x, *(char *const *)y); }
+
+static int open_data(app *a, const char *dir)
 {
     for (int k = 1; k <= 4; k++) {
         char p[1024];
         snprintf(p, sizeof p, "%s/disk%d.cfs", dir, k);
-        if (!cb_fsh2_open(&g->arc[g->narc], p))
-            g->narc++;
+        if (!cb_fsh2_open(&a->arc[a->narc], p)) a->narc++;
     }
-    if (!g->narc)
-        return -1;
+    if (!a->narc) return -1;
     int cap = 0;
-    for (int a = 0; a < g->narc; a++)
-        cap += (int)g->arc[a].count;
-    g->scenes = calloc(cap, sizeof *g->scenes);
-    g->scene_arc = calloc(cap, sizeof *g->scene_arc);
-    for (int a = 0; a < g->narc; a++)
-        for (u32 i = 0; i < g->arc[a].count; i++) {
-            const cb_fsh2_entry *e = &g->arc[a].ents[i];
-            if (!has_ext(e->name, ".gsf"))
-                continue;
+    for (int k = 0; k < a->narc; k++) cap += (int)a->arc[k].count;
+    a->scenes = calloc(cap ? cap : 1, sizeof *a->scenes);
+    for (int k = 0; k < a->narc; k++)
+        for (u32 i = 0; i < a->arc[k].count; i++) {
+            const char *n = a->arc[k].ents[i].name;
+            if (!has_ext(n, ".gsf")) continue;
             int dup = 0;
-            for (int s = 0; s < g->nscenes && !dup; s++)
-                dup = !SDL_strcasecmp(g->scenes[s]->name, e->name);
-            if (dup)
-                continue;
-            g->scenes[g->nscenes] = e;
-            g->scene_arc[g->nscenes++] = a;
+            for (int s = 0; s < a->nscenes && !dup; s++) dup = !SDL_strcasecmp(a->scenes[s], n);
+            if (!dup) a->scenes[a->nscenes++] = n;
         }
+    qsort(a->scenes, a->nscenes, sizeof *a->scenes, name_cmp);
     return 0;
 }
 
-static int find_scene(game *g, const char *name)
+/* --- video pictures ------------------------------------------------------------------------------------------ */
+
+static cb_vdec *decoder(app *a, cb_gvd *g)
 {
-    for (int s = 0; s < g->nscenes; s++)
-        if (!SDL_strcasecmp(g->scenes[s]->name, name))
-            return s;
-    return -1;
+    vslot *free_slot = NULL, *old = NULL;
+    a->uses++;
+    for (int i = 0; i < NCACHE; i++) {
+        vslot *s = &a->cache[i];
+        if (s->g == g) { s->used = a->uses; return s->d; }
+        if (!s->g) free_slot = s;
+        else if (!old || s->used < old->used) old = s;
+    }
+    vslot *s = free_slot ? free_slot : old;
+    if (s->d) cb_vdec_free(s->d);
+    s->g = g; s->d = cb_vdec_new(g); s->used = a->uses;
+    return s->d;
 }
 
-static void load_scene(game *g, int s, int scroll)
+/* the 256-colour look: video colours to the nearest colour of the screen palette */
+static u32 look(app *a, u32 c)
 {
-    if (g->loaded)
-        cb_gsf_free(&g->gsf);
-    g->loaded = 0; g->sc = NULL;
-    g->cur = s;
-    size_t n;
-    u8 *d = cb_fsh2_read(&g->arc[g->scene_arc[s]], g->scenes[s], &n);
-    if (!d || cb_gsf_load(&g->gsf, d, n)) {
-        SDL_Log("%s: %s", g->scenes[s]->name, d ? g->gsf.err : "cannot read");
-        if (d && !g->gsf.file)
-            free(d);
+    if (!a->colour256) return c;
+    if (!a->lut_ok || memcmp(a->lut_pal, a->pal, sizeof a->pal)) {
+        if (!a->lut) a->lut = malloc(32768);
+        for (int i = 0; i < 32768; i++) {
+            int r = (i >> 10 & 31) * 255 / 31, g = (i >> 5 & 31) * 255 / 31, b = (i & 31) * 255 / 31, best = 0;
+            long bd = 1L << 30;
+            for (int k = 0; k < 256; k++) {
+                u32 p = a->pal[k];
+                long dr = (long)(p >> 16 & 255) - r, dg = (long)(p >> 8 & 255) - g, db = (long)(p & 255) - b;
+                long dd = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+                if (dd < bd) { bd = dd; best = k; }
+            }
+            a->lut[i] = (u8)best;
+        }
+        memcpy(a->lut_pal, a->pal, sizeof a->pal);
+        a->lut_ok = 1;
+    }
+    return a->pal[a->lut[(c >> 9 & 0x7C00) | (c >> 6 & 0x3E0) | (c >> 3 & 31)]];
+}
+
+/* picture pixel (sx, sy) of a frame shown at `scale` */
+static void blit(app *a, const cb_vpic *p, int x0, int y0, int scale, const int *mrect, const u8 *mask, int r0,
+                 int r1)
+{
+    /* the area drawn, in displayed frame coordinates */
+    int l = p->left * scale, t = p->top * scale, r = l + p->w * scale, b = t + p->h * scale;
+    if (mrect) { l = mrect[0]; t = mrect[1]; r = mrect[2]; b = mrect[3]; }
+    for (int y = t; y < b; y++) {
+        int sy = y0 + y;
+        if (sy < r0 || sy >= r1) continue;
+        int py = y / scale - p->top;
+        if (py < 0 || py >= p->h) continue;
+        for (int x = l; x < r; x++) {
+            int sx = x0 + x;
+            if (sx < 0 || sx >= W) continue;
+            if (mask && !mask[(size_t)(y - t) * (r - l) + (x - l)]) continue;
+            int px = x / scale - p->left;
+            if (px < 0 || px >= p->w) continue;
+            if (p->mask && !p->mask[(size_t)py * p->w + px]) continue;
+            a->screen[(size_t)sy * W + sx] = look(a, p->rgb[(size_t)py * p->w + px]);
+        }
+    }
+}
+
+/* an overlay's video, in its turn in the draw order (0x409480 -> 0x41CF20) */
+static void draw_overlay(void *ctx, const cb_obj *o)
+{
+    app *a = ctx;
+    cb_gvd *g;
+    s64 f;
+    if (!cb_vm_overlay(a->vm, o, &g, &f)) return;
+    cb_vdec *d = decoder(a, g);
+    cb_vpic p;
+    if (!d || !cb_vdec_seek(d, f) || !cb_vdec_picture(d, &p)) return;
+    int x0 = cb_vm_screen_x(a->vm, o) + o->rect.l, y0 = o->y + o->rect.t;
+    if (cb_vdec_kind(d) == CB_VID_RRAG) {          /* its own transparency, never doubled (0x41CB3C) */
+        blit(a, &p, x0, y0, 1, NULL, NULL, a->row0, a->row1);
         return;
     }
-    g->loaded = 1;
-    g->sc = cb_gsf_scene(&g->gsf);
-    if (g->sc)
-        cb_gsf_link(&g->gsf, g->sc);
-    g->scroll = scroll;
+    /* 0x41DA7B: an overlay is doubled when the header says so, but an RLE-8 video never is */
+    int scale = (g->flags & 4) && cb_vdec_kind(d) != CB_VID_RLE8 ? 2 : 1;
+    int rect[4];
+    u8 *mask;
+    int m = cb_gvd_matte(g, (u32)f, rect, &mask);
+    if (m > 0) blit(a, &p, x0, y0, scale, rect, mask, a->row0, a->row1);
+    else if (m == 0 && !(g->flags & 1)) blit(a, &p, x0, y0, scale, NULL, NULL, a->row0, a->row1);  /* no matte */
+    free(mask);
 }
 
-static int pan_width(const game *g)
+static void render(app *a)
 {
-    return g->sc && g->sc->pixels && g->sc->w > CB_SCREEN_W ? (int)g->sc->w : 0;
-}
-
-static void draw(game *g, SDL_Texture *tex)
-{
-    memset(g->rgba, 0, CB_SCREEN_W * CB_SCREEN_H * 4);
-    if (g->sc && g->sc->h && g->sc->h <= CB_SCREEN_H) {
-        int h = (int)g->sc->h, top = (CB_SCREEN_H - h) / 2;
-        cb_view(g->sc, g->scroll, g->view, NULL, NULL);
-        const u8 *pal = g->sc->palette;
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < CB_SCREEN_W; x++) {
-                const u8 *c = pal + 3 * g->view[y * CB_SCREEN_W + x];
-                g->rgba[(top + y) * CB_SCREEN_W + x] = 0xFF000000u | (u32)c[0] << 16 | (u32)c[1] << 8 | c[2];
+    cb_vm_view v;
+    cb_vm_view_info(a->vm, &v);
+    memset(a->screen, 0, (size_t)W * H * 4);
+    if (!v.pic) return;
+    int h = (int)v.pic->h;
+    a->row0 = h > 0 ? (H - h) / 2 : 0;
+    a->row1 = h > 0 ? a->row0 + h : H;
+    for (int k = 0; k < 256; k++)
+        a->pal[k] = (u32)v.pic->palette[3 * k] << 16 | (u32)v.pic->palette[3 * k + 1] << 8 | v.pic->palette[3 * k + 2];
+    if (v.video) {
+        /* the full-screen video (0x41CB00), centred; doubled up to 320 wide unless RLE-8; the scene on top */
+        cb_vdec *d = decoder(a, v.video);
+        cb_vpic p;
+        if (d && cb_vdec_seek(d, v.video_frame) && cb_vdec_picture(d, &p)) {
+            int k = cb_vdec_kind(d), gw = v.video->w, gh = v.video->h < 0 ? -v.video->h : v.video->h;
+            int scale = k != CB_VID_RLE8 && k != CB_VID_RRAG && ((v.video->flags & 4) || gw <= 320) ? 2 : 1;
+            if (!v.nobjs && !h) {                   /* a bare video: its own palette for the 256-colour look */
+                for (int i = 0; i < 256; i++) {
+                    const u8 *q = v.video->palette + 4 * i;
+                    a->pal[i] = (u32)q[2] << 16 | (u32)q[1] << 8 | q[0];
+                }
             }
+            blit(a, &p, (W - gw * scale) / 2, (H - gh * scale) / 2, scale, NULL, NULL, 0, H);
+        }
     }
-    SDL_UpdateTexture(tex, NULL, g->rgba, CB_SCREEN_W * 4);
+    cb_view_rgb(v.pic, v.objs, (u32)v.nobjs, v.scroll, a->screen, a->pal, draw_overlay, a);
+    char t[200];
+    snprintf(t, sizeof t, "ChaosBumps Engine - %s%s%s", v.name ? v.name : "", a->colour256 ? " (256 colours)" : "",
+             a->status);
+    SDL_SetWindowTitle(a->win, t);
 }
 
-static void set_title(SDL_Window *w, const game *g)
+static void present(app *a)
 {
-    char t[160];
-    snprintf(t, sizeof t, "ChaosBumps Engine - %s (scroll %d)", g->scenes[g->cur]->name, g->scroll);
-    SDL_SetWindowTitle(w, t);
+    SDL_UpdateTexture(a->tex, NULL, a->screen, W * 4);
+    SDL_RenderClear(a->ren);
+    SDL_RenderTexture(a->ren, a->tex, NULL, NULL);
+    SDL_RenderPresent(a->ren);
+}
+
+/* --- input (for now: keys for the viewer) -------------------------------------------------------------------- */
+
+static void events(app *a)
+{
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
+        else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
+            SDL_Keycode k = ev.key.key;
+            if (k == SDLK_ESCAPE) a->quit = 1;
+            else if (k == SDLK_SPACE) cb_vm_skip_video(a->vm);
+            else if (k == SDLK_F9) a->colour256 = !a->colour256;
+            else if (k == SDLK_PAGEDOWN || k == SDLK_PAGEUP) {
+                a->cur = (a->cur + (k == SDLK_PAGEDOWN ? 1 : a->nscenes - 1)) % a->nscenes;
+                a->want_scene = a->cur; a->want_scroll = 0;
+            } else if (k == SDLK_F11 || (k == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
+                SDL_SetWindowFullscreen(a->win, !(SDL_GetWindowFlags(a->win) & SDL_WINDOW_FULLSCREEN));
+            }
+        }
+    }
+}
+
+/* pointer at an edge (or Left / Right): pan 8 px a frame */
+static int edge_pan(app *a)
+{
+    const bool *keys = SDL_GetKeyboardState(NULL);
+    int dir = keys[SDL_SCANCODE_LEFT] ? -1 : keys[SDL_SCANCODE_RIGHT] ? 1 : 0;
+    if (!dir && (SDL_GetWindowFlags(a->win) & SDL_WINDOW_MOUSE_FOCUS)) {
+        float mx, my, lx, ly;
+        SDL_GetMouseState(&mx, &my);
+        SDL_RenderCoordinatesFromWindow(a->ren, mx, my, &lx, &ly);
+        if (lx >= 0 && lx < 20) dir = -1;
+        else if (lx >= W - 20 && lx < W) dir = 1;
+    }
+    return dir * PAN;
+}
+
+/* --- the loop ---------------------------------------------------------------------------------------------- */
+
+static void pace(app *a, double vm_t)
+{
+    if (a->quit) return;
+    Uint64 target = a->real0 + (Uint64)((vm_t - a->vm0) * 1e6), now = SDL_GetTicksNS();
+    if (vm_t < a->vm0 || now > target + 250 * SDL_NS_PER_MS) {     /* fell behind (loading): carry on from now */
+        a->real0 = now; a->vm0 = vm_t;
+        return;
+    }
+    if (target > now) SDL_DelayNS(target - now);
+}
+
+/* after every frame the interpreter draws (pans and purse slides included) */
+static void on_frame(cb_vm *vm, void *ctx)
+{
+    app *a = ctx;
+    events(a);
+    render(a);
+    present(a);
+    cb_vm_view v;
+    cb_vm_view_info(vm, &v);
+    pace(a, v.t);
+}
+
+static void log_line(void *ctx, const char *line) { (void)ctx; SDL_Log("%s", line); }
+
+static void result(app *a, int r)
+{
+    a->status[0] = 0;
+    if (r == CB_VM_ERROR) {
+        snprintf(a->status, sizeof a->status, " - stopped: %s", cb_vm_error(a->vm));
+        a->halted = 1;
+    } else if (r == CB_VM_STOP) {
+        const cb_vm_stop *s = cb_vm_stop_info(a->vm);
+        snprintf(a->status, sizeof a->status, " - %s (not handled yet)", cb_vm_stop_text(a->vm));
+        a->halted = s->kind == CB_STOP_VIDEO_END || s->kind == CB_STOP_STOP;
+    }
 }
 
 int main(int argc, char **argv)
@@ -137,8 +332,8 @@ int main(int argc, char **argv)
                                  "DATADIR holds the game's disk1.cfs and disk2.cfs.", NULL);
         return 1;
     }
-    static game g;
-    if (open_data(&g, argv[1]) || !g.nscenes) {
+    static app a;
+    if (open_data(&a, argv[1]) || !a.nscenes) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ChaosBumps Engine", "No game archives found there.", NULL);
         return 1;
     }
@@ -146,84 +341,73 @@ int main(int argc, char **argv)
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_Window *win;
-    SDL_Renderer *ren;
-    if (!SDL_CreateWindowAndRenderer("ChaosBumps Engine", CB_SCREEN_W * 2, CB_SCREEN_H * 2, SDL_WINDOW_RESIZABLE,
-                                     &win, &ren)) {
+    if (!SDL_CreateWindowAndRenderer("ChaosBumps Engine", W * 2, H * 2, SDL_WINDOW_RESIZABLE, &a.win, &a.ren)) {
         fprintf(stderr, "window: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_SetRenderLogicalPresentation(ren, CB_SCREEN_W, CB_SCREEN_H, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    SDL_SetRenderVSync(ren, 1);
-    SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
-                                         CB_SCREEN_W, CB_SCREEN_H);
-    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-    g.view = malloc(CB_SCREEN_W * CB_SCREEN_H);
-    g.rgba = malloc(CB_SCREEN_W * CB_SCREEN_H * 4);
+    SDL_SetRenderLogicalPresentation(a.ren, W, H, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    a.tex = SDL_CreateTexture(a.ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
+    SDL_SetTextureScaleMode(a.tex, SDL_SCALEMODE_NEAREST);
+    a.screen = calloc((size_t)W * H, 4);
 
-    int s = argc > 2 ? find_scene(&g, argv[2]) : find_scene(&g, "wv100.gsf");
-    if (s < 0)
-        s = 0;
-    load_scene(&g, s, argc > 3 ? atoi(argv[3]) : 0);
+    a.vm = cb_vm_new(open_file, &a, FPS);
+    cb_vm_set_log(a.vm, log_line, NULL);
+    cb_vm_set_on_frame(a.vm, on_frame, &a);
+    cb_vm_set_follow(a.vm, 1);
+    int pos = 0;
+    const char *first = "entry.gsf";
+    int scroll = 0;
+    for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "--256")) a.colour256 = 1;
+        else if (!strcmp(argv[i], "--click") && i + 1 < argc && a.nclicks < 32) {
+            cb_vm_input *e = &a.clicks[a.nclicks++];
+            const char *at = strchr(argv[++i], '@');
+            e->kind = CB_IN_CLICK;
+            e->ms = at ? atof(at + 1) : 0;
+            if (sscanf(argv[i], "%d,%d", &e->x, &e->y) != 2) a.nclicks--;
+        } else if (pos == 0) { first = argv[i]; pos++; }
+        else if (pos == 1) { scroll = atoi(argv[i]); pos++; }
+    }
+    for (int s = 0; s < a.nscenes; s++)
+        if (!SDL_strcasecmp(a.scenes[s], first)) a.cur = s;
+    a.want_scene = -1;
+    a.real0 = SDL_GetTicksNS();
+    result(&a, cb_vm_start(a.vm, first, scroll));
 
-    Uint64 next = SDL_GetTicksNS();
-    const Uint64 step = SDL_NS_PER_SECOND / FPS;
-    int run = 1, dirty = 1;
-    while (run) {
-        SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_EVENT_QUIT)
-                run = 0;
-            else if (ev.type == SDL_EVENT_KEY_DOWN) {
-                SDL_Keycode k = ev.key.key;
-                if (k == SDLK_ESCAPE)
-                    run = 0;
-                else if (k == SDLK_PAGEDOWN || k == SDLK_PAGEUP) {
-                    int n = (g.cur + (k == SDLK_PAGEDOWN ? 1 : g.nscenes - 1)) % g.nscenes;
-                    load_scene(&g, n, 0);
-                    dirty = 1;
-                } else if (k == SDLK_F11 || (k == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
-                    SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
-                }
+    while (!a.quit) {
+        if (a.want_scene >= 0) {
+            int s = a.want_scene;
+            a.want_scene = -1; a.halted = 0;
+            result(&a, cb_vm_start(a.vm, a.scenes[s], a.want_scroll));
+            continue;
+        }
+        if (a.halted) {                         /* nothing more runs: keep showing the last picture */
+            events(&a);
+            render(&a);
+            present(&a);
+            SDL_DelayNS(SDL_NS_PER_SECOND / FPS);
+            continue;
+        }
+        if (a.next_click < a.nclicks) {
+            cb_vm_view v;
+            cb_vm_view_info(a.vm, &v);
+            if (v.t >= a.clicks[a.next_click].ms) {
+                result(&a, cb_vm_send(a.vm, &a.clicks[a.next_click++]));
+                continue;
             }
         }
-        /* one 30 fps frame */
-        int pw = pan_width(&g), dir = 0;
-        const bool *keys = SDL_GetKeyboardState(NULL);
-        if (keys[SDL_SCANCODE_LEFT]) dir = -1;
-        if (keys[SDL_SCANCODE_RIGHT]) dir = 1;
-        if (!dir && (SDL_GetWindowFlags(win) & SDL_WINDOW_MOUSE_FOCUS)) {
-            float mx, my;
-            SDL_GetMouseState(&mx, &my);
-            float lx, ly;
-            SDL_RenderCoordinatesFromWindow(ren, mx, my, &lx, &ly);
-            if (lx >= 0 && lx < 20) dir = -1;
-            else if (lx >= CB_SCREEN_W - 20 && lx < CB_SCREEN_W) dir = 1;
-        }
-        if (pw && dir) {
-            g.scroll = (g.scroll + dir * PAN + pw) % pw;
-            dirty = 1;
-        }
-        if (dirty) {
-            draw(&g, tex);
-            set_title(win, &g);
-            dirty = 0;
-        }
-        SDL_RenderClear(ren);
-        SDL_RenderTexture(ren, tex, NULL, NULL);
-        SDL_RenderPresent(ren);
-        next += step;
-        Uint64 now = SDL_GetTicksNS();
-        if (next > now)
-            SDL_DelayNS(next - now);
-        else if (now - next > step * 4)
-            next = now;                     /* fell far behind: don't race to catch up */
+        int d = edge_pan(&a);
+        if (d) cb_vm_scroll_by(a.vm, d);
+        result(&a, cb_vm_step(a.vm));
     }
-    if (g.loaded)
-        cb_gsf_free(&g.gsf);
-    SDL_DestroyTexture(tex);
-    SDL_DestroyRenderer(ren);
-    SDL_DestroyWindow(win);
+    cb_vm_free(a.vm);
+    for (int i = 0; i < NCACHE; i++) cb_vdec_free(a.cache[i].d);
+    free(a.lut);
+    free(a.screen);
+    for (int k = 0; k < a.narc; k++) cb_fsh2_close(&a.arc[k]);
+    SDL_DestroyTexture(a.tex);
+    SDL_DestroyRenderer(a.ren);
+    SDL_DestroyWindow(a.win);
     SDL_Quit();
     return 0;
 }

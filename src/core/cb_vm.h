@@ -41,10 +41,43 @@ int cb_vm_load(cb_vm *vm, const char *name, int scroll);
 int cb_vm_run_for(cb_vm *vm, double ms, const cb_vm_input *in, int nin);
 
 const char *cb_vm_stop_text(const cb_vm *vm);  /* e.g. ('goto', 0, 'wv100.gsf', 1256) */
+enum { CB_STOP_NONE, CB_STOP_GOTO, CB_STOP_VIDEO_END, CB_STOP_SHELL, CB_STOP_STOP };
+typedef struct cb_vm_stop {
+    int kind;
+    char video[64], scene[64];  /* goto: the transition ("" = none), the scene */
+    int scroll;
+} cb_vm_stop;
+const cb_vm_stop *cb_vm_stop_info(const cb_vm *vm);
 const char *cb_vm_error(const cb_vm *vm);
 void cb_vm_say(cb_vm *vm, const char *fmt, ...);
 /* The names of the scene's hidden objects (flag 2), space-separated, in list order. */
 void cb_vm_hidden(cb_vm *vm, char *out, size_t outsz);
+
+/* --- for a player ---------------------------------------------------------------------------------------- */
+
+/* With follow on, cb_vm_start and cb_vm_step carry on through gotos: the transition (a bare .gvd, or a video
+ * scene) plays, then its destination loads.  They return CB_VM_STOP only for what is left (shell requests,
+ * stop, a video scene that ends with nowhere to go). */
+void cb_vm_set_follow(cb_vm *vm, int on);
+int cb_vm_start(cb_vm *vm, const char *name, int scroll);    /* a scene, or a .gvd as a bare video */
+int cb_vm_step(cb_vm *vm);                                   /* one turn of the loop (one drawn frame) */
+int cb_vm_send(cb_vm *vm, const cb_vm_input *e);           /* input now (as in cb_vm_run_for) */
+int cb_vm_skip_video(cb_vm *vm);        /* Space: end the full-screen video, unless the scene forbids it */
+
+typedef struct cb_vm_view {
+    const char *name;
+    const struct cb_obj *pic;   /* the scene picture (h = 0 in a video scene) */
+    struct cb_obj *const *objs; /* draw order */
+    int nobjs, scroll, width;
+    struct cb_gvd *video;       /* the full-screen video, or NULL */
+    s64 video_frame;
+    double t;
+} cb_vm_view;
+void cb_vm_view_info(const cb_vm *vm, cb_vm_view *v);
+/* A playing, shown overlay: its video and frame. */
+int cb_vm_overlay(const cb_vm *vm, const struct cb_obj *o, struct cb_gvd **g, s64 *frame);
+int cb_vm_screen_x(cb_vm *vm, const struct cb_obj *o);
+void cb_vm_scroll_by(cb_vm *vm, int dx);                  /* the player's edge scrolling */
 
 u32 cb_hash(const char *s);                     /* gb.exe 0x41B2D0 */
 

@@ -13,7 +13,10 @@
  *              [--event NAME|0xHASH@MS] [--click X,Y@MS] [--move X,Y@MS] [--down X,Y@MS] [--up X,Y@MS]
  *                                               run a scene with the script VM; prints the same log as
  *                                               tools/hlvm.py run
+ *              [--follow]                      ... or as the player: through gotos and their transitions
  *   cbtool smoke GSFDIR [FILE...] [--list]      start every scene and run 10 s (as hlvm.py smoke)
+ *   cbtool vrgb FILE.gvd OUT.rgb [FIRST [LAST]] every frame's picture as raw rgb24 in the video's frame size
+ *                                               (RRAG frames drawn on black), seeking to each in turn
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +28,7 @@
 #include "cb_gvd.h"
 #include "ffmpeg/cb_indeo3.h"
 #include "cb_vm.h"
+#include "cb_video.h"
 
 #ifdef _WIN32
 #include <direct.h>
@@ -258,12 +262,13 @@ static int vm_run(int argc, char **argv)
     snprintf(d.gsf, sizeof d.gsf, "%s", argv[2]);
     sibling(argv[2], "gvd", d.gvd, sizeof d.gvd);
     sibling(argv[2], "pcm", d.pcm, sizeof d.pcm);
-    int scroll = 0;
+    int scroll = 0, follow = 0;
     double ms = 0, fps = 30;
     cb_vm_input *in = calloc(argc, sizeof *in);
     int nin = 0;
     for (int i = 4; i + 1 < argc + 1; i++) {
         const char *o = argv[i];
+        if (!strcmp(o, "--follow")) { follow = 1; continue; }
         if (i + 1 >= argc) { fprintf(stderr, "%s: needs a value\n", o); return 2; }
         const char *v = argv[++i];
         if (!strcmp(o, "--scroll")) scroll = atoi(v);
@@ -291,8 +296,23 @@ static int vm_run(int argc, char **argv)
         } else { fprintf(stderr, "unknown option %s\n", o); return 2; }
     }
     cb_vm *vm = cb_vm_new(open_game_file, &d, fps);
-    int r = cb_vm_load(vm, argv[3], scroll);
-    if (r == CB_VM_OK) r = cb_vm_run_for(vm, ms, in, nin);
+    int r;
+    if (follow) {
+        /* as the player: gotos go through their transitions to the next scene (input is not used) */
+        cb_vm_set_follow(vm, 1);
+        r = cb_vm_start(vm, argv[3], scroll);
+        cb_vm_view v;
+        cb_vm_view_info(vm, &v);
+        double end = v.t + ms;
+        while (r == CB_VM_OK || (r == CB_VM_STOP && cb_vm_stop_info(vm)->kind == CB_STOP_SHELL)) {
+            cb_vm_view_info(vm, &v);
+            if (v.t >= end) break;
+            r = cb_vm_step(vm);
+        }
+    } else {
+        r = cb_vm_load(vm, argv[3], scroll);
+        if (r == CB_VM_OK) r = cb_vm_run_for(vm, ms, in, nin);
+    }
     if (r == CB_VM_STOP) cb_vm_say(vm, "scene ended: %s", cb_vm_stop_text(vm));
     if (r == CB_VM_ERROR) { printf("ERROR %s\n", cb_vm_error(vm)); }
     else {
@@ -353,8 +373,50 @@ static int vm_smoke(int argc, char **argv)
     return bad != 0;
 }
 
+static int vrgb(int argc, char **argv)
+{
+    size_t n;
+    u8 *d = cb_read_file(argv[2], &n);
+    cb_gvd g;
+    if (!d || cb_gvd_open(&g, d, n)) { fprintf(stderr, "%s: not a gvd file\n", argv[2]); return 1; }
+    cb_vdec *v = cb_vdec_new(&g);
+    if (!v) { fprintf(stderr, "no decoder\n"); return 1; }
+    int w = g.w, h = g.h < 0 ? -g.h : g.h;
+    long first = argc > 4 ? atol(argv[4]) : 0, last = argc > 5 ? atol(argv[5]) : (long)g.n - 1;
+    FILE *f = fopen(argv[3], "wb");
+    u8 *row = malloc((size_t)w * h * 3);
+    int pics = 0;
+    for (long i = first; i <= last; i++) {
+        cb_vpic p;
+        memset(row, 0, (size_t)w * h * 3);
+        if (cb_vdec_seek(v, i) && cb_vdec_picture(v, &p)) {
+            for (int y = 0; y < p.h; y++)
+                for (int x = 0; x < p.w; x++) {
+                    int X = x + p.left, Y = y + p.top;
+                    if (X < 0 || X >= w || Y < 0 || Y >= h) continue;
+                    if (p.mask && !p.mask[(size_t)y * p.w + x]) continue;
+                    u32 c = p.rgb[(size_t)y * p.w + x];
+                    u8 *o = row + ((size_t)Y * w + X) * 3;
+                    o[0] = (u8)(c >> 16); o[1] = (u8)(c >> 8); o[2] = (u8)c;
+                }
+            pics++;
+        }
+        fwrite(row, 1, (size_t)w * h * 3, f);
+    }
+    fclose(f);
+    printf("%s: %dx%d kind %d, %d of %ld frames with a picture\n", argv[2], w, h, cb_vdec_kind(v), pics,
+           last - first + 1);
+    free(row);
+    cb_vdec_free(v);
+    cb_gvd_close(&g);
+    free(d);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 4 && !strcmp(argv[1], "vrgb"))
+        return vrgb(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "run"))
         return vm_run(argc, argv);
     if (argc >= 3 && !strcmp(argv[1], "smoke"))

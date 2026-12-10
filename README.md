@@ -4,17 +4,21 @@ Own-code reimplementation of the engine behind late-1990s DreamWorks Interactive
 *Goosebumps: Escape from HorrorLand*. Work in progress; no playable build yet.
 
 Build (Windows, Visual Studio 2022 Build Tools): `tools\get_sdl3.bat` once (SDL 3.4.22), then `build.bat`.
-`build\chaosbumps.exe DATADIR [SCENE.gsf [SCROLL]]` shows the scenes straight from the game's archives
-(DATADIR = the CD's `DATA` folder with `disk1.cfs` / `disk2.cfs`); Left / Right pan, PageUp / PageDown change
-scene, F11 full screen, Escape quits. No scripts, sound or video yet.
+`build\chaosbumps.exe DATADIR [SCENE.gsf [SCROLL]]` runs the game straight from its archives (DATADIR = the
+CD's `DATA` folder with `disk1.cfs` / `disk2.cfs`): from `entry.gsf` (the intro) unless a scene is given, with
+the scenes' scripts, animations, overlay videos, full-screen videos and transitions. Space skips a video,
+the pointer at a screen edge (or Left / Right) pans, PageUp / PageDown change scene, F9 switches videos
+between full colour and the original's 256-colour look, F11 full screen, Escape quits. No sound, clicks,
+purse, menus or saves yet.
 
 ## Layout
 
 - `src/core/` - the C core: `cb_fsh2` archives, `cb_gsf` scene files, `cb_view` drawing, `cb_gvd` videos,
-  `cb_vm` the scene runner (scripts, events, purse, video and sound timing; a port of `hlvm.py`);
+  `cb_vm` the scene runner (scripts, events, purse, video and sound timing; a port of `hlvm.py`), `cb_video`
+  video pictures (Indeo 3, RLE-8, RRAG);
   `ffmpeg/` = FFmpeg's Indeo 3 decoder (LGPL 2.1+, see its README).
 - `src/host/sdl/chaosbumps.c` - the SDL3 player; `src/tools/cbtool.c` - the core from the command line
-  (`list`, `extract`, `walk`, `view`, `views`, `iv3`, `run`, `smoke`), used to check it against the Python tools.
+  (`list`, `extract`, `walk`, `view`, `views`, `iv3`, `vrgb`, `run`, `smoke`), used to check it against the Python tools.
 - `doc/formats.md` - file formats and engine behaviour, worked out from the game files and `gb.exe`.
 - `tools/` - Python tools (run with the project `.venv`):
   - `fsh2.py` - `.cfs` archive reader; `gsf.py` - scene files; `gvd.py` - video files; `gbhash.py` - name hashes.

@@ -284,6 +284,11 @@ struct cb_vm {
     void **blobs;
     int nblobs, blobcap;
     char line[4096];
+    cb_vm_stop stop;            /* why the last run stopped */
+    int follow;                 /* cb_vm_step follows gotos and transitions */
+    int has_dest;               /* a transition is playing; then load dest */
+    char dest[64];
+    int dest_scroll;
 };
 
 /* --- errors, the log --------------------------------------------------------------------------------------- */
@@ -299,6 +304,7 @@ static void vm_err(cb_vm *vm, const char *fmt, ...)
 
 static void vm_stop(cb_vm *vm, const char *text)
 {
+    if (vm->stop.kind == CB_STOP_NONE) vm->stop.kind = CB_STOP_STOP;
     snprintf(vm->msg, sizeof vm->msg, "%s", text);
     longjmp(*vm->jb, CB_VM_STOP);
 }
@@ -643,9 +649,32 @@ static cb_scene *scene_new(cb_vm *vm, const char *name, int scroll)
     return sc;
 }
 
+static int same_name(const char *a, const char *b);
+
+static int has_ext(const char *name, const char *ext)
+{
+    size_t n = strlen(name), e = strlen(ext);
+    return n > e && same_name(name + n - e, ext);
+}
+
+/* a bare video (a transition .gvd): an empty scene with a full-screen player (0x411C50) */
+static cb_scene *scene_video(const char *name)
+{
+    cb_scene *sc = calloc(1, sizeof *sc);
+    cb_obj *pic = calloc(1, sizeof *pic);
+    if (!sc || !pic) abort();
+    pic->type = CB_T_SCENE;
+    sc->pic = pic;
+    snprintf(sc->name, sizeof sc->name, "%s", name);
+    snprintf(sc->video, sizeof sc->video, "%s", name);
+    sc->has_video = name[0] != 0;
+    return sc;
+}
+
 static void scene_free(cb_scene *sc)
 {
     if (!sc) return;
+    if (!sc->f) free(sc->pic);
     free(sc->objs.v);
     free(sc);
 }
@@ -659,7 +688,7 @@ static void collect(cb_vm *vm)
     cb_scene *ls[2] = {vm->scene, vm->purse};
     for (int k = 0; k < 2; k++) {
         if (!ls[k]) continue;
-        ls[k]->f->mark = 1;
+        if (ls[k]->f) ls[k]->f->mark = 1;
         for (int i = 0; i < ls[k]->objs.n; i++) mark(ls[k]->objs.v[i]);
     }
     for (int i = 0; i < vm->carried.n; i++) mark(vm->carried.v[i]);
@@ -1622,6 +1651,7 @@ static void video_scene_step(cb_vm *vm)
         sb_s(&b, ")");
         snprintf(vm->line, sizeof vm->line, "%s", b.p);
         free(b.p);
+        vm->stop.kind = CB_STOP_VIDEO_END;
         vm_stop(vm, vm->line);
     }
     int had = p->pending && p->has_script;
@@ -1838,6 +1868,7 @@ static void stop_tuple(cb_vm *vm, const char *kind, const val *a, int n, int lis
     sb_s(&b, list ? "])" : ")");
     snprintf(vm->line, sizeof vm->line, "%s", b.p);
     free(b.p);
+    vm->stop.kind = CB_STOP_SHELL;
     vm_stop(vm, vm->line);
 }
 
@@ -2031,6 +2062,11 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
             snprintf(vm->line, sizeof vm->line, "%s", c.p);
             free(c.p);
         }
+        vm->stop.kind = CB_STOP_GOTO;
+        vm->stop.video[0] = vm->stop.scene[0] = 0;
+        if (a[0].s) snprintf(vm->stop.video, sizeof vm->stop.video, "%s", a[0].s);
+        if (a[1].s) snprintf(vm->stop.scene, sizeof vm->stop.scene, "%s", a[1].s);
+        vm->stop.scroll = (int)S32(a[3].i);
         vm_stop(vm, vm->line);
         break;
     }
@@ -2127,7 +2163,7 @@ static void load(cb_vm *vm, const char *name, int scroll)
     cb_obj *held = first || vm->held == vm->pointer_obj ? NULL : vm->held;
     leave_scene(vm);
     cb_scene *old = vm->scene;
-    vm->scene = scene_new(vm, name, scroll);
+    vm->scene = has_ext(name, ".gvd") ? scene_video(name) : scene_new(vm, name, scroll);
     if (old == vm->view) vm->view = NULL;
     scene_free(old);
     vm->player = NULL;
@@ -2231,7 +2267,44 @@ void cb_vm_set_on_frame(cb_vm *vm, void (*fn)(cb_vm *, void *), void *ctx) { vm-
 
 int cb_vm_load(cb_vm *vm, const char *name, int scroll)
 {
+    vm->stop.kind = CB_STOP_NONE;
     GUARDED(load(vm, name, scroll));
+}
+
+static void step(cb_vm *vm);
+
+static void input(cb_vm *vm, const cb_vm_input *e)
+{
+    switch (e->kind) {
+    case CB_IN_MOVE:
+        vm->has_pointer = 1; vm->px = e->x; vm->py = e->y;
+        say(vm, "pointer to (%d, %d)", e->x, e->y);
+        break;
+    case CB_IN_DOWN: click_at(vm, e->x, e->y); break;
+    case CB_IN_UP: drop_at(vm, e->x, e->y); break;
+    case CB_IN_CLICK: click_at(vm, e->x, e->y); vm->up_pending = 1; vm->upx = e->x; vm->upy = e->y; break;
+    default:
+        say(vm, "input %s", event_name(e->name));
+        click(vm, e->name != H_BACKGROUND ? e->name : 0);
+    }
+}
+
+static int follow(cb_vm *vm, int r);
+
+int cb_vm_send(cb_vm *vm, const cb_vm_input *e)
+{
+    vm->stop.kind = CB_STOP_NONE;
+    jmp_buf jb;
+    jmp_buf *prev = vm->jb;
+    vm->jb = &jb;
+    int r = setjmp(jb);
+    if (r) {
+        vm->jb = prev; vm->depth = 0;
+        return vm->follow ? follow(vm, r) : r;
+    }
+    input(vm, e);
+    vm->jb = prev;
+    return CB_VM_OK;
 }
 
 static void run_for(cb_vm *vm, double ms, cb_vm_input *ev, int nev)
@@ -2239,25 +2312,132 @@ static void run_for(cb_vm *vm, double ms, cb_vm_input *ev, int nev)
     double end = vm->t + ms;
     int k = 0;
     while (vm->t < end) {
-        while (k < nev && ev[k].ms <= vm->t) {
-            cb_vm_input *e = &ev[k++];
-            switch (e->kind) {
-            case CB_IN_MOVE:
-                vm->has_pointer = 1; vm->px = e->x; vm->py = e->y;
-                say(vm, "pointer to (%d, %d)", e->x, e->y);
-                break;
-            case CB_IN_DOWN: click_at(vm, e->x, e->y); break;
-            case CB_IN_UP: drop_at(vm, e->x, e->y); break;
-            case CB_IN_CLICK: click_at(vm, e->x, e->y); vm->up_pending = 1; vm->upx = e->x; vm->upy = e->y; break;
-            default:
-                say(vm, "input %s", event_name(e->name));
-                click(vm, e->name != H_BACKGROUND ? e->name : 0);
-            }
-        }
-        if (vm->player) video_scene_step(vm);
-        else frame(vm, 0, 0);
-        if (vm->up_pending) { vm->up_pending = 0; drop_at(vm, vm->upx, vm->upy); }
+        while (k < nev && ev[k].ms <= vm->t) input(vm, &ev[k++]);
+        step(vm);
     }
+}
+
+static void step(cb_vm *vm)
+{
+    if (vm->player) video_scene_step(vm);
+    else frame(vm, 0, 0);
+    if (vm->up_pending) { vm->up_pending = 0; drop_at(vm, vm->upx, vm->upy); }
+}
+
+static int guarded_load(cb_vm *vm, const char *name, int scroll)
+{
+    vm->stop.kind = CB_STOP_NONE;
+    jmp_buf jb;
+    jmp_buf *prev = vm->jb;
+    vm->jb = &jb;
+    int r = setjmp(jb);
+    if (r) { vm->jb = prev; vm->depth = 0; return r; }
+    load(vm, name, scroll);
+    /* a transition whose video is missing ends at once */
+    if (vm->has_dest && vm->scene->has_video && !vm->player) {
+        vm->stop.kind = CB_STOP_VIDEO_END;
+        vm->jb = prev;
+        return CB_VM_STOP;
+    }
+    vm->jb = prev;
+    return CB_VM_OK;
+}
+
+/* goto: the transition first (a .gvd or a video scene), then the scene; the end of a transition: its
+ * destination.  Returns the result once nothing more is to follow. */
+static int follow(cb_vm *vm, int r)
+{
+    for (int guard = 0; r == CB_VM_STOP && guard < 16; guard++) {
+        if (vm->stop.kind == CB_STOP_GOTO) {
+            cb_vm_stop s = vm->stop;
+            if (s.video[0]) {
+                vm->has_dest = 1;
+                snprintf(vm->dest, sizeof vm->dest, "%s", s.scene);
+                vm->dest_scroll = s.scroll;
+                r = guarded_load(vm, s.video, 0);
+            } else {
+                vm->has_dest = 0;
+                r = guarded_load(vm, s.scene, s.scroll);
+            }
+        } else if (vm->stop.kind == CB_STOP_VIDEO_END && vm->has_dest) {
+            char d[64];
+            snprintf(d, sizeof d, "%s", vm->dest);
+            vm->has_dest = 0;
+            r = guarded_load(vm, d, vm->dest_scroll);
+        } else {
+            break;
+        }
+    }
+    return r;
+}
+
+void cb_vm_set_follow(cb_vm *vm, int on) { vm->follow = on; }
+
+int cb_vm_start(cb_vm *vm, const char *name, int scroll)
+{
+    vm->has_dest = 0;
+    int r = guarded_load(vm, name, scroll);
+    return vm->follow ? follow(vm, r) : r;
+}
+
+int cb_vm_step(cb_vm *vm)
+{
+    vm->stop.kind = CB_STOP_NONE;
+    jmp_buf jb;
+    jmp_buf *prev = vm->jb;
+    vm->jb = &jb;
+    int r = setjmp(jb);
+    if (r) {
+        vm->jb = prev; vm->depth = 0;
+        return vm->follow ? follow(vm, r) : r;
+    }
+    step(vm);
+    vm->jb = prev;
+    return CB_VM_OK;
+}
+
+const cb_vm_stop *cb_vm_stop_info(const cb_vm *vm) { return &vm->stop; }
+
+int cb_vm_skip_video(cb_vm *vm)
+{
+    cb_overlay *p = vm->player;
+    if (!p || truthy(vm->f5c)) return 0;
+    p->f0 = p->g.n; p->t0 = vm->t; p->is_paused = 0;
+    p->cur = (s64)p->g.n - 1;              /* the rest of its object blocks are not delivered */
+    say(vm, "video skipped");
+    return 1;
+}
+
+void cb_vm_view_info(const cb_vm *vm, cb_vm_view *v)
+{
+    memset(v, 0, sizeof *v);
+    cb_scene *sc = vm->scene;
+    if (!sc) return;
+    v->pic = sc->pic; v->objs = sc->objs.v; v->nobjs = sc->objs.n;
+    v->scroll = sc->scroll; v->width = sc->width;
+    v->name = sc->name;
+    if (vm->player) {
+        v->video = &vm->player->g;
+        v->video_frame = vm->player->cur > 0 ? vm->player->cur : 0;
+    }
+    v->t = vm->t;
+}
+
+int cb_vm_overlay(const cb_vm *vm, const cb_obj *o, cb_gvd **g, s64 *frame)
+{
+    (void)vm;
+    if (o->type != CB_T_OVERLAY || !o->ov || !o->playing || (o->flags & 2)) return 0;
+    *g = &o->ov->g;
+    *frame = o->ov->cur > 0 ? o->ov->cur : 0;
+    return 1;
+}
+
+int cb_vm_screen_x(cb_vm *vm, const cb_obj *o) { return screen_x(vm, o); }
+
+void cb_vm_scroll_by(cb_vm *vm, int dx)
+{
+    cb_scene *sc = vm->scene;
+    if (sc && sc->width) sc->scroll = ((sc->scroll + dx) % sc->width + sc->width) % sc->width;
 }
 
 int cb_vm_run_for(cb_vm *vm, double ms, const cb_vm_input *in, int nin)
@@ -2277,6 +2457,7 @@ int cb_vm_run_for(cb_vm *vm, double ms, const cb_vm_input *in, int nin)
     vm->jb = &jb;
     int r = setjmp(jb);
     if (r) { vm->jb = prev; vm->depth = 0; free(ev); return r; }
+    vm->stop.kind = CB_STOP_NONE;
     run_for(vm, ms, ev, nin);
     vm->jb = prev;
     free(ev);

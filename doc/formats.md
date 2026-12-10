@@ -711,8 +711,28 @@ quarter speed).
 `src/core/ffmpeg/` (FFmpeg n9.1, LGPL 2.1+; changes listed in its README), behind `cb_iv3_*`. `cbtool iv3`
 gives **byte-identical** yuv410p output to FFmpeg 9.0.2 for all 253 Indeo videos (82,872 pictures). The only
 frame it rejects is dc850r1's 777 above (the player holds 776). `hpwvl`'s last six chunks (1020-1025) hold
-no video bytes at all: nothing new is shown, nothing is wrong. The 6 RLE-8 files and the RRAG file need
-their own small decoders (still to do in C).
+no video bytes at all: nothing new is shown, nothing is wrong. `src/core/cb_video.c` (10 December 2026) adds
+the rest: BI_RLE8 (drawn over the last picture, rows from the bottom; runs, literals, end of line, move) and
+RRAG; `cbtool vrgb` output is **identical** to ffmpeg's for all 6 RLE-8 files and to `gvd.rrag_frame()` for
+all 138 RRAG frames. Seeking decodes from the last key frame before (RLE-8 files have one, at frame 0).
+Colour: BT.601, limited range, chroma interpolated between the 4 x 4 block centres; this equals ffmpeg's
+`-sws_flags bilinear+accurate_rnd+full_chroma_int` exactly on wv100v1sm and to within 2/255 elsewhere.
+ffmpeg's default (fast) conversion is about 2/255 darker throughout (flat grey Y 112 gives 110 there, 112
+here; the "(110, 110, 110)" grey above was read through the fast path). **The 256-colour look** (the
+user's option) maps video colours to the nearest colour of the screen palette (the scene's; a bare video's
+own).
+
+**How the game draws videos** (from gb.exe, 10 December 2026):
+- Doubling (0x41DA7B): the video's frame is shown at twice its size when header flag 4 is set, or when the
+  opener asks for it and the video is at most 320 wide; **never for BI_RLE8**. Overlays open with 0
+  (0x409625 / 0x409630), the full-screen player with 1 (0x40F4BC / 0x40F640). So tracy1 (219 wide) and
+  msg400v1 (240) are not doubled (their mattes fit the plain size); `hlvm --shot` doubled them and is fixed.
+- An overlay frame (0x41CF20): with header flag 1 (mattes) and no matte this frame, nothing is drawn;
+  without flag 1, the whole frame is drawn as a rectangle (0x402500 with no matte -> 0x4023E0) at the
+  object's position + rect - scroll. hp320r2 and the hp350 / hp360 clips (640 x 348, the whole room again
+  with something moving) are drawn this way. RRAG frames go through the sprite routine (0x41CB3C).
+- The full-screen video (0x41CB00 -> 0x402280) is centred; the scene's objects are drawn over it.
+- Object flag 0x40 clips an overlay to its rectangle at +0x38 (0x40949E; not done yet).
 
 **Test oracle** `tools/vfwdec.c`: a 32-bit program (build with the x86 MSVC tools) that loads a Video for
 Windows codec DLL and calls its `DriverProc` directly (nothing installed), decoding dumped frames to BMP. The

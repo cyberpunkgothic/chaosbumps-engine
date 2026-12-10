@@ -17,4 +17,10 @@ void cb_curve_table(const cb_obj *scene, u8 tab[26]);
  * (NULL = none).  Objects with flag 2 are not drawn. */
 void cb_view(const cb_obj *scene, int scroll, u8 *out, int (*hidden)(void *ctx, u32 name), void *ctx);
 
+/* The same into the whole 640 x 480 screen (0x00RRGGBB through pal), for a running scene: objs in draw order
+ * (the interpreter's list), overlay(ctx, o) called in turn for each type 4 object.  The background goes in
+ * the picture's rows; the rest of the screen is left as it is (a video scene's video drawn first shows). */
+void cb_view_rgb(const cb_obj *scene, cb_obj *const *objs, u32 nobjs, int scroll, u32 *screen, const u32 pal[256],
+                 void (*overlay)(void *ctx, const cb_obj *o), void *ctx);
+
 #endif

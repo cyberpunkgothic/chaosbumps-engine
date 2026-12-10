@@ -22,13 +22,21 @@ static int strip_curve(const u8 tab[26], int c)
     return c < 26 ? tab[c] : c > 53 ? tab[79 - c] : 0;
 }
 
-void cb_view(const cb_obj *sc, int scroll, u8 *out, int (*hidden)(void *ctx, u32 name), void *ctx)
+/* out8: picture rows (640 x h indices); out32: the whole 640 x 480 screen, colours through pal */
+static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u8 *out8, u32 *out32,
+                 const u32 *pal, int (*hidden)(void *ctx, u32 name), void (*custom)(void *ctx, const cb_obj *o),
+                 void *ctx)
 {
     const int W = CB_SCREEN_W;
     int w = (int)sc->w, h = (int)sc->h;
+    int top = (CB_SCREEN_H - h) / 2;
+    /* rows drawn, in picture rows (out8) or screen rows (out32; a video scene has no picture: all of it) */
+    int row0 = out32 ? (h > 0 ? top : 0) : 0, row1 = out32 ? (h > 0 ? top + h : CB_SCREEN_H) : h;
+    int shift = out32 ? 0 : top;            /* screen y -> output row */
     u8 tab[26];
     cb_curve_table(sc, tab);
-    memset(out, 0, (size_t)W * h);
+    if (out8)
+        memset(out8, 0, (size_t)W * h);
     if (sc->pixels && w > 0) {
         /* background: outer 26 strips each side pulled in by tab rows at top and bottom (0x41B3xx) */
         for (int c = 0; c < W / 8; c++) {
@@ -39,17 +47,26 @@ void cb_view(const cb_obj *sc, int scroll, u8 *out, int (*hidden)(void *ctx, u32
                 int sy = k + (d >= 0 ? j * d / h : 0);
                 if (sy >= h) sy = h - 1;
                 const u8 *row = sc->pixels + (size_t)sy * w;
-                u8 *o = out + (size_t)j * W + c * 8;
-                for (int i = 0; i < 8; i++)
-                    o[i] = row[(scroll + c * 8 + i) % w];
+                if (out8) {
+                    u8 *o = out8 + (size_t)j * W + c * 8;
+                    for (int i = 0; i < 8; i++)
+                        o[i] = row[(scroll + c * 8 + i) % w];
+                } else {
+                    u32 *o = out32 + (size_t)(top + j) * W + c * 8;
+                    for (int i = 0; i < 8; i++)
+                        o[i] = pal[row[(scroll + c * 8 + i) % w]];
+                }
             }
         }
     }
-    int top = (CB_SCREEN_H - h) / 2;
     u8 *pix = NULL, *mask = NULL;
     size_t cap = 0;
-    for (u32 n = 0; n < sc->nchildren; n++) {
-        const cb_obj *o = sc->children[n];
+    for (u32 n = 0; n < nobjs; n++) {
+        const cb_obj *o = objs[n];
+        if (custom && o->type == CB_T_OVERLAY) {
+            custom(ctx, o);                     /* overlays draw their video (0x409480), not a picture */
+            continue;
+        }
         cb_rect rc;
         cb_blob data;
         if (!cb_current_picture(o, &rc, &data) || (o->flags & 2) || (hidden && hidden(ctx, o->name)))
@@ -98,16 +115,29 @@ void cb_view(const cb_obj *sc, int scroll, u8 *out, int (*hidden)(void *ctx, u32
         if (cb_sprite(data.p, data.n, sw, sh, o->flags & 0x10, pix, mask))
             continue;
         for (int yy = 0; yy < sh; yy++) {
-            int sy = y + rc.t + yy - top;
-            if (sy < 0 || sy >= h)
+            int sy = y + rc.t + yy - shift;
+            if (sy < row0 || sy >= row1)
                 continue;
             for (int xx = 0; xx < sw; xx++) {
                 int sx = x + rc.l + xx;
-                if (mask[yy * sw + xx] == 1 && sx >= 0 && sx < W)
-                    out[(size_t)sy * W + sx] = pix[yy * sw + xx];
+                if (mask[yy * sw + xx] == 1 && sx >= 0 && sx < W) {
+                    if (out8) out8[(size_t)sy * W + sx] = pix[yy * sw + xx];
+                    else out32[(size_t)sy * W + sx] = pal[pix[yy * sw + xx]];
+                }
             }
         }
     }
     free(pix);
     free(mask);
+}
+
+void cb_view(const cb_obj *sc, int scroll, u8 *out, int (*hidden)(void *ctx, u32 name), void *ctx)
+{
+    view(sc, sc->children, sc->nchildren, scroll, out, NULL, NULL, hidden, NULL, ctx);
+}
+
+void cb_view_rgb(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u32 *screen, const u32 pal[256],
+                 void (*overlay)(void *ctx, const cb_obj *o), void *ctx)
+{
+    view(sc, objs, nobjs, scroll, NULL, screen, pal, NULL, overlay, ctx);
 }
