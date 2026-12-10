@@ -4,7 +4,7 @@
 the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
 
     hlvm.py run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--event NAME|0xHASH@MS ...] [--click X,Y@MS ...]
-                                 [--shot OUT.png]
+                                 [--move X,Y@MS ...] [--shot OUT.png]
                                  [--gvd GVDDIR] [--pcm PCMDIR] [--wav OUT.wav [--headroom DB]] [--trace]
         load a scene, run its start-up code, then N milliseconds of frames (ONFRAME, posted events, 66 ms
         animation ticks, draw pass: view triggers, overlay videos, sound ends), raising the given events at the
@@ -13,7 +13,7 @@ the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
         overlay soundtracks; 6 dB headroom + soft limiter by default, --headroom 0 = the original's hard
         clipping).  GVDDIR / PCMDIR default to 'gvd' / 'pcm' folders next to GSFDIR.  --event clicks an object
         by name; --click clicks at a view position with the game's hit tests (scene objects, then the
-        full-screen video's hot spots).  A scene with a full-screen video (type 9, e.g. dc850r1) runs as a
+        full-screen video's hot spots); --move puts the pointer there (hover: OVER_ / EXIT_ events).  A scene with a full-screen video (type 9, e.g. dc850r1) runs as a
         video scene: one pass per video frame, ending with the video.
     hlvm.py smoke GSFDIR [FILE ...]
         start every scene and run 10 s of frames; report scripts that fail (unknown ops, bad objects)
@@ -332,7 +332,7 @@ class VM:
         self.log = []; self.trace = trace
         self.scene = None; self.held = None; self.queue = []
         self.inventory = []; self.inv_enabled = 0
-        self.hover = 0
+        self.hover = 0; self.pointer = None    # name under the pointer (game +0x30); pointer (x, y) or None
 
     def say(self, *a):
         line = '%8.0f ms  %s' % (self.t, ' '.join(str(x) for x in a))
@@ -433,6 +433,7 @@ class VM:
     def click_at(self, x, y):
         """A click at view position (x, y): the scene's hit test, else the full-screen video's hot spots
         (0x41CAC0: the last of the current list that is hit); then as click()."""
+        self.pointer = (x, y)
         o = self.hit_scene(x, y)
         if o is None and getattr(self, 'player', None):
             for h in self.player.hotspots:
@@ -471,7 +472,32 @@ class VM:
                 self.overlay_pass(o)
             elif o['type'] in (0x18, 0x19):
                 self.sound_pass(o)
+        self.hover_pass()
         self.t += dt
+
+    def hover_pass(self):
+        """gb.exe 0x41154A, every frame after drawing: what is under the pointer (the click hit tests: scene, then
+        the video's hot spots) counts only with flag 0x100 (+0x29 & 1).  When that changes, EXIT_old, then
+        HELD_(EXIT_old), then OVER_new, then HELD_(OVER_new) are raised (0x4108A0, handled or not); with nothing
+        held the second name is the join of 0 and the first, as the code does."""
+        if self.pointer is None or self.scene is None:
+            return
+        x, y = self.pointer
+        o = self.hit_scene(x, y)
+        if o is None and getattr(self, 'player', None):
+            for h in self.player.hotspots:
+                if self.hit(h, x, y, scrolled=False):
+                    o = h
+        new = o['f24'] if o and o['flags'] & 0x100 else 0
+        if new == self.hover:
+            return
+        old, self.hover = self.hover, new
+        for kind, h in ((EXIT, old), (OVER, new)):
+            if h:
+                e = join(kind, h)
+                self.say('pointer', 'leaves' if kind == EXIT else 'over', gsf.name(h))
+                self.raise_event(e)
+                self.raise_event(join(self.held['f24'] if self.held else 0, e))
 
     # --- type 6 triggers (gb.exe 0x40B550 draw, 0x40B790 tick) ------------------------------------------
     def screen_x(self, o):
@@ -763,7 +789,9 @@ class VM:
         while self.t < end:
             while ev and ev[0][1] <= self.t:
                 h, _ = ev.pop(0)
-                if isinstance(h, tuple):
+                if isinstance(h, tuple) and h[0] == 'move':
+                    self.pointer = h[1:]; self.say('pointer to', h[1:])
+                elif isinstance(h, tuple):
                     self.click_at(*h)
                 else:
                     self.say('input', EVENT_NAMES.get(h, gsf.name(h)))
@@ -1233,6 +1261,8 @@ def main():
         while i < len(a):
             if a[i] in ('--event', '--click'):
                 events.append(parse_event(a[i + 1])); i += 2
+            elif a[i] == '--move':
+                (x, y), ms = parse_event(a[i + 1]); events.append((('move', x, y), ms)); i += 2
             elif a[i] == '--trace':
                 trace = True; i += 1
             else:

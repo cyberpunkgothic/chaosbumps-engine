@@ -316,7 +316,11 @@ loader at 0x4055EA; inside iff `(480 - h) / 2 <= y <= h + (480 - h) / 2`) only o
 object is hit and a full-screen video plays, its current hot spots are asked (0x41CAC0: again the last one
 hit). Then as before: `held_name` / `name`, or `held_BACKGROUND` / `BACKGROUND`. Hover (0x41155C) uses the
 same two steps but only counts an object with flag 0x100; a scene object without it hides the video's hot
-spots from hover, not from clicks. Hit tests (vfunc 0x2C; rectangle 0x41A410 = position + rect (a3 = 1) or
+spots from hover, not from clicks. 910 scene objects have flag 0x100; their scenes have 796 `OVER_` and 830
+`EXIT_` handlers, which mostly change the hand pointer: e.g. hp130's left edge (`#58DEE8BF`, a type 11 strip)
+runs op 01 on the hand `#4EA4949B` with `#6261636B` (= `gbhash("back")`; names of four characters or
+fewer hash to their own bytes), which starts the hand's "back" animation. `hlvm --move X,Y@MS` puts the pointer somewhere and
+models hover (`VM.hover_pass`); `--click` moves it too. Hit tests (vfunc 0x2C; rectangle 0x41A410 = position + rect (a3 = 1) or
 position + box size +0x10 (a3 = 0), minus scroll unless flag 1, wrapped by the width at +0x2A):
 - type 11 (0x4032B0): position + box size, then an even-odd ray test against the polygon (point (u16 x, u16
   y) relative to the rectangle; an edge counts when the pointer's y is in [y1, y2) either way round and its
