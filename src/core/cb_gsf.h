@@ -30,7 +30,7 @@ struct cb_obj {
     u32 type, at;
     /* base part (0x41A4B0) */
     u32 name;                   /* +0x24 hash */
-    s16 x, y;                   /* +0x0C screen position */
+    int x, y;                   /* +0x0C screen position (int: the interpreter may move it anywhere) */
     s16 bw, bh;                 /* +0x10 box size */
     cb_rect rect;               /* picture rect, relative to x, y */
     u16 flags;
@@ -88,6 +88,18 @@ struct cb_obj {
     u8 palette[768];
     u32 nchildren;
     cb_obj **children;
+    /* run time (cb_vm) */
+    int x0, y0;                 /* the position from the file */
+    s64 ticks, count;           /* type 2 sequence state */
+    s32 seq;
+    u8 playing;                 /* overlay playing (+0x4C & 1) */
+    struct cb_overlay *ov;
+    struct cb_sound *snd, *ovsnd;   /* the sound object's state; an overlay's soundtrack */
+    struct cb_file *owner;      /* the loaded file the object lives in */
+    const char *video_file;     /* op 1E sub 0 replaces an overlay's video */
+    s64 scale;
+    s32 clip[4];
+    int hot_frame;              /* hot spots: the video frame that gave them */
 };
 
 typedef struct cb_gsf {

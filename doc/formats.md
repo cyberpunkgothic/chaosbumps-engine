@@ -530,6 +530,19 @@ current block script (0x4108A0), during the one pass it lives. In the scene's sc
 (straight up to 80 % of full scale, then a tanh bend), so nothing hard-clips; `--headroom 0` gives the
 original's hard clipping. The C engine's mixer should do the same.
 
+**The C scene runner** (`src/core/cb_vm.c`, 10 December 2026) is a line-for-line port of `hlvm.py`: the same
+model, the same order of events and the same log lines, so `cbtool run GSFDIR SCENE.gsf ...` (same options
+as `hlvm.py run` except `--trace`, `--shot`, `--wav` and `--save`) can be diffed against it. Values keep
+Python's behaviour: 64-bit numbers (constants raw u32, results s32), strings as a second kind of value, and
+the Python errors as VM errors (a string in arithmetic, a position outside s16, a stream that never ends).
+Checked on all 258 scenes, identical logs each time: 10 s and 60 s runs; a 12 s run with pointer moves,
+clicks, a drag and the purse opening and closing; a 48-click grid over the screen (1,888 clicks); 30 s at
+47 fps; dc850r1's choice clicks and wolfrun's dodge game (hot-spot polygons); `smoke --list` (identical
+output, 0.9 s against 46 s). Not covered by the diff: taking items out of the purse and putting them back
+(no scene gives an item without a longer chain of clicks). Loaded scene files are freed once nothing refers
+to them (carried objects, the purse and the sound timer's client keep theirs); videos and sound buffers are
+kept until the VM is freed, for now.
+
 Screen size globals (static start-up 0x40EDE0, never written again): 0x444AC4/0x444AC8 = 640 x 480 (screen,
 used by triggers and overlay clipping), 0x444ACC/0x444AD0 = 640 x 348 (scene view).
 

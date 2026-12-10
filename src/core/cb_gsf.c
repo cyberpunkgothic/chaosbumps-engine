@@ -353,6 +353,7 @@ static cb_obj *object(rd *r, int depth)
         fail(r, "object type 0x%X at 0x%X: no loader", typ, (unsigned)at);
     }
     o->cur = (typ == CB_T_ANIM) ? (s32)o->f50 : 0;
+    o->x0 = o->x; o->y0 = o->y;
     return o;
 }
 

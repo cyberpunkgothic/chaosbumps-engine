@@ -9,6 +9,11 @@
  *   cbtool views GSFDIR OUTDIR SCROLL...        view every scene at each scroll (OUTDIR/NAME_SCROLL.bmp)
  *   cbtool iv3 FILE.gvd OUT.yuv                 decode an Indeo 3 video: every picture as raw yuv410p
  *                                               (as ffmpeg -f rawvideo -pix_fmt yuv410p -fps_mode passthrough)
+ *   cbtool run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--fps N] [--gvd DIR] [--pcm DIR]
+ *              [--event NAME|0xHASH@MS] [--click X,Y@MS] [--move X,Y@MS] [--down X,Y@MS] [--up X,Y@MS]
+ *                                               run a scene with the script VM; prints the same log as
+ *                                               tools/hlvm.py run
+ *   cbtool smoke GSFDIR [FILE...] [--list]      start every scene and run 10 s (as hlvm.py smoke)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +24,7 @@
 #include "cb_view.h"
 #include "cb_gvd.h"
 #include "ffmpeg/cb_indeo3.h"
+#include "cb_vm.h"
 
 #ifdef _WIN32
 #include <direct.h>
@@ -181,8 +187,178 @@ static int iv3(const char *in, const char *outp)
     return 0;
 }
 
+/* --- the script VM ------------------------------------------------------------------------------------------- */
+
+typedef struct dirs {
+    char gsf[1024], gvd[1024], pcm[1024];
+} dirs;
+
+static int is_dir(const char *p)
+{
+#ifdef _WIN32
+    struct _finddata_t fd;
+    intptr_t h = _findfirst(p, &fd);
+    if (h == -1) return 0;
+    _findclose(h);
+    return (fd.attrib & _A_SUBDIR) != 0;
+#else
+    struct stat st;
+    return !stat(p, &st) && S_ISDIR(st.st_mode);
+#endif
+}
+
+/* GSFDIR/../NAME if that is a folder, else GSFDIR (as hlvm) */
+static void sibling(const char *gsfdir, const char *name, char *out, size_t n)
+{
+    char full[1024];
+#ifdef _WIN32
+    if (!_fullpath(full, gsfdir, sizeof full)) snprintf(full, sizeof full, "%s", gsfdir);
+#else
+    if (!realpath(gsfdir, full)) snprintf(full, sizeof full, "%s", gsfdir);
+#endif
+    size_t L = strlen(full);
+    while (L && (full[L - 1] == '/' || full[L - 1] == '\\')) full[--L] = 0;
+    char *s1 = strrchr(full, '/'), *s2 = strrchr(full, '\\'), *s = s1 > s2 ? s1 : s2;
+    if (s) *s = 0;
+    snprintf(out, n, "%s/%s", full, name);
+    if (!is_dir(out)) snprintf(out, n, "%s", gsfdir);
+}
+
+static u8 *open_game_file(void *ctx, int kind, const char *name, size_t *size, char *real, size_t realsz)
+{
+    dirs *d = ctx;
+    const char *dir = kind == CB_FILE_GSF ? d->gsf : kind == CB_FILE_GVD ? d->gvd : d->pcm;
+    char path[1200];
+    if (!name[0] || strpbrk(name, "*?/\\")) return NULL;
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+#ifdef _WIN32
+    struct _finddata_t fd;
+    intptr_t h = _findfirst(path, &fd);
+    if (h == -1) return NULL;
+    _findclose(h);
+    if (fd.attrib & _A_SUBDIR) return NULL;
+    snprintf(real, realsz, "%s", fd.name);
+    snprintf(path, sizeof path, "%s/%s", dir, fd.name);
+#else
+    snprintf(real, realsz, "%s", name);
+#endif
+    return cb_read_file(path, size);
+}
+
+static int parse_xy(const char *s, int *x, int *y, double *ms)
+{
+    const char *at = strchr(s, '@');
+    *ms = at ? atof(at + 1) : 0;
+    return sscanf(s, "%d,%d", x, y) == 2;
+}
+
+static int vm_run(int argc, char **argv)
+{
+    dirs d;
+    snprintf(d.gsf, sizeof d.gsf, "%s", argv[2]);
+    sibling(argv[2], "gvd", d.gvd, sizeof d.gvd);
+    sibling(argv[2], "pcm", d.pcm, sizeof d.pcm);
+    int scroll = 0;
+    double ms = 0, fps = 30;
+    cb_vm_input *in = calloc(argc, sizeof *in);
+    int nin = 0;
+    for (int i = 4; i + 1 < argc + 1; i++) {
+        const char *o = argv[i];
+        if (i + 1 >= argc) { fprintf(stderr, "%s: needs a value\n", o); return 2; }
+        const char *v = argv[++i];
+        if (!strcmp(o, "--scroll")) scroll = atoi(v);
+        else if (!strcmp(o, "--ms")) ms = atof(v);
+        else if (!strcmp(o, "--fps")) fps = atof(v);
+        else if (!strcmp(o, "--gvd")) snprintf(d.gvd, sizeof d.gvd, "%s", v);
+        else if (!strcmp(o, "--pcm")) snprintf(d.pcm, sizeof d.pcm, "%s", v);
+        else if (!strcmp(o, "--event") || !strcmp(o, "--click")) {
+            cb_vm_input *e = &in[nin++];
+            if (strchr(v, ',')) { e->kind = CB_IN_CLICK; parse_xy(v, &e->x, &e->y, &e->ms); }
+            else {
+                char name[256];
+                const char *at = strchr(v, '@');
+                size_t L = at ? (size_t)(at - v) : strlen(v);
+                snprintf(name, sizeof name, "%.*s", (int)L, v);
+                e->kind = CB_IN_NAME;
+                e->ms = at ? atof(at + 1) : 0;
+                e->name = (name[0] == '0' && (name[1] == 'x' || name[1] == 'X')) ? (u32)strtoul(name + 2, NULL, 16)
+                                                                                 : cb_hash(name);
+            }
+        } else if (!strcmp(o, "--move") || !strcmp(o, "--down") || !strcmp(o, "--up")) {
+            cb_vm_input *e = &in[nin++];
+            e->kind = o[2] == 'm' ? CB_IN_MOVE : o[2] == 'd' ? CB_IN_DOWN : CB_IN_UP;
+            parse_xy(v, &e->x, &e->y, &e->ms);
+        } else { fprintf(stderr, "unknown option %s\n", o); return 2; }
+    }
+    cb_vm *vm = cb_vm_new(open_game_file, &d, fps);
+    int r = cb_vm_load(vm, argv[3], scroll);
+    if (r == CB_VM_OK) r = cb_vm_run_for(vm, ms, in, nin);
+    if (r == CB_VM_STOP) cb_vm_say(vm, "scene ended: %s", cb_vm_stop_text(vm));
+    if (r == CB_VM_ERROR) { printf("ERROR %s\n", cb_vm_error(vm)); }
+    else {
+        static char hidden[65536];
+        cb_vm_hidden(vm, hidden, sizeof hidden);
+        printf("hidden at end: %s\n", hidden);
+    }
+    cb_vm_free(vm);
+    free(in);
+    return r == CB_VM_ERROR;
+}
+
+static void quiet(void *ctx, const char *line) { (void)ctx; (void)line; }
+
+static int name_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+static int vm_smoke(int argc, char **argv)
+{
+    dirs d;
+    snprintf(d.gsf, sizeof d.gsf, "%s", argv[2]);
+    sibling(argv[2], "gvd", d.gvd, sizeof d.gvd);
+    sibling(argv[2], "pcm", d.pcm, sizeof d.pcm);
+    int listing = 0, nf = 0;
+    char **files = calloc(4096, sizeof *files);
+    for (int i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--list")) listing = 1;
+        else if (nf < 4096) files[nf++] = argv[i];
+    }
+    if (!nf) {
+#ifdef _WIN32
+        char pat[1100];
+        snprintf(pat, sizeof pat, "%s/*.gsf", argv[2]);
+        struct _finddata_t fd;
+        intptr_t h = _findfirst(pat, &fd);
+        if (h != -1) {
+            do { if (nf < 4096) files[nf++] = _strdup(fd.name); } while (_findnext(h, &fd) == 0);
+            _findclose(h);
+        }
+#endif
+        qsort(files, nf, sizeof *files, name_cmp);
+    }
+    int ok = 0, bad = 0, ended = 0;
+    for (int i = 0; i < nf; i++) {
+        const char *base = base_name(files[i]);
+        const char *s1 = strrchr(files[i], '/'), *s2 = strrchr(files[i], '\\'), *s = s1 > s2 ? s1 : s2;
+        const char *fn = s ? s + 1 : files[i];
+        (void)base;
+        cb_vm *vm = cb_vm_new(open_game_file, &d, 30);
+        cb_vm_set_log(vm, quiet, NULL);
+        int r = cb_vm_load(vm, fn, 0);
+        if (r == CB_VM_OK) r = cb_vm_run_for(vm, 10000, NULL, 0);
+        if (r == CB_VM_OK) ok++;
+        else if (r == CB_VM_STOP) { ended++; if (listing) printf("%s left: %s\n", fn, cb_vm_stop_text(vm)); }
+        else { bad++; printf("%s ERROR %s\n", fn, cb_vm_error(vm)); }
+        cb_vm_free(vm);
+    }
+    printf("%d ran 10 s, %d left the scene, %d failed\n", ok, ended, bad);
+    return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 4 && !strcmp(argv[1], "run"))
+        return vm_run(argc, argv);
+    if (argc >= 3 && !strcmp(argv[1], "smoke"))
+        return vm_smoke(argc, argv);
     if (argc == 4 && !strcmp(argv[1], "iv3"))
         return iv3(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "list")) {
