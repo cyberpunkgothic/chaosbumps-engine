@@ -74,7 +74,7 @@ start-up; vtable slot 1 is the class's load routine, slot 2 returns the type.
 | 06 | 40B380 | 43F2A0 | 40B8F0 | 62 | base + flag byte |
 | 08 | 405520 | 43F290 | 4055A0 | 258 | scene picture; container (child objects follow) |
 | 09 | 41C180 | 43F680 | 41E130 | 31 | video file name |
-| 0B | 41EF40 | 43F750 | 41F100 | 45 | list of u32 pairs |
+| 0B | 41EF40 | 43F750 | 41F100 | 45 | link table: u32 pairs (a, b), a uses b's data (see Sounds at run time) |
 | 0C | 41E930 | 43F6F8 | 41EAE0 | 28 | text (op27 sprintf target) + font child |
 | 0D | 412790 | 43F528 | 41A4B0 | 1 | base only |
 | 0E | 40C860 | 43F528 | 41A4B0 | 1 | base only |
@@ -82,7 +82,7 @@ start-up; vtable slot 1 is the class's load routine, slot 2 returns the type.
 | 15 | 409C40 | 43F218 | 409E20 | 257 | script |
 | 16 | 40BAB0 | 43F2E8 | 40BE60 | 0 | variable table (sizes only) |
 | 18 | 4058D0 | 43F128 | 405DE0 | 456 | sound in memory (DirectSound buffer) |
-| 19 | 41B840 | 43F628 | 41C070 | 5 | streamed sound / text (op27 sprintf target) |
+| 19 | 41B840 | 43F628 | 41C070 | 5 | streamed sound (raw `.PCM` file from the archive) / text (op27 sprintf target) |
 
 **Base part** (gb.exe 0x41A4B0; all display objects start with it): `u32 name hash (+0x24)`, `u32 position
 (+0x0C: s16 x, s16 y)`, `u32 box size (+0x10: s16 w, s16 h)`, `4 x s16 rect (+0x14: left, top, right,
@@ -103,8 +103,8 @@ by the panorama width.
 | 06 | `u8 f` (bits 3-4 cleared); if `f & 0x20`: `u16` |
 | 0C | type 01, `u32 n` + n bytes text, `u32 +0x154, u32 +0x15C`; unless flag 4: 255 bytes (kept only if the first is 0xFF, else unread), then one child object (font) |
 | 11 | `u32`, `u32 n`, n x u32 |
-| 18 | `u8` (& 0x7F), `u32 +0x38`; unless flag 4: 16-byte WAVEFORMAT (PCM 22050 Hz 8-bit mono), packed sound |
-| 19 | `u8` (& 0x73), 16-byte WAVEFORMAT, `u32 +0x38`, `u32 n` + n bytes |
+| 18 | `u8 +0x30` (& 0x7F; 1 = loop), `s32 +0x38` volume (hundredths of a dB, 0 = full; only for version >= 0x3FF); unless flag 4: 16-byte WAVEFORMAT (PCM 8-bit mono; 22050 Hz in 451, 30000 in 2, 11025 in 1), `u32 raw size`, packed sound |
+| 19 | `u8 +0x30` (& 0x73; 1 = loop), 16-byte WAVEFORMAT, `s32 +0x38` volume, `u32 n` + n bytes: the `.PCM` file name |
 
 Types 08, 09, 0B, 15 and 16 have no base part. 09: `u32 n` + n bytes file name. 0B: `u32 n`, n x (u32, u32).
 16: `u16, u32 n` + n bytes, `u16, u32 m` + m bytes.
@@ -179,12 +179,12 @@ as used by `gsf.py dis`:
 
 | op | name | effect |
 |---|---|---|
-| 01, 02 | obj_v34 | obj->vfunc[0x34](a1). Type 2: start the animation named a1 (table b). Type 4 (0x409600): open the overlay video if not open (a1 = -2: load the file into memory first, 0x41D5B0; else stream, 0x41D710); a1 < 0: open only; else play from frame a1, or seek there if already playing. Types 18/19: play the sound from byte a1 (a1 < 0: carry on), looping if `+0x30 & 1` |
+| 01, 02 | obj_v34 | obj->vfunc[0x34](a1). Type 2: start the animation named a1 (table b). Type 4 (0x409600): open the overlay video if not open (a1 = -2: load the file into memory first, 0x41D5B0; else stream, 0x41D710); a1 < 0: open only; else play from frame a1, or seek there if already playing. Types 18/19: play the sound from byte a1 (a1 < 0: carry on if playing, else from 0), looping if `+0x30 & 1` (Sounds at run time) |
 | 03 | obj_set24 | obj+0x24 = a1 (renames the object) |
 | 04, 1A, 25 | nop | - |
 | 05 / 06 | hide / show | obj flags \|= 2 / &= ~2 (flag 2 = hidden) |
-| 07 | obj_v38 | a0 = 0 and a video is playing: video 0x423530; else obj->vfunc[0x38](a1): type 4 stops the overlay (0x409580: decoder stopped, `playing` cleared, so no END), sounds stop |
-| 08 | obj_v44 | obj->vfunc[0x44](): sounds toggle |
+| 07 | obj_v38 | a0 = 0 and a video is playing: video 0x423530; else obj->vfunc[0x38](a1): type 4 stops the overlay (0x409580: decoder stopped, `playing` cleared, so no END); sounds: a1 = 0 stop now (no event), a1 != 0 let the current pass finish (its end is then posted) |
+| 08 | obj_v44 | obj->vfunc[0x44]() (0x405DA0): sounds toggle: sounding -> stop(0), else play from 0 |
 | 09 / 0A | later / earlier | move obj one place later / earlier in the draw list (0x405350 / 0x4053B0) |
 | 0E | repaint | draw obj now (0x4049B0) |
 | 14 | fade | palette fade, mode a0 0-5, 12 steps (0x404CC0) |
@@ -215,7 +215,7 @@ as used by `gsf.py dis`:
 | 28 / 29 | setflags / clrflags | obj flags \|= a1 / &= ~a1 |
 | 2A | setrect | obj->vfunc[0x20](a1, a2, a3, a4): clip rectangle, flag 0x40 (0x4016C0) |
 | 2B | getrect | (obj or held) rectangle in panorama coordinates -> vars a1..a4 |
-| 2C | play | a0 = 0 and a video is open: video resume/pause (a1); else obj->vfunc[0x3C] / [0x40] (type 4: pause / resume) |
+| 2C | play | a0 = 0 and a video is open: video resume/pause (a1); else obj->vfunc[0x3C] / [0x40] (type 4: pause / resume; sounds: see Sounds at run time - pausing a type 18 sound ends it) |
 
 All arguments are evaluated the same way (a "type 1" argument is just a computed variable name). Variadic
 ops keep the count in the first slot, so their arguments start one place later.
@@ -246,8 +246,8 @@ loads another scene.
 
 ### Running a scene
 
-Model: `tools/hlvm.py` (headless interpreter; `smoke` runs every scene 10 s: 188 run, 70 move on by
-themselves, 0 fail). Game object fields: +0x14 held object, +0x20 view list, +0x24 inventory list, +0x28 scene
+Model: `tools/hlvm.py` (headless interpreter; `smoke` runs every scene 10 s: 187 run, 71 move on by
+themselves - dc600 now that sound ends are posted - 0 fail). Game object fields: +0x14 held object, +0x20 view list, +0x24 inventory list, +0x28 scene
 list, +0x30 hovered name, +0x4C variables, +0x50 scene script, +0x54 stop, +0x58 inventory bar allowed, +0x80
 video player (its +0x18 = the current video's script).
 
@@ -305,6 +305,43 @@ sound), and at the end `END_#69E7D5A3` (= `#5414F98A`) reaches the scene. `hlvm.
 211, 332 and 454 matches the DOSBox-X shots in pose and place (mean differences 2.2-4.0/255; the rest is the
 256-colour darkening and the pointer). The reference played her at ~12 frames/s, not 15: DOSBox-X lags, so
 timing comes from the data.
+
+**Sounds at run time.** Both kinds sit on a DirectSound buffer at +0x2C, created with pan and volume control
+(flags 0xC2); `+0x38` goes to SetVolume (gain = 10^(v / 2000)); nothing calls SetPan. Flag byte +0x30: 1 = loop,
+0x80 = playing (the object's own idea), 0x10 = paused, and for streams 4 = file open, 8 = file finished.
+
+- *Type 18, in memory* (vtable 0x43F128). Play (0x405C80): a1 < 0 and playing: nothing; a1 < 0 otherwise: from
+  0; else Stop, SetCurrentPosition(a1), Play(loop = +0x30 & 1), set 0x80. Stop (0x405D40): a1 = 0: clear 0x80,
+  Stop; a1 != 0: if sounding, Play again without the loop flag, so the current pass finishes. Toggle (0x405DA0).
+  Pause / resume (0x405CF0 / 0x405D10): Stop + 0x10 / Play + clear 0x10, only while 0x80. **Draw pass**
+  (0x405AE0): 0x80 set and the buffer not sounding: clear 0x80 and post `END_name` (as overlays do). The draw
+  pass ignores 0x10, so a paused type 18 sound is taken as finished on the next pass and can never be resumed
+  (original behaviour; no script seems to rely on it). 65 of the 456 named in-memory sounds have an `END_name`
+  handler in their own scene; e.g. dc600 plays `#57B7BEC2` (1.41 s) when its overlay posts `#71E1E7D6`, and its
+  END handler moves on to the full-screen video `dc5_6` 2.5 s later.
+- *Shared buffers*: the type 0B **link table** (applied at scene load, 0x41E420) calls `a->vfunc[0x10](b)` for
+  each pair (a, b) in order, so chains work. For sounds (0x405C10) a type 18 takes a duplicate of a type 18 b's
+  buffer, keeps its own volume and gets flag 4; only vv522_4 uses it for sounds (#22DB1709 / 170A share 1708's).
+  37 scenes use the same table for pictures of types 1, 2 and 0C (vfunc 0x10 of those classes; not modelled yet).
+- *Type 19, streamed* (vtable 0x43F628): the `.PCM` file (raw 8-bit 22050 Hz mono, no header; 18 in the
+  archives, 5 used by scenes: bb300luke, tsybtsy0, vk700Mum, Mdc05, Mdc07; the maze ones are not scene objects)
+  plays through a 44,100-byte (2 s) looping DirectSound ring (0x41BEB0), filled 8 KB at a time (0x41BDB0 ->
+  0x41BCF0) by the sound manager's timer at 250 ms - the same single-client manager (0x445278) that times the
+  overlay videos. Play (0x41BA20): open the file, seek to a1, two fills, start the timer, Play(looping). A fill
+  only happens when the writer is at least 8 KB behind the play cursor. At the end of the file: looping seeks
+  back to 0; otherwise the rest of the chunk is padded with 0x80, flag 8 is set and the ring is told to play
+  once, so it stops at its next end. Every later fill pads silence, so what is heard after the file is silence,
+  but the stream's end comes on a 2 s boundary: e.g. bb300luke (13.29 s) ends at 14.00 s. One archive file
+  (mazehowl2, 4.04 s) would lose its last 0.04 s this way. Draw pass (0x41BBC0): 0x80 and 8 set, buffer
+  stopped, not paused: stop and post the object's **own name** (not `END_name`); none of the five has such a
+  handler in its scene. Stop with a1 != 0 (0x41BB90) stops the timer first, so the ring plays out to its end
+  without setting flag 8: nothing is posted and 0x80 stays set.
+- Open: whether starting a streamed sound while an overlay video plays takes the manager's timer from the
+  video (the manager has one client; 0x423720 not yet read).
+
+`hlvm.py run ... --wav OUT.wav` mixes every sound and overlay soundtrack of the run (8-bit samples centred on
+0x80, scaled by volume, summed and clipped like DirectSound; loud passages of wv100 clip, as the original's
+mixer would have).
 
 Screen size globals (static start-up 0x40EDE0, never written again): 0x444AC4/0x444AC8 = 640 x 480 (screen,
 used by triggers and overlay clipping), 0x444ACC/0x444AD0 = 640 x 348 (scene view).

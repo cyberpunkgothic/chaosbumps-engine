@@ -4,12 +4,12 @@
 the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
 
     hlvm.py run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--event NAME|0xHASH@MS ...] [--shot OUT.png]
-                                 [--gvd GVDDIR] [--trace]
+                                 [--gvd GVDDIR] [--pcm PCMDIR] [--wav OUT.wav] [--trace]
         load a scene, run its start-up code, then N milliseconds of frames (ONFRAME, posted events, 66 ms
-        animation ticks, draw pass: view triggers and overlay videos), raising the given events at the given
-        times; print what happened (videos, sounds, scene changes, pans, fades); optionally save the screen
-        view at the end, overlay video included (needs ffmpeg).  GVDDIR defaults to a 'gvd' folder next to
-        GSFDIR.
+        animation ticks, draw pass: view triggers, overlay videos, sound ends), raising the given events at the
+        given times; print what happened (videos, sounds, scene changes, pans, fades); optionally save the
+        screen view at the end, overlay video included (needs ffmpeg), and the run's sound mix (scene sounds +
+        overlay soundtracks).  GVDDIR / PCMDIR default to 'gvd' / 'pcm' folders next to GSFDIR.
     hlvm.py smoke GSFDIR [FILE ...]
         start every scene and run 10 s of frames; report scripts that fail (unknown ops, bad objects)
 
@@ -106,6 +106,14 @@ class Scene:
             init_object(o)
             self.objs.append(o)
         self.pic['children'] = self.objs           # draw order = list order
+        # type 0x0B link table (gb.exe 0x41E420): for each pair (a, b), a->vfunc[0x10](b) lets a use b's data,
+        # in order, so chains work.  Sounds (0x405C10): a 0x18 takes a duplicate of a 0x18's buffer, keeping its
+        # own volume.  (Pictures of types 1/2/12 are shared the same way; not modelled here yet.)
+        for lk in (o for o in objs if o and o['type'] == 0x0B):
+            for a, b in lk['pairs']:
+                A, B = self.find(a), self.find(b)
+                if A and B and A['type'] == 0x18 and B['type'] == 0x18 and B.get('data') is not None:
+                    A['data'] = B['data']; A['wfx'] = B.get('wfx'); A['flags'] |= 4
         self.width = pic['w'] if pic['f54'] else 0  # panorama wrap width (0 = no scrolling)
         self.scroll = scroll % self.width if self.width else 0
 
@@ -163,18 +171,115 @@ class Overlay:
         self.f0 = min(max(frame, 0), self.g['n'] - 1); self.t0 = t; self.cur = self.f0 - 1
         self.paused = None; self.running = True
 
+    def audio(self, frame):
+        """The video's sound from `frame` on: the preload then each chunk's audio, one stream (22050 Hz u8),
+        entered at the audio of the frames before `frame` (for the --wav mix; not timed against gb.exe's own
+        audio stream, which runs on its own clock)."""
+        g = self.g
+        if not hasattr(self, '_audio'):
+            pre = self.d[g['preload'][0]:g['preload'][0] + g['preload'][1]]
+            parts = [gvd.buf(self.d, c)[c['audio'][0]:c['audio'][0] + c['audio'][1]] for c in g['chunks']]
+            self._audio = pre + b''.join(parts); self._start = [0]
+            for p in parts:
+                self._start.append(self._start[-1] + len(p))
+        return self._audio[self._start[min(frame, len(self._start) - 1)]:]
+
     def position(self, t):
         if self.paused is not None:
             t = self.paused
         return self.f0 + int((t - self.t0) / self.ms)
 
 
+STREAM_RING, STREAM_CHUNK, STREAM_TICK = 44100, 0x2000, 250     # gb.exe 0x41BEF5, 0x41BE2C, 0x41BAC3
+
+
+def stream_output(data, ring, rate):
+    """What a non-looping streamed sound (type 0x19) really plays: gb.exe keeps a 2 s DirectSound ring
+    (STREAM_RING bytes, playing looped), filled 8 KB at a time from the .PCM file on a 250 ms timer (fill
+    0x41BDB0, read 0x41BCF0), only when the writer is at least 8 KB behind the play cursor.  At the end of the
+    file it pads the rest of the chunk with silence (0x80), sets flag 8 and switches the buffer to play once,
+    so it stops at the next end of the ring: up to 2 s of silence and old ring data after the file, or the
+    file's tail cut off if the writer was a lap ahead.  `ring` is the object's bytearray (kept between plays,
+    as the real buffer is).  Returns the bytes played, in order."""
+    out = bytearray(); rp = 0; w = 0; once = False; stop_at = None
+    def fill(p):
+        nonlocal rp, w, once
+        if (p > w and p < w + STREAM_CHUNK) or (p <= w and STREAM_RING + p < w + STREAM_CHUNK):
+            return
+        parts = [(w, min(STREAM_CHUNK, STREAM_RING - w))]
+        if parts[0][1] < STREAM_CHUNK:
+            parts.append((0, STREAM_CHUNK - parts[0][1]))
+        for off, n in parts:
+            r = max(0, min(n, len(data) - rp))
+            ring[off:off + r] = data[rp:rp + r]; rp += r
+            if r < n:
+                if not once and w + r > p:
+                    once = True                          # Play(0, 0, 0): stop at the end of the ring
+                ring[off + r:off + n] = b'\x80' * (n - r)
+            w += n
+        if w >= STREAM_RING:
+            w -= STREAM_RING
+    fill(0); fill(0)                                     # 0x41BA95: two fills before Play
+    played = 0; t = 0
+    while played < len(data) + 4 * STREAM_RING:
+        t += STREAM_TICK
+        upto = int(t * rate / 1000)
+        if once and stop_at is None:
+            stop_at = (played // STREAM_RING + 1) * STREAM_RING
+        if stop_at is not None:
+            upto = min(upto, stop_at)
+        while played < upto:
+            p = played % STREAM_RING; n = min(upto - played, STREAM_RING - p)
+            out += ring[p:p + n]; played += n
+        if stop_at is not None and played >= stop_at:
+            break
+        fill(played % STREAM_RING)
+    return bytes(out)
+
+
+class Sound:
+    """A sound object's state.  Type 0x18 (gb.exe 0x405C80 play, 0x405D40 stop, 0x405DA0 toggle, 0x405CF0 /
+    0x405D10 pause / resume, 0x405AE0 draw pass) is one static DirectSound buffer; type 0x19 (0x41BA20,
+    0x41BB90, 0x41BB00 / 0x41BB40, 0x41BBC0) streams a .PCM file through a ring (stream_output).  `playing`
+    is the object's 0x80 flag; `hw` is whether the DirectSound buffer itself is playing.  Every stretch of
+    sound is kept as a segment (start ms, bytes, rate, gain, loop, cut ms) for the --wav mix."""
+    def __init__(self, o, data, rate):
+        self.o = o; self.data = data or b''; self.rate = rate
+        self.gain = 10 ** (s32(o.get('f38', 0)) / 2000)   # +0x38: SetVolume, hundredths of a dB
+        self.playing = False; self.paused = False; self.loop = False; self.flag8 = False
+        self.ring = bytearray(b'\x80' * STREAM_RING)
+        self.seg = None; self.segs = []
+
+    def _open(self, t, src, loop):
+        self._cut(t)
+        self.seg = [t, src, self.rate, self.gain, loop, None]; self.segs.append(self.seg)
+
+    def _cut(self, t):
+        if self.seg and self.seg[5] is None:
+            self.seg[5] = t
+        self.seg = None
+
+    def end_time(self):
+        """When the open segment stops by itself (None = never)."""
+        s = self.seg
+        if not s or s[4]:
+            return None if s else 0
+        return s[0] + len(s[1]) * 1000 / s[2]
+
+    def hw(self, t):
+        e = self.end_time()
+        return self.seg is not None and (e is None or t < e)
+
+
 class VM:
-    def __init__(self, gsfdir, trace=False, seed=1, gvddir=None):
+    def __init__(self, gsfdir, trace=False, seed=1, gvddir=None, pcmdir=None):
         if gvddir is None:                       # default: a 'gvd' folder next to the .gsf folder
             sib = os.path.join(os.path.dirname(os.path.abspath(gsfdir)), 'gvd')
             gvddir = sib if os.path.isdir(sib) else gsfdir
-        self.gvddir = gvddir
+        if pcmdir is None:                       # streamed sounds' .PCM files: a 'pcm' folder next to it
+            sib = os.path.join(os.path.dirname(os.path.abspath(gsfdir)), 'pcm')
+            pcmdir = sib if os.path.isdir(sib) else gsfdir
+        self.gvddir = gvddir; self.pcmdir = pcmdir; self.sounds = []
         self.dir = gsfdir; self.vars = Vars(); self.rand = MSRand(seed)
         self.t = 0.0; self.next_anim = ANIM_MS
         self.log = []; self.trace = trace
@@ -239,6 +344,8 @@ class VM:
                 self.view_trigger(o)
             elif o['type'] == 4:
                 self.overlay_pass(o)
+            elif o['type'] in (0x18, 0x19):
+                self.sound_pass(o)
         self.t += FRAME_MS
 
     # --- type 6 triggers (gb.exe 0x40B550 draw, 0x40B790 tick) ------------------------------------------
@@ -296,11 +403,22 @@ class VM:
         if a1 < 0:
             return
         o['ov'].start(self.t, a1)
+        self.overlay_sound(o, o['ov'].f0)
         if not o.get('playing'):
             o['playing'] = True
             self.say('overlay video', gsf.name(o['f24']), 'play from frame', a1)
         else:
             self.say('overlay video', gsf.name(o['f24']), 'seek to frame', a1)
+
+    def overlay_sound(self, o, frame=None):
+        """The overlay's soundtrack in the --wav mix: from `frame` on, or (None) stop it."""
+        snd = o.get('ovsnd')
+        if snd is None:
+            snd = o['ovsnd'] = Sound({}, b'', 22050); self.sounds.append(snd)
+        if frame is None:
+            snd._cut(self.t)
+        else:
+            snd._open(self.t, o['ov'].audio(frame), False)
 
     def overlay_pass(self, o):
         """Per draw pass: deliver the object blocks of the frames the decoder has reached, then (0x409080) if the
@@ -353,6 +471,105 @@ class VM:
             return ('gosub', a[0] & 0xFFFFFFFF)
         elif op == 0x17:
             return 'end'
+
+    # --- sounds: type 0x18 in memory, type 0x19 streamed from a .PCM file -------------------------------
+    def sound(self, o):
+        snd = o.get('snd')
+        if snd is None:
+            rate = o['wfx'][2] if o.get('wfx') else 22050
+            data = o.get('data')
+            if o['type'] == 0x19:
+                name = o['ref'].split(b'\0')[0].decode('latin-1')
+                files = {f.lower(): f for f in os.listdir(self.pcmdir)}
+                if name.lower() in files:
+                    data = open(os.path.join(self.pcmdir, files[name.lower()]), 'rb').read()
+                else:
+                    self.say('sound', gsf.name(o['f24']), name, 'not found')
+            elif data is None:                   # flags 4 with no link-table pair: no buffer at all
+                self.say('sound', gsf.name(o['f24']), 'has no data (flags 4, not linked)')
+            snd = o['snd'] = Sound(o, data, rate); self.sounds.append(snd)
+        return snd
+
+    def sound_play(self, o, a1):
+        """Op 01/02.  a1 < 0: carry on if playing, else play from the start; else play from byte a1
+        (type 0x19: from file offset a1).  Loops if +0x30 & 1 (type 0x19: the ring loops the file)."""
+        snd = self.sound(o); a1 = s32(a1)
+        if a1 < 0:
+            if snd.playing:
+                return
+            a1 = 0
+        snd.loop = bool(o['f30'] & 1); snd.paused = False
+        if o['type'] == 0x19:
+            src = snd.data[a1:]
+            snd.flag8 = not snd.loop                 # a non-looping stream always reaches the end of its file
+            if not snd.loop:
+                src = stream_output(src, snd.ring, snd.rate)
+            snd._open(self.t, src, snd.loop)
+        else:
+            snd._open(self.t, snd.data[a1:] if not snd.loop else snd.data, snd.loop)
+            if snd.loop and a1:                  # looping from a1: the first pass starts part-way in
+                snd.seg[0] -= a1 * 1000 / snd.rate
+                snd.seg.append(self.t)           # (sounding from here)
+        snd.playing = True
+        self.say('sound', gsf.name(o['f24']), 'play from', a1, 'loop' if snd.loop else '',
+                 '(%.2f s)' % ((snd.end_time() - self.t) / 1000) if not snd.loop else '')
+
+    def sound_stop(self, o, a1):
+        """Op 07.  a1 = 0: stop now (no event).  a1 != 0: if it is sounding, play it once more without looping,
+        i.e. let the current pass finish; the draw pass then posts its end."""
+        snd = self.sound(o)
+        if not a1:
+            snd._cut(self.t); snd.playing = False
+            self.say('sound', gsf.name(o['f24']), 'stop')
+        elif o['type'] == 0x19 and snd.hw(self.t) and not snd.flag8:
+            # 0x41BB90: the fill timer stops first, so the ring plays on to its end and stops; flag 8 is never
+            # set, so nothing is posted and the object stays flagged playing
+            s = snd.seg; played = int((self.t - s[0]) * s[2] / 1000)
+            stop_at = (played // STREAM_RING + 1) * STREAM_RING
+            src = s[1] * (stop_at // max(len(s[1]), 1) + 1)
+            s[1] = src[:stop_at]; s[4] = False
+            self.say('sound', gsf.name(o['f24']), 'stop at the end of the ring')
+        elif snd.hw(self.t) and snd.seg[4]:
+            s = snd.seg; n = len(s[1]); per = n * 1000 / s[2]
+            done = int((self.t - s[0]) // per) + 1
+            s[4] = False; s[1] = s[1] * done              # sounds to the end of the current pass
+            self.say('sound', gsf.name(o['f24']), 'finish this pass (%.2f s)' % ((s[0] + done * per - self.t) / 1000))
+
+    def sound_pass(self, o):
+        """Draw pass (0x405AE0 / 0x41BBC0): a sound flagged playing whose buffer has stopped posts its end:
+        type 0x18 END_<name>, type 0x19 its own name (and only after the stream reached the end of the file,
+        and not while paused).  A paused 0x18 sound counts as stopped, so pausing one ends it (see op 2C)."""
+        snd = o.get('snd')
+        if not snd or not snd.playing or snd.hw(self.t):
+            return
+        if o['type'] == 0x19 and (snd.paused or not snd.flag8):
+            return
+        snd.playing = False; snd._cut(self.t)
+        if o['f24']:
+            self.say('sound', gsf.name(o['f24']), 'ended')
+            self.post(join(END, o['f24']) if o['type'] == 0x18 else o['f24'], 'sound end')
+
+    def sound_pause(self, o, pause):
+        """Op 2C on a sound: pause (0x405CF0 / 0x41BB00) stops the buffer and sets flag 0x10; resume
+        (0x405D10 / 0x41BB40) plays it on, looping as before.  Type 0x18's draw pass does not look at 0x10, so a
+        paused 0x18 sound is taken as finished (END posted, 0x80 cleared) and cannot be resumed."""
+        snd = self.sound(o)
+        if pause and snd.playing and not snd.paused:
+            s = snd.seg
+            if s:
+                done = (self.t - s[0]) * s[2] / 1000
+                rest = s[1][int(done) % len(s[1]):] if s[4] and s[1] else s[1][int(done):]
+                snd._cut(self.t); snd.rest = (rest, s[4])
+            snd.paused = True
+            self.say('sound', gsf.name(o['f24']), 'pause')
+        elif not pause and snd.playing and snd.paused:
+            rest, loop = getattr(snd, 'rest', (b'', False))
+            snd.paused = False
+            snd._open(self.t, rest if not loop else rest + snd.data, loop)   # loop: rest, then whole passes
+            if loop:
+                snd.seg[1] = snd.data; snd.seg[0] -= (len(snd.data) - len(rest)) * 1000 / snd.rate
+                snd.seg.append(self.t)
+            self.say('sound', gsf.name(o['f24']), 'resume')
 
     def run_for(self, ms, events=()):
         end = self.t + ms
@@ -453,7 +670,7 @@ class VM:
             elif obj['type'] == 4:
                 self.overlay_play(obj, a[1])
             elif obj['type'] in (0x18, 0x19):
-                self.say('sound', gsf.name(obj['f24']), 'play from', a[1], 'loop' if obj['f30'] & 1 else '')
+                self.sound_play(obj, a[1])
         elif op == 0x03:
             if obj: obj['f24'] = a[1] & 0xFFFFFFFF
         elif op == 0x05:
@@ -464,14 +681,18 @@ class VM:
             if obj and obj['type'] == 4:
                 if obj.get('ov'):
                     obj['ov'].running = False; obj['ov'].script = None
+                    self.overlay_sound(obj)
                 if obj.get('playing'):
                     self.say('overlay video', gsf.name(obj['f24']), 'stop')
                 obj['playing'] = False
             elif obj and obj['type'] in (0x18, 0x19):
-                self.say('sound', gsf.name(obj['f24']), 'stop' if not a[1] else 'stop-if-done')
-        elif op == 0x08:
+                self.sound_stop(obj, a[1])
+        elif op == 0x08:                           # 0x405DA0: sounding -> stop(0), else play(0)
             if obj and obj['type'] in (0x18, 0x19):
-                self.say('sound', gsf.name(obj['f24']), 'toggle')
+                if self.sound(obj).hw(self.t):
+                    self.sound_stop(obj, 0)
+                else:
+                    self.sound_play(obj, 0)
         elif op in (0x09, 0x0A):                   # one place later / earlier in the draw order
             if obj:
                 L = sc.objs; i = L.index(obj); j = i + 1 if op == 0x09 else i - 1
@@ -571,9 +792,13 @@ class VM:
             ov = obj.get('ov') if obj and obj['type'] == 4 else None
             if ov:                                 # a1 != 0: pause (0x41D2C0), else resume (0x41D300)
                 if a[1] and ov.paused is None:
-                    ov.paused = self.t
+                    ov.paused = self.t; self.overlay_sound(obj)
                 elif not a[1] and ov.paused is not None:
                     ov.t0 += self.t - ov.paused; ov.paused = None
+                    if obj.get('playing'):
+                        self.overlay_sound(obj, max(ov.position(self.t), 0))
+            elif obj and obj['type'] in (0x18, 0x19):
+                self.sound_pause(obj, a[1])
             self.say('play/pause', gsf.name(a[0]) if a[0] else 'video', a[1])
         elif op in (0x04, 0x1A, 0x25, 0x00):
             pass
@@ -692,6 +917,38 @@ def draw_overlay(vm, o, im):
     im.paste(fr.crop((l, t, r, b)), (vm.screen_x(o) + o['rect'][0] + l, o['y'] + o['rect'][1] + t - pic_y), mask)
 
 
+def mix(vm, out, rate=22050, until=None):
+    """Write every sound segment of the run to a 16-bit mono WAV at `rate` (DirectSound-style: 8-bit samples
+    centred on 0x80, scaled by each object's volume, summed and clipped).  Other rates are resampled by
+    nearest sample."""
+    import array, wave
+    until = vm.t if until is None else until
+    n = int(until * rate / 1000) + 1
+    acc = array.array('f', bytes(4 * n))
+    for snd in vm.sounds:
+        for seg in snd.segs:
+            t0, src, srate, gain, loop, cut = seg[:6]
+            if not src:
+                continue
+            frm = seg[6] if len(seg) > 6 else t0         # a looped segment may start sounding part-way in
+            end = min(cut if cut is not None else until, until)
+            if not loop:
+                end = min(end, t0 + len(src) * 1000 / srate)
+            i0 = max(int(frm * rate / 1000), 0); i1 = min(int(end * rate / 1000), n)
+            step = srate / rate; L = len(src)
+            for i in range(i0, i1):
+                k = int((i - t0 * rate / 1000) * step)
+                if loop:
+                    k %= L
+                elif k >= L:
+                    break
+                acc[i] += (src[k] - 128) * gain
+    pcm = array.array('h', (max(-32768, min(32767, int(v * 256))) for v in acc))
+    with wave.open(out, 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(pcm.tobytes())
+    print('sound mix %.2f s -> %s' % (until / 1000, out))
+
+
 def parse_event(s):
     name, _, ms = s.partition('@')
     h = int(name, 16) if name.lower().startswith('0x') else gbhash(name)
@@ -704,7 +961,7 @@ def main():
         print(__doc__); return
     if a[0] == 'run':
         gdir, f = a[1], a[2]
-        opt = {'--scroll': '0', '--ms': '0', '--shot': None, '--gvd': None}
+        opt = {'--scroll': '0', '--ms': '0', '--shot': None, '--gvd': None, '--pcm': None, '--wav': None}
         events = []; trace = False; i = 3
         while i < len(a):
             if a[i] == '--event':
@@ -713,12 +970,14 @@ def main():
                 trace = True; i += 1
             else:
                 opt[a[i]] = a[i + 1]; i += 2
-        vm = VM(gdir, trace, gvddir=opt['--gvd'])
+        vm = VM(gdir, trace, gvddir=opt['--gvd'], pcmdir=opt['--pcm'])
         try:
             vm.load(f, int(opt['--scroll']))
             vm.run_for(float(opt['--ms']), events)
         except Stop as e:
             vm.say('scene ended:', e.args[0])
+        if opt['--wav']:
+            mix(vm, opt['--wav'])
         if opt['--shot']:
             from PIL import Image
             sc = vm.scene

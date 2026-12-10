@@ -8,10 +8,11 @@ Own-code reimplementation of the engine behind late-1990s DreamWorks Interactive
 - `doc/formats.md` - file formats and engine behaviour, worked out from the game files and `gb.exe`.
 - `tools/` - Python tools (run with the project `.venv`):
   - `fsh2.py` - `.cfs` archive reader; `gsf.py` - scene files; `gvd.py` - video files; `gbhash.py` - name hashes.
-  - `hlvm.py` - headless scene interpreter (scripts, events, overlay videos, `--shot` screenshots).
+  - `hlvm.py` - headless scene interpreter (scripts, events, overlay videos, sounds; `--shot` screenshots,
+    `--wav` sound mix).
   - `winrun.py` - boots a reference Windows 95 pack in DOSBox-X and captures screenshots for comparison.
   - `vfwdec.c` - 32-bit Video for Windows test oracle (decodes frames with an installed codec DLL).
-  - `re/dump.py`, `re/xref.py` - disassembly and cross-reference helpers for `gb.exe`.
+  - `re/dump.py`, `re/xref.py`, `re/vtable.py` - disassembly, cross-reference and vtable helpers for `gb.exe`.
 
 ## Not in git
 
