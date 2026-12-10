@@ -3,14 +3,18 @@
 """HorrorLand script interpreter: a headless model of gb.exe's scene runner, for working out behaviour before
 the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
 
-    hlvm.py run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--event NAME|0xHASH@MS ...] [--shot OUT.png]
+    hlvm.py run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--event NAME|0xHASH@MS ...] [--click X,Y@MS ...]
+                                 [--shot OUT.png]
                                  [--gvd GVDDIR] [--pcm PCMDIR] [--wav OUT.wav [--headroom DB]] [--trace]
         load a scene, run its start-up code, then N milliseconds of frames (ONFRAME, posted events, 66 ms
         animation ticks, draw pass: view triggers, overlay videos, sound ends), raising the given events at the
         given times; print what happened (videos, sounds, scene changes, pans, fades); optionally save the
         screen view at the end, overlay video included (needs ffmpeg), and the run's sound mix (scene sounds +
         overlay soundtracks; 6 dB headroom + soft limiter by default, --headroom 0 = the original's hard
-        clipping).  GVDDIR / PCMDIR default to 'gvd' / 'pcm' folders next to GSFDIR.
+        clipping).  GVDDIR / PCMDIR default to 'gvd' / 'pcm' folders next to GSFDIR.  --event clicks an object
+        by name; --click clicks at a view position with the game's hit tests (scene objects, then the
+        full-screen video's hot spots).  A scene with a full-screen video (type 9, e.g. dc850r1) runs as a
+        video scene: one pass per video frame, ending with the video.
     hlvm.py smoke GSFDIR [FILE ...]
         start every scene and run 10 s of frames; report scripts that fail (unknown ops, bad objects)
 
@@ -84,10 +88,10 @@ class MSRand:
 
 
 class Script:
-    def __init__(self, d, o):
+    def __init__(self, d, o, start=True):
         self.d = d
         ents, self.cs, self.cl = gsf.script(d, o)
-        self.entries = {0: 0}
+        self.entries = {0: 0} if start else {}
         self.entries.update({h: off for h, off in ents})
 
 
@@ -99,6 +103,9 @@ class Scene:
         objs = gsf.walk(d)
         sc = [o for o in objs if o and o['type'] == 0x15]
         self.script = Script(d, sc[0]['at']) if sc else None
+        # a top-level type 9 object is a full-screen video player (gb.exe loader 0x41E2F0): a "video scene"
+        vids = [o['file'] for o in objs if o and o['type'] == 9]
+        self.video = vids[0] if vids else None
         pic = [o for o in objs if o and o['type'] == 8][0]
         self.pic = dict(pic)
         self.objs = []
@@ -189,6 +196,50 @@ class Overlay:
         if self.paused is not None:
             t = self.paused
         return self.f0 + int((t - self.t0) / self.ms)
+
+
+class FullVideo(Overlay):
+    """The full-screen video of a video scene (type 9 player, game +0x80).  Each frame's object block
+    (0x41C8D0) replaces the hot-spot list (player +0x14: its type 0x11 objects, positions in view
+    coordinates) and hands over its type 0x15 script (player +0x18), which the scene loop runs once from the
+    start (0x411A66) and which also gets first go at every event (0x4108A0)."""
+    def __init__(self, path):
+        super().__init__(path)
+        self.hotspots = []; self.script = None; self.pending = False
+
+    def deliver(self, vm, upto):
+        while self.cur < min(upto, self.g['n'] - 1):
+            self.cur += 1
+            c = self.g['chunks'][self.cur]
+            if not c['z']:
+                continue
+            blk, objs = gvd.objects(self.d, c)
+            self.hotspots = []; self.script = None
+            for ob in objs:
+                if ob['type'] == 6:
+                    vm.post(ob['f24'], 'from video frame %d' % self.cur)
+                elif ob['type'] == 0x15:
+                    self.script = Script(blk, ob['at'], start=False); self.pending = True
+                elif ob['type'] != 9:
+                    o = dict(ob); o['x'], o['y'] = gsf.pos(ob)[:2]; o['frame'] = self.cur
+                    self.hotspots.append(o)
+
+
+def point_in_poly(pts, px, py):
+    """gb.exe 0x4032B0's even-odd test: points are u32 = u16 x | u16 y << 16, relative to the rectangle; an
+    edge counts when py lies in [y1, y2) either way round, and its crossing x = x1 + (x2 - x1) * (py - y1) /
+    (y2 - y1) (C division, towards 0) is greater than px."""
+    inside = False; n = len(pts)
+    for i in range(n):
+        x1, y1 = pts[i] & 0xFFFF, pts[i] >> 16
+        x2, y2 = pts[(i + 1) % n] & 0xFFFF, pts[(i + 1) % n] >> 16
+        if (py < y1) == (py < y2) or y1 == y2:
+            continue
+        num = (x2 - x1) * (py - y1); den = y2 - y1
+        q = abs(num) // abs(den) * (1 if (num >= 0) == (den > 0) else -1)
+        if q + x1 > px:
+            inside = not inside
+    return inside
 
 
 STREAM_RING, STREAM_CHUNK, STREAM_TICK = 44100, 0x2000, 250     # gb.exe 0x41BEF5, 0x41BE2C, 0x41BAC3
@@ -303,20 +354,91 @@ class VM:
 
     def load(self, name, scroll=0):
         self.scene = Scene(self.path(name), scroll)
+        self.player = None
         self.say('scene', self.scene.name, 'scroll', self.scene.scroll)
+        if self.scene.video:
+            path = self.find_gvd(self.scene.video)
+            if path:
+                self.player = FullVideo(path)
+                self.say('video scene: full-screen video', os.path.basename(path))
+            else:
+                self.say('video scene: video', self.scene.video, 'not found')
         self.raise_event(0)                      # start-up code (gb.exe 0x4119B0)
+        if self.player:                          # 0x411A21: play from frame 0, the game as the clock's client
+            self.player.start(self.t, 0); self.mgr_start(self.player, 2)
+            self.player_obj = {'ov': self.player}
+            self.overlay_sound(self.player_obj, 0)
 
     # --- events ------------------------------------------------------------------------------------------
     def raise_event(self, h):
-        """gb.exe 0x4108A0: run handler h in the video's script (not modelled yet) and the scene's; True if
-        either had it."""
+        """gb.exe 0x4108A0: run handler h in the full-screen video's current script (player +0x18), then in
+        the scene's; True if either had it."""
+        done = False
+        p = getattr(self, 'player', None)
+        if p and p.script and h and h in p.script.entries:
+            if self.trace:
+                self.say('event', EVENT_NAMES.get(h, gsf.name(h)), '(video script)')
+            self.run(p.script, p.script.entries[h]); done = True
         s = self.scene.script
         if s is None or h not in s.entries:
-            return False
+            return done
         if self.trace and h:
             self.say('event', EVENT_NAMES.get(h, gsf.name(h)))
         self.run(s, s.entries[h])
         return True
+
+    # --- clicks at a position (gb.exe 0x410CF9 with the hit tests below) -------------------------------------
+    def hit(self, o, x, y, scrolled=True):
+        """Object vfunc 0x2C: does the view point (x, y) hit o?  Type 0x11 (0x4032B0): its screen rectangle,
+        then an even-odd test against its polygon (u16 x, u16 y points relative to the rectangle).  Sprites
+        (0x401810; types 1, 2, 3, 5, 0C): the rectangle, then the current picture's opaque pixels (no picture:
+        the whole rectangle).  Overlays (0x4091E0): the rectangle (then the matte, not modelled).  Types 0D/0E:
+        the rectangle.  Triggers and sounds: never."""
+        t = o['type']
+        if t in (6, 0x18, 0x19, 9, 0x0B, 0x15, 0x16):
+            return False
+        pic = gsf.current_picture(o) if t in (1, 2, 3, 5, 0x0C) else None
+        if t == 0x11:                            # 0x41A410(.., 0): position + box size (+0x10), not the rect
+            l, tp = 0, 0; r, b = gsf.pos(o)[2:]
+        else:
+            l, tp, r, b = pic[0] if pic else o['rect']
+        sx = self.screen_x(o) if scrolled else o['x']     # the video's hot spots are tested at scroll 0
+        L, T, R, B = sx + l, o['y'] + tp, sx + r, o['y'] + b
+        if not (L <= x < R and T <= y < B):
+            return False
+        if t == 0x11:
+            return point_in_poly(o['list'], x - L, y - T)
+        if pic and pic[1]:
+            w, h = r - l, b - tp
+            try:
+                _, mask = gsf.decode_sprite(pic[1], w, h, o['flags'])
+            except Exception:
+                return True
+            return bool(mask[(y - T) * w + (x - L)])
+        return True
+
+    def hit_scene(self, x, y):
+        """0x4051D0: the last object in draw order that is hit; skips the held object and objects with flags
+        2 (hidden) or 0x4000 (not clickable).  (Near the top/bottom edges only flag-0x1000 objects count; that
+        band is not modelled.)"""
+        found = None
+        for o in self.scene.objs:
+            if o is self.held or o['flags'] & 0x4002:
+                continue
+            if self.hit(o, x, y):
+                found = o
+        return found
+
+    def click_at(self, x, y):
+        """A click at view position (x, y): the scene's hit test, else the full-screen video's hot spots
+        (0x41CAC0: the last of the current list that is hit); then as click()."""
+        o = self.hit_scene(x, y)
+        if o is None and getattr(self, 'player', None):
+            for h in self.player.hotspots:
+                if self.hit(h, x, y, scrolled=False):
+                    o = h
+        self.say('click at', (x, y), '->', gsf.name(o['f24']) if o and o['f24'] else 'background')
+        self.click(o['f24'] if o and o['f24'] else None)
 
     def click(self, target=None):
         """gb.exe 0x410CF9: HELD_TARGET then TARGET; on the background HELD_BACKGROUND then BACKGROUND."""
@@ -331,7 +453,7 @@ class VM:
             self.raise_event(BACKGROUND)
 
     # --- frames ------------------------------------------------------------------------------------------
-    def frame(self):
+    def frame(self, dt=FRAME_MS):
         """gb.exe 0x411340: ONFRAME, posted events, then the 66 ms animation clock."""
         self.raise_event(ONFRAME)
         q, self.queue = self.queue, []
@@ -348,7 +470,7 @@ class VM:
                 self.overlay_pass(o)
             elif o['type'] in (0x18, 0x19):
                 self.sound_pass(o)
-        self.t += FRAME_MS
+        self.t += dt
 
     # --- type 6 triggers (gb.exe 0x40B550 draw, 0x40B790 tick) ------------------------------------------
     def screen_x(self, o):
@@ -634,14 +756,46 @@ class VM:
             self.say('sound', gsf.name(o['f24']), 'resume')
 
     def run_for(self, ms, events=()):
+        """events: (name hash, ms) = a click on that object, or ((x, y), ms) = a click at that view position."""
         end = self.t + ms
         ev = sorted(events, key=lambda e: e[1])
         while self.t < end:
             while ev and ev[0][1] <= self.t:
                 h, _ = ev.pop(0)
-                self.say('input', EVENT_NAMES.get(h, gsf.name(h)))
-                self.click(h) if h != BACKGROUND else self.click(None)
-            self.frame()
+                if isinstance(h, tuple):
+                    self.click_at(*h)
+                else:
+                    self.say('input', EVENT_NAMES.get(h, gsf.name(h)))
+                    self.click(h) if h != BACKGROUND else self.click(None)
+            if getattr(self, 'player', None):
+                self.video_scene_step()
+            else:
+                self.frame()
+
+    def video_scene_step(self):
+        """One turn of the video-scene loop (gb.exe 0x411A2C): wait for the video clock's tick (0x4236E0; no
+        wait while paused, so a paused video scene runs passes as fast as an ordinary scene and the frame
+        holds), deliver the frames' object blocks, run a new block script once from its start (0x411A66),
+        one pass, then drop the script (0x41C8A0).  The scene ends when the video stops (0x41C5C0 false):
+        the player is stopped (0x41D350) and no END is posted."""
+        p = self.player
+        if p.paused is None:
+            nxt = p.t0 + (p.position(self.t) - p.f0 + 1) * p.ms
+            dt = max(nxt - self.t, 0.001)
+        else:
+            dt = FRAME_MS
+        p.deliver(self, p.position(self.t))
+        if p.paused is None and p.position(self.t) >= p.g['n']:
+            self.mgr_stop(p, True)
+            self.say('video scene: video ended at frame', p.cur)
+            raise Stop(('video scene ended', self.scene.name))
+        s = p.script if p.pending else None
+        p.pending = False
+        if s:
+            self.run(s, 0)
+        self.frame(dt)
+        if s:
+            p.script = None
 
     # --- the executor (gb.exe 0x40FE80) ----------------------------------------------------------------
     def eval(self, d, p):
@@ -776,8 +930,20 @@ class VM:
             pass                                   # repaint now
         elif op == 0x0F:
             if obj: obj['x'], obj['y'] = s32(a[1]), s32(a[2]); sync_pos(obj)
-        elif op == 0x10:
-            self.say('video player call', a)
+        elif op == 0x10:                           # 0x41DFF0: seek the full-screen video (a1 != 0: relative)
+            p = getattr(self, 'player', None)
+            if p:
+                f = s32(a[0]) + (max(p.cur, 0) if a[1] else 0)
+                f = min(max(f, 0), p.g['n'] - 1)
+                paused = p.paused
+                p.start(self.t, f); p.cur = f - 1
+                if paused is not None:
+                    p.paused = self.t
+                else:
+                    self.overlay_sound(self.player_obj, f)
+                self.say('video seek to frame', f)
+            else:
+                self.say('video seek (no full-screen video)', a)
         elif op == 0x11:
             self.t += a[0]
         elif op == 0x12:
@@ -862,12 +1028,16 @@ class VM:
                     self.vars.write(k, v)
         elif op == 0x2C:
             ov = obj.get('ov') if obj and obj['type'] == 4 else None
+            if not a[0] and getattr(self, 'player', None):
+                ov = self.player                   # a0 = 0: the full-screen video (0x41D2C0 / 0x41D300)
+                obj = self.player_obj
             if ov:                                 # a1 != 0: pause (0x41D2C0), else resume (0x41D300)
                 if a[1] and ov.paused is None:
-                    ov.paused = self.t; self.overlay_sound(obj)
+                    ov.paused = self.t
+                    if obj: self.overlay_sound(obj)
                 elif not a[1] and ov.paused is not None:
                     ov.t0 += self.t - ov.paused; ov.paused = None
-                    if obj.get('playing'):
+                    if obj and (obj.get('playing') or obj is getattr(self, 'player_obj', None)):
                         self.overlay_sound(obj, max(ov.position(self.t), 0))
             elif obj and obj['type'] in (0x18, 0x19):
                 self.sound_pause(obj, a[1])
@@ -1043,6 +1213,9 @@ def mix(vm, out, rate=22050, until=None, headroom=HEADROOM_DB):
 
 def parse_event(s):
     name, _, ms = s.partition('@')
+    if ',' in name:                                     # X,Y = a click at that view position
+        x, y = name.split(',')
+        return (int(x), int(y)), float(ms or 0)
     h = int(name, 16) if name.lower().startswith('0x') else gbhash(name)
     return h, float(ms or 0)
 
@@ -1057,7 +1230,7 @@ def main():
                '--headroom': str(HEADROOM_DB)}
         events = []; trace = False; i = 3
         while i < len(a):
-            if a[i] == '--event':
+            if a[i] in ('--event', '--click'):
                 events.append(parse_event(a[i + 1])); i += 2
             elif a[i] == '--trace':
                 trace = True; i += 1

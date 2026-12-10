@@ -73,12 +73,12 @@ start-up; vtable slot 1 is the class's load routine, slot 2 returns the type.
 | 05 | 41A680 | 43F570 | 41A930 | 7 | multi-frame sprite |
 | 06 | 40B380 | 43F2A0 | 40B8F0 | 62 | base + flag byte |
 | 08 | 405520 | 43F290 | 4055A0 | 258 | scene picture; container (child objects follow) |
-| 09 | 41C180 | 43F680 | 41E130 | 31 | video file name |
+| 09 | 41C180 | 43F680 | 41E130 | 31 | video player (the file name is all it stores); top level in a `.gsf` = a video scene |
 | 0B | 41EF40 | 43F750 | 41F100 | 45 | link table: u32 pairs (a, b), a uses b's data (see Sounds at run time) |
 | 0C | 41E930 | 43F6F8 | 41EAE0 | 28 | text (op27 sprintf target) + font child |
 | 0D | 412790 | 43F528 | 41A4B0 | 1 | base only |
 | 0E | 40C860 | 43F528 | 41A4B0 | 1 | base only |
-| 11 | 4030E0 | 43F070 | 4033E0 | 1027 | base + u32 list (hot spots?) |
+| 11 | 4030E0 | 43F070 | 4033E0 | 1027 | hot spot: base + polygon (in scenes and in video object blocks) |
 | 15 | 409C40 | 43F218 | 409E20 | 257 | script |
 | 16 | 40BAB0 | 43F2E8 | 40BE60 | 0 | variable table (sizes only) |
 | 18 | 4058D0 | 43F128 | 405DE0 | 456 | sound in memory (DirectSound buffer) |
@@ -102,7 +102,7 @@ by the panorama width.
 | 04 | type 01, `u8` (bit 4 kept), then one child object; if it is not type 9 it is dropped and the next one is read |
 | 06 | `u8 f` (bits 3-4 cleared); if `f & 0x20`: `u16` |
 | 0C | type 01, `u32 n` + n bytes text, `u32 +0x154, u32 +0x15C`; unless flag 4: 255 bytes (kept only if the first is 0xFF, else unread), then one child object (font) |
-| 11 | `u32`, `u32 n`, n x u32 |
+| 11 | `u32` (read and dropped), `u32 n` (+0x2C), n x u32 polygon points (+0x30): `u16 x, u16 y`, relative to the object's position |
 | 18 | `u8 +0x30` (& 0x7F; 1 = loop), `s32 +0x38` volume (hundredths of a dB, 0 = full; only for version >= 0x3FF); unless flag 4: 16-byte WAVEFORMAT (PCM 8-bit mono; 22050 Hz in 451, 30000 in 2, 11025 in 1), `u32 raw size`, packed sound |
 | 19 | `u8 +0x30` (& 0x73; 1 = loop), 16-byte WAVEFORMAT, `s32 +0x38` volume, `u32 n` + n bytes: the `.PCM` file name |
 
@@ -246,8 +246,9 @@ loads another scene.
 
 ### Running a scene
 
-Model: `tools/hlvm.py` (headless interpreter; `smoke` runs every scene 10 s: 187 run, 71 move on by
-themselves - dc600 now that sound ends are posted - 0 fail). Game object fields: +0x14 held object, +0x20 view list, +0x24 inventory list, +0x28 scene
+Model: `tools/hlvm.py` (headless interpreter; `smoke` runs every scene 10 s: 184 run, 74 move on by
+themselves - dc600 since sound ends are posted, dc7_mg1 / wolf_hp / wv_hp since video scenes end with their
+video - 0 fail). Game object fields: +0x14 held object, +0x20 view list, +0x24 inventory list, +0x28 scene
 list, +0x30 hovered name, +0x4C variables, +0x50 scene script, +0x54 stop, +0x58 inventory bar allowed, +0x80
 video player (its +0x18 = the current video's script).
 
@@ -305,6 +306,57 @@ sound), and at the end `END_#69E7D5A3` (= `#5414F98A`) reaches the scene. `hlvm.
 211, 332 and 454 matches the DOSBox-X shots in pose and place (mean differences 2.2-4.0/255; the rest is the
 256-colour darkening and the pointer). The reference played her at ~12 frames/s, not 15: DOSBox-X lags, so
 timing comes from the data.
+
+**Clicks and hit tests.** A click (0x410900) takes the pointer relative to the view (game +0x60 / +0x64) and
+asks the scene list (0x4051D0): the **last** object in draw order whose vfunc 0x2C says hit, skipping the
+held object and objects with flags 2 (hidden) or **0x4000 (not clickable)**; near the edges of the view (a
+band worked out from two fields of the list, not yet decoded) only objects with flag 0x1000 count. If no scene
+object is hit and a full-screen video plays, its current hot spots are asked (0x41CAC0: again the last one
+hit). Then as before: `held_name` / `name`, or `held_BACKGROUND` / `BACKGROUND`. Hover (0x41155C) uses the
+same two steps but only counts an object with flag 0x100; a scene object without it hides the video's hot
+spots from hover, not from clicks. Hit tests (vfunc 0x2C; rectangle 0x41A410 = position + rect (a3 = 1) or
+position + box size +0x10 (a3 = 0), minus scroll unless flag 1, wrapped by the width at +0x2A):
+- type 11 (0x4032B0): position + box size, then an even-odd ray test against the polygon (point (u16 x, u16
+  y) relative to the rectangle; an edge counts when the pointer's y is in [y1, y2) either way round and its
+  crossing `x1 + (x2 - x1) * (y - y1) / (y2 - y1)` (C division) lies right of the pointer);
+- sprites, types 1/2/3/5/0C (0x4013F0 -> 0x401810, or 0x420F10 for flag-0x10 shadow sprites): the current
+  picture's rectangle, then the point scaled into the picture and tested against its opaque runs; no picture
+  = the whole rectangle;
+- overlays, type 4 (0x4091E0): the rectangle, then the matte (0x41CFF0) when open;
+- types 0D/0E: the rectangle; types 6, 18, 19: never.
+
+Flag 8 (1,441 objects, 793 of them hot spots) does not affect rectangles or hit tests; its meaning is open.
+
+**Video scenes** (full-screen interactive videos). A `.gsf` with a top-level type 9 object (the loader 0x41E2F0
+returns type 8 as the scene, type 9 as the **video player**, 0B as the link table, 15 as the script) is a video
+scene: dc400r3, dc500r2, dc7_mg1, dc850r1 (the masquerade ball), slide (intro.gvd), wolf_hp, wolfrun, wv_hp.
+They are reached as the *transition* of a goto (op 21's first argument may be a `.gsf` as well as a `.gvd`;
+e.g. dc850 does `goto "dc850r1.gsf", "dc500.gsf"`): 0x411C50 loads it, installs its scene, script and player
+(0x40F520), runs the scene loop on it, then loads the destination. A plain `.gvd` transition gets a bare
+player and an empty scene the same way. The loop for a scene with a player (0x4119E6):
+- raise 0 (start-up), then play from frame 0 with the game object as the sound manager's client (0x41DC40(5,
+  game, 0); priority 2);
+- per turn: wait for the video clock's tick (0x4236E0: up to 100 ms; returns at once while the video is paused
+  or has no timer, so a paused video scene runs passes as fast as an ordinary scene with the picture held);
+  if the video still plays (0x41C5C0: the manager's timer runs and the game is its client), run the current
+  block script's start-up code (0x40FE80(script, 0)), one pass (0x411340: the frame is drawn by 0x41CB00, the
+  scene objects on top), then drop the script (0x41C8A0);
+- it ends when the video stops or `stop` is set: the player is stopped (0x41D350). No END is posted.
+Each frame's object block (0x41C8D0) clears the player's hot-spot list (+0x14) and script (+0x18), then: type 6
+posts its name, type 15 becomes the script, everything else (the hot spots) goes into the list. So hot spots
+can move every frame (dc850r1 frames 793-810 track one across the screen). Every event goes first to the
+current block script (0x4108A0), during the one pass it lives. In the scene's script, op 2C with a0 = 0 pauses
+(a1 != 0) / resumes the video, op 10 seeks it (0x41DFF0; a1 != 0: relative).
+- dc850r1 (2285 frames, 64 hot spots in 22 blocks): at frame 363 the video script shows two glow sprites and
+  posts `#2794E2CC`, whose handler pauses the video and grabs the hand. The `#5449434B` animation tick counts
+  60 ticks (~4 s); a click on hot spot `#73D8DEE8` resumes straight on, `#68A5100F` sets the seek target 530
+  (also the default when nothing is clicked in time), which the frame 369 script performs.
+- **Quirk (predicted from the code, to check in DOSBox-X):** the two glow sprites (`#63F64CD2/3`) are scene
+  objects drawn over the hot spots and have no handler, so a click on their opaque pixels hits them and does
+  nothing; only the parts of the hot spots outside the glows work.
+- `hlvm.py run ... dc850r1.gsf --click X,Y@MS` reproduces this; `build/preview/dc850r1_frame362_hotspots.png`
+  shows the paused frame, the glows and the hot-spot polygons (green = a click that reaches `#68A5100F`, red =
+  one taken by the glow). The video is placed centred in the 640 x 348 view (an assumption; the outlines fit).
 
 **Sounds at run time.** Both kinds sit on a DirectSound buffer at +0x2C, created with pan and volume control
 (flags 0xC2); `+0x38` goes to SetVolume (gain = 10^(v / 2000)); nothing calls SetPan. Flag byte +0x30: 1 = loop,
