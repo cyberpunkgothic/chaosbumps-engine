@@ -2,8 +2,9 @@
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 /* Save slots as files: one REGEDIT4 file per slot, DIR/GAMEn.reg, holding the two values gb.exe kept under
  * HKLM\Software\DreamWorks Interactive\Horrorland (SAVEGAMEn = the slot's label, GAMEn = the save), so
- * tools/gbsave.py can show them and regedit can take them into the original game.  DIR ends with a separator
- * (or is ""). */
+ * tools/gbsave.py can show them and, on Windows 95/98 or in an emulator, regedit can take them into the
+ * original game (doc/formats.md: not on modern 64-bit Windows).  These files are the saves; the registry is
+ * never used.  DIR ends with a separator (or is ""). */
 #ifndef CB_SLOTS_H
 #define CB_SLOTS_H
 

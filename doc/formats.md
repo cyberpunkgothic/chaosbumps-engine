@@ -738,8 +738,11 @@ ends the menu. The host passes keys in as `CB_IN_KEY` (Windows virtual-key codes
 apply as written), and quitting ends the run with `CB_STOP_QUIT`. Saves are the same bytes as gb.exe's (checked
 identical with `hlvm.py --save` for wv100, wv200, wv130 and bb310), but kept as one file per slot instead of in
 the registry: `GAMEn.reg` (n = 0-5) in the save folder, a REGEDIT4 file holding the same `SAVEGAMEn` and
-`GAMEn` values under the original key (`cb_slots.c`), so a save can also be imported into a real install with
-regedit. The player's save folder is `%APPDATA%\ChaosBumps\HorrorLand\` (SDL's pref path), or `--saves DIR`.
+`GAMEn` values under the original key (`cb_slots.c`). The player reads and writes only these files, never the
+registry. Importing one with regedit gives the save to the original game on Windows 95/98 (or in an emulator
+such as DOSBox-X, as tested with gbsave.py's files). On modern 64-bit Windows it probably won't: the import
+needs admin rights and lands in the 64-bit view of HKLM, while the 32-bit gb.exe is redirected to
+`WOW6432Node` (and, without admin rights, to its per-user `VirtualStore`). Untested there. The player's save folder is `%APPDATA%\ChaosBumps\HorrorLand\` (SDL's pref path), or `--saves DIR`.
 Restored keep.gsf objects are re-mapped from keep.gsf's palette to the purse's, as they differ.
 
 To put saves into a **copy** of the Win95 image without booting Windows, run Win95's real-mode regedit in

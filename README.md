@@ -12,7 +12,9 @@ original), Left / Right pan, PageUp / PageDown change scene, F9 switches videos 
 original's 256-colour look, F11 full screen, Escape (or End) the options menu: save, load (six slots, typed
 names), continue, restart, score, about and its credits, and quit (through the score page, as the original).
 Saves are `GAME0.reg`-`GAME5.reg` in `%APPDATA%\ChaosBumps\HorrorLand\` (or `--saves DIR`): the original's
-own save bytes in a REGEDIT4 file, importable into a real install. No 3D mazes yet (the sewers): the player says
+own save bytes in a REGEDIT4 file. The player uses only these files, never the registry; on Windows 95/98 or in
+an emulator, regedit can import one for the original game (on modern 64-bit Windows the original most likely
+won't see it). No 3D mazes yet (the sewers): the player says
 so in its title and waits.
 
 ## Layout
