@@ -15,8 +15,9 @@ the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
         by name; --click clicks at a view position with the game's hit tests (scene objects, then the
         full-screen video's hot spots); --move puts the pointer there (hover: OVER_ / EXIT_ events).  A scene with a full-screen video (type 9, e.g. dc850r1) runs as a
         video scene: one pass per video frame, ending with the video.
-    hlvm.py smoke GSFDIR [FILE ...]
-        start every scene and run 10 s of frames; report scripts that fail (unknown ops, bad objects)
+    hlvm.py smoke GSFDIR [FILE ...] [--list]
+        start every scene and run 10 s of frames; report scripts that fail (unknown ops, bad objects);
+        --list also names each scene that left and why
 
 Timing model: the original ran its loop as fast as the PC allowed (no frame cap) with animations on a 66 ms
 clock; here a frame is 1000/60 ms and the 66 ms clock is kept exactly.  Sleep (op 11) advances the clock.
@@ -868,10 +869,10 @@ class VM:
                 raise gsf.Bad('script runs away at 0x%X' % (p - s.cs))
             q = p
             op = struct.unpack_from('<I', d, p)[0]; p += 4
-            cond = True
+            cond = True; has_cond = False
             if op & 0x80000000:
                 op &= 0x7FFFFFFF
-                c, p = self.eval(d, p); cond = bool(c)
+                c, p = self.eval(d, p); cond = bool(c); has_cond = True
             sig = gsf.SIG.get(op, '?')
             args = []
             if sig is None:
@@ -884,8 +885,11 @@ class VM:
                         args.append(struct.unpack_from('<I', d, p)[0]); p += 4
                     else:
                         a, p = self.eval(d, p); args.append(a)
-            if op == 0x26:                              # jump unless condition
-                if not cond:
+            if op == 0x26:
+                # gb.exe 0x409EE0: a statement runs unless its condition is false, but op 26 runs unless its
+                # condition is TRUE, so a plain `jump` always jumps (0x410627: code start + a0).  The overlay
+                # mini-interpreter (0x409260) only knows ops 05-1B, so op 26 is skipped there.
+                if not overlay and not (has_cond and cond):
                     p = s.cs + args[0]
                 continue
             if not cond:
@@ -1070,7 +1074,7 @@ class VM:
                         self.overlay_sound(obj, max(ov.position(self.t), 0))
             elif obj and obj['type'] in (0x18, 0x19):
                 self.sound_pause(obj, a[1])
-            self.say('play/pause', gsf.name(a[0]) if a[0] else 'video', a[1])
+            self.say('pause' if a[1] else 'resume', gsf.name(a[0]) if a[0] else 'video')
         elif op in (0x04, 0x1A, 0x25, 0x00):
             pass
         else:
@@ -1289,6 +1293,7 @@ def main():
         print('hidden at end:', ' '.join(hidden))
     elif a[0] == 'smoke':
         gdir = a[1]
+        listing = '--list' in a; a = [x for x in a if x != '--list']
         files = a[2:] or sorted(f for f in os.listdir(gdir) if f.lower().endswith('.gsf'))
         ok = 0; bad = 0; ended = 0
         import io, contextlib
@@ -1299,8 +1304,10 @@ def main():
                     vm.load(os.path.basename(f))
                     vm.run_for(10000)
                 ok += 1
-            except Stop:
+            except Stop as e:
                 ended += 1
+                if listing:
+                    print(os.path.basename(f), 'left:', e.args[0])
             except (gsf.Bad, KeyError, IndexError, TypeError, ValueError, ZeroDivisionError,
                     FileNotFoundError, struct.error) as e:
                 bad += 1; print(os.path.basename(f), 'ERROR', type(e).__name__, e)

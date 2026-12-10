@@ -213,7 +213,7 @@ as used by `gsf.py dis`:
 | 22 | set58 | scene+0x58 = a0 |
 | 23 | flag2000 | obj flag 0x2000 = a1 != 0 |
 | 24 | random | var a0 = a1 + rand() % (a2 - a1 + 1) (MSVC rand) |
-| 26 | jump | if NOT condition: go to code offset a0 (raw u32) |
+| 26 | jump | go to code offset a0 (raw u32; 0x410627) unless its condition is true: 0x409EE0 runs a statement when its condition holds, but op 26 when it does NOT, so a plain `jump` always jumps. The overlay mini-interpreter (0x409260, ops 05-1B only) skips it |
 | 27 | sprintf | variadic: text object a0, format a1, values a2...; wvsprintfA into it (object types 0x0C / 0x19), e.g. `"%i OF", tokens` |
 | 28 / 29 | setflags / clrflags | obj flags \|= a1 / &= ~a1 |
 | 2A | setrect | obj->vfunc[0x20](a1, a2, a3, a4): clip rectangle, flag 0x40 (0x4016C0) |
@@ -249,9 +249,9 @@ loads another scene.
 
 ### Running a scene
 
-Model: `tools/hlvm.py` (headless interpreter; `smoke` runs every scene 10 s: 184 run, 74 move on by
+Model: `tools/hlvm.py` (headless interpreter; `smoke` runs every scene 10 s: 183 run, 75 move on by
 themselves - dc600 since sound ends are posted, dc7_mg1 / wolf_hp / wv_hp since video scenes end with their
-video - 0 fail). Game object fields: +0x14 held object, +0x20 view list, +0x24 inventory list, +0x28 scene
+video, wack since its moles now all run and nobody hits them - 0 fail; `smoke --list` names them). Game object fields: +0x14 held object, +0x20 view list, +0x24 inventory list, +0x28 scene
 list, +0x30 hovered name, +0x4C variables, +0x50 scene script, +0x54 stop, +0x58 inventory bar allowed, +0x80
 video player (its +0x18 = the current video's script).
 
@@ -373,6 +373,22 @@ current block script (0x4108A0), during the one pass it lives. In the scene's sc
   version drew sprites and hot spots in picture coordinates, 66 px too low.)
 - `hlvm.py run ... dc850r1.gsf --click X,Y@MS` runs the choice; clicks at (405, 162) and at (401, 215), on
   the glow, both reach `#68A5100F`.
+- **wolfrun** (the wolf chase, `wolfrunsm.GVD`, 944 frames) is a dodge game. The video runs in three lanes
+  (restart points 0, 180, 345). In each lane a block posts `#229AAAA2` (frames 43, 129, 217, ...): the scene
+  shows the arrow pointer `#20A494F2` (grabbed at the start), arms `$80000080`, sets the choice `$C0000013` =
+  3 (none), picks the way out `$C0000016` = random 0-2 but never the same twice running, and plays its cue:
+  `#3BBAB52B` = left, `#0C11096D` = straight, `#3EB62015` = right. The three hot spots split the screen in
+  thirds: `#401E253C` left (x 0-204) = 0, `#1074797E` middle = 1, `#2226311A` right (x 402-) = 2; their OVER_
+  handlers turn the arrow (`left` / `straight` / `right`, EXIT_ = `start`). A click while armed records the
+  choice, plays `#57C8BAC1` if it matches the cue, else `#6ED7BDC4`, hides the arrow and disarms. About 2.6 s
+  later the next block (`#45909898`, frames 82, 170, ...) judges: a match counts `$C0000014` up and switches
+  to the chosen lane (relative seek, `#48D6DE13`); the **third match in a row** seeks to 691, the escape,
+  and the video plays to its end (944), which ends the scene. A miss (or no click) clears the count; with
+  probability 4/10 (`random 1-10 > 6`) the chosen lane is taken anyway, else the wolf catches you: seek 516
+  / 609, frames 550-607 with two red flashes (`list_404cc0 1`), the hit sounds, and 2 tokens off `$C000000F`
+  each (not below 0/1), then frame 607 restarts in the chosen lane (0 -> 0, 2 -> 180, else 345). Without
+  input it loops for ever. `.tmp/hot/wolfplay.py`-style runs: answering each cue 0.7 s after it escapes at
+  16.3 s (three dodges) and the scene ends at 33.2 s.
 
 **Sounds at run time.** Both kinds sit on a DirectSound buffer at +0x2C, created with pan and volume control
 (flags 0xC2); `+0x38` goes to SetVolume (gain = 10^(v / 2000)); nothing calls SetPan. Flag byte +0x30: 1 = loop,
