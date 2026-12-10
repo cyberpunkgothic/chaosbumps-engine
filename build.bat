@@ -1,0 +1,19 @@
+@echo off
+rem SPDX-License-Identifier: GPL-2.0-or-later
+rem Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE.
+rem ChaosBumps Engine build (MSVC, Visual Studio 2022 Build Tools, x64): build\cbtool.exe, build\chaosbumps.exe
+rem (the player needs SDL3: tools\get_sdl3.bat)
+setlocal
+cd /d "%~dp0"
+if not exist build mkdir build
+if not exist build\obj mkdir build\obj
+call "%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+set CFLAGS=/nologo /O2 /W4 /wd4996 /Isrc\core
+set CORE=src\core\cb_types.c src\core\cb_fsh2.c src\core\cb_gsf.c src\core\cb_view.c
+cl %CFLAGS% /Fobuild\obj\ /Febuild\cbtool.exe src\tools\cbtool.c %CORE% || exit /b 1
+echo Built: build\cbtool.exe
+if not exist third_party\SDL3\include\SDL3\SDL.h (echo SDL3 missing: run tools\get_sdl3.bat & exit /b 1)
+cl %CFLAGS% /Ithird_party\SDL3\include /Fobuild\obj\ /Febuild\chaosbumps.exe src\host\sdl\chaosbumps.c %CORE% ^
+   /link /LIBPATH:third_party\SDL3\lib\x64 SDL3.lib shell32.lib /SUBSYSTEM:WINDOWS || exit /b 1
+copy /y third_party\SDL3\lib\x64\SDL3.dll build\ >nul
+echo Built: build\chaosbumps.exe

@@ -123,7 +123,9 @@ frame shown until an animation starts.
 the 348-row scene sits at y = 66. The **curve table** (scene +0x88: the 26-byte block at the start of the type
 08 object, copied to gb.exe 0x444D18; if absent, 0x40B230 builds `(26-i)^2 / 1170`) bends the outer 26 of the
 80 eight-pixel screen strips on each side: strip c uses `k = table[c]` (c < 26), `table[79-c]` (c > 53), else 0.
-Background (0x41B3xx): strip rows `k .. h-k` of the panorama are stretched over the full height (Bresenham).
+Background (0x41B3xx): strip rows `k .. h-k` of the panorama are stretched over the full height (Bresenham,
+0x41B403: output row j shows source row `k + j * (h - 2k) / h`; when `k > h / 2` the step is negative and
+the sum never turns, so every row shows row k - only `credits_misc`'s odd table does that).
 Sprites (0x4014F0): screen rect = position + frame rect - scroll (unless flag 1), wrapped by the panorama
 width; if `+0x48 != 0` the object is a parallax layer, shifted by `((l + r - 640) / 2) / f48`; if flag 0x20 it
 follows the curve: column `((r - l) / 2 + l) >> 3`, `e = bottom if bottom > 240 else top`, y += `(e - k) * 480 /

@@ -590,9 +590,11 @@ def view(sc, scroll, hidden=()):
     out = bytearray(SCREEN_W * h)
     if src:
         for c in range(SCREEN_W // 8):
-            k = strip_curve(tab, c)
+            k = strip_curve(tab, c); dd = h - 2 * k
             for j in range(h):
-                sy = k + j * (h - 2 * k) // h
+                # 0x41B403 steps Bresenham-style: one source row on when the sum turns non-negative, so with
+                # k > h / 2 (credits_misc's odd table) it never moves on
+                sy = min(k + (j * dd // h if dd >= 0 else 0), h - 1)
                 for i in range(8):
                     out[j * SCREEN_W + c * 8 + i] = src[sy * w + (scroll + c * 8 + i) % w]
     top = (SCREEN_H - h) // 2

@@ -3,8 +3,16 @@
 Own-code reimplementation of the engine behind late-1990s DreamWorks Interactive games, starting with
 *Goosebumps: Escape from HorrorLand*. Work in progress; no playable build yet.
 
+Build (Windows, Visual Studio 2022 Build Tools): `tools\get_sdl3.bat` once (SDL 3.4.22), then `build.bat`.
+`build\chaosbumps.exe DATADIR [SCENE.gsf [SCROLL]]` shows the scenes straight from the game's archives
+(DATADIR = the CD's `DATA` folder with `disk1.cfs` / `disk2.cfs`); Left / Right pan, PageUp / PageDown change
+scene, F11 full screen, Escape quits. No scripts, sound or video yet.
+
 ## Layout
 
+- `src/core/` - the C core: `cb_fsh2` archives, `cb_gsf` scene files, `cb_view` drawing.
+- `src/host/sdl/chaosbumps.c` - the SDL3 player; `src/tools/cbtool.c` - the core from the command line
+  (`list`, `extract`, `walk`, `view`, `views`), used to check it against the Python tools.
 - `doc/formats.md` - file formats and engine behaviour, worked out from the game files and `gb.exe`.
 - `tools/` - Python tools (run with the project `.venv`):
   - `fsh2.py` - `.cfs` archive reader; `gsf.py` - scene files; `gvd.py` - video files; `gbhash.py` - name hashes.
@@ -20,6 +28,7 @@ Own-code reimplementation of the engine behind late-1990s DreamWorks Interactive
   Copyrighted; never commit it.
 - Codec DLLs (Intel Indeo) - proprietary; test use only.
 - `build/` - preview clips and screenshots (contain game footage).
+- `third_party/` - SDL3 (fetched by `tools\get_sdl3.bat`).
 - `.venv/`, `.tmp/` scratch.
 
 ## Licence
