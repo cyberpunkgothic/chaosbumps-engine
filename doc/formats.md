@@ -206,7 +206,7 @@ as used by `gsf.py dis`:
 | 1B | post | append a0 to a global queue (critical section 0x444B0C) |
 | 1C | swappos | swap the positions of objects a0 and a1 |
 | 1D | invsel | (0x410431) a1 != 0: take purse item a0 into the hand; a1 = 0: put scene object a0 away into the purse, hidden (stowed first if held) |
-| 1E | scene | variadic, 0x40C6F0: e.g. `1, 5, "credits.gsf", 0` loads a scene |
+| 1E | scene | variadic, 0x40C6F0: sub-function a0 (table 0x442870; see "Op 1E" below) |
 | 1F | stop | end handler and set scene+0x54 = 1 |
 | 20 | remove | take obj out of the scene lists |
 | 21 | goto | if a2 >= 0 pan the current scene to a2; fade; raise LEAVING; play transition video a0 ("" = none); load scene a1 at scroll a3 (0x411B50 + 0x411C50). `entry.gsf`: `"gbv1.gvd", "wv100.gsf", 0, 2280` = the whole intro, then the village square at scroll 2280 |
@@ -219,6 +219,22 @@ as used by `gsf.py dis`:
 | 2A | setrect | obj->vfunc[0x20](a1, a2, a3, a4): clip rectangle, flag 0x40 (0x4016C0) |
 | 2B | getrect | (obj or held) rectangle in panorama coordinates -> vars a1..a4 |
 | 2C | play | a0 = 0 and a video is open: video resume/pause (a1); else obj->vfunc[0x3C] / [0x40] (type 4: pause / resume; sounds: see Sounds at run time - pausing a type 18 sound ends it) |
+
+**Op 1E** sub-functions (a0; the rest are a1...):
+- 0 (0x40C710): the type 4 overlay named `ridwall` (wv130's riddle wall) gets video a1 from the table at
+  0x442888 (19 names: `wv130r1/r2/n3/r5-r10/r12/r13/r15/r19/n4/n11/n14/n16-n18.gvd`), 0x409690. The token
+  slot runs it with `$C0000011` (14-18 = the n videos when no riddle is left).
+- 1 (0x40C760): a **shell request**: game +4 (0x444B54) = a1 (hash `#1A82A38A` -> 2), +8 = a2 (e.g. a scene
+  name), +0xC = a3. Used by the menus: credits pages `1, 5, "credits_*.gsf"` (5 = go to that scene) and `1,
+  0` (back), options `1, 1..4`, save / restore `1, 10..15, slot name` and `1, 16 / 17 / 25 / 26 / 27`. The
+  save-name typing (0x41F230: 0-9, A-Z, space; Backspace; Enter -> 0x14; Escape -> 1, or 0x15 while
+  typing; End -> 0) posts the same way. The main loop's handling of these (the game shell: menus, save,
+  restore, quit) is **not decoded yet**.
+- 2 (0x40C7A0): move the mouse (SetCursorPos(a1, a2)) and put the held object's left/top there (wr100).
+- 3 (0x40C7E0): game +0x5C = a1 (dc850, wrstart; install sets it to 1 after a video scene).
+- 4 (0x40CD00): ms210's magnet-fishing game, `4, #488F979A, #6A171018` (not decoded).
+- The string forms in keep.gsf and at the end of wv130 are never reached: they only list files (videos,
+  maze data, sounds) so that the makers' tools ship them.
 
 All arguments are evaluated the same way (a "type 1" argument is just a computed variable name). Variadic
 ops keep the count in the first slot, so their arguments start one place later.
