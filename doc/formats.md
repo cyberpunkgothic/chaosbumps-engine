@@ -352,7 +352,7 @@ list, +0x2C the held object's own flags. Lists are linked through object +0x20 (
   inside the opening (picture or box between y 150 and 350); stow; a token goes back right after its pile
   (0x4053F0). **Combinations**: stowing SCARAB while invHAND is there (or the reverse) hides both and shows
   invHANDSCARAB at the dropped item's place; MAGNET + STRING -> MAGNETSTRING (0x410BAC).
-- *Using items*: 39 handlers are `item_target` clicks (14 `#38AFB99A`, 10 TOKEN, 6 POINTER, 4 PORK, ...), a
+- *Using items*: 40 handlers are `item_target` clicks (14 `#38AFB99A`, 10 TOKEN, 6 POINTER, 4 PORK, ...), a
   few `item_DROP_target`. E.g. wv130: with a token held, clicking `SLOT` (`TOKEN_SLOT`, `#75E3E44A`) takes 1
   off `$C000000F`, puts the token away and starts the slot machine (op 1E). The drop (button up, not in the
   purse) raises `DROP_target`, then `held_DROP_target`, then `held_DROP`, each only while the same object
