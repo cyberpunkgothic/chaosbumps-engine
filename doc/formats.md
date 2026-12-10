@@ -276,6 +276,12 @@ video player (its +0x18 = the current video's script).
   measured frame rate.
 - **Pan** (0x411B50): moves 8 px per drawn frame with no timer (speed depended on the PC); it parks the
   pointer at (320, 0) meanwhile.
+- **Frame rate (our choice, 10 December 2026): a fixed 30 fps loop.** The original loop had no cap, so panning
+  and everything run per frame (ONFRAME handlers, e.g. wack's moles: each idle mole has a 1-in-101 chance a
+  frame) went faster on faster PCs. At 30 fps wv100's opening pan (128 steps) takes 4.3 s and a mole comes up
+  about every 3.4 s (60 fps: 2.1 s and 1.7 s, which the user found too fast). `hlvm --fps N` compares;
+  `build/preview/fps_compare_wv100_pan.mp4` and `fps_compare_wack_moles.mp4` show 60 vs 30 side by side.
+  The 66 ms animation clock and the video clocks don't depend on it.
 
 **Animations.** Type 2 tick (0x41AFF0, every 66 ms): `count += 1`; when `count >= ticks`: without a sequence
 table, next frame (wrapping); with one, start entry `a[seq].next`. Then, with a table, position += `(dx, dy)` of

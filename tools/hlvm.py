@@ -5,7 +5,7 @@ the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
 
     hlvm.py run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--event NAME|0xHASH@MS ...] [--click X,Y@MS ...]
                                  [--move X,Y@MS ...] [--shot OUT.png]
-                                 [--gvd GVDDIR] [--pcm PCMDIR] [--wav OUT.wav [--headroom DB]] [--trace]
+                                 [--gvd GVDDIR] [--pcm PCMDIR] [--wav OUT.wav [--headroom DB]] [--fps N] [--trace]
         load a scene, run its start-up code, then N milliseconds of frames (ONFRAME, posted events, 66 ms
         animation ticks, draw pass: view triggers, overlay videos, sound ends), raising the given events at the
         given times; print what happened (videos, sounds, scene changes, pans, fades); optionally save the
@@ -20,7 +20,9 @@ the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
         --list also names each scene that left and why
 
 Timing model: the original ran its loop as fast as the PC allowed (no frame cap) with animations on a 66 ms
-clock; here a frame is 1000/60 ms and the 66 ms clock is kept exactly.  Sleep (op 11) advances the clock.
+clock, so panning (8 px a frame) and per-frame games (ONFRAME, e.g. wack's moles) ran faster on faster PCs; here
+the loop runs at a fixed 30 fps (our choice; --fps N to compare) and the 66 ms clock is kept exactly.
+Sleep (op 11) advances the clock.
 """
 import struct, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -28,7 +30,8 @@ import gsf, gvd
 from gbhash import gbhash
 
 ANIM_MS = 66                    # gb.exe 0x411308: object lists tick every 0x42 ms
-FRAME_MS = 1000 / 60
+FPS = 30                        # our engine's loop rate (user, 10 December 2026; the original had no cap)
+FRAME_MS = 1000 / FPS
 ONFRAME, BACKGROUND, POINTER = gbhash('ONFRAME'), gbhash('BACKGROUND'), gbhash('POINTER')
 LEAVING, DROP, OVER, EXIT = gbhash('LEAVING'), gbhash('DROP'), gbhash('OVER'), gbhash('EXIT')
 TOKEN, INVTOKEN = gbhash('TOKEN'), gbhash('invTOKEN')
@@ -319,7 +322,9 @@ class Sound:
 
 
 class VM:
-    def __init__(self, gsfdir, trace=False, seed=1, gvddir=None, pcmdir=None):
+    def __init__(self, gsfdir, trace=False, seed=1, gvddir=None, pcmdir=None, fps=FPS):
+        self.frame_ms = 1000 / fps
+        self.on_frame = None                     # hook(vm) after each drawn frame, pan steps included
         if gvddir is None:                       # default: a 'gvd' folder next to the .gsf folder
             sib = os.path.join(os.path.dirname(os.path.abspath(gsfdir)), 'gvd')
             gvddir = sib if os.path.isdir(sib) else gsfdir
@@ -456,7 +461,7 @@ class VM:
             self.raise_event(BACKGROUND)
 
     # --- frames ------------------------------------------------------------------------------------------
-    def frame(self, dt=FRAME_MS):
+    def frame(self, dt=None):
         """gb.exe 0x411340: ONFRAME, posted events, then the 66 ms animation clock."""
         self.raise_event(ONFRAME)
         q, self.queue = self.queue, []
@@ -474,7 +479,9 @@ class VM:
             elif o['type'] in (0x18, 0x19):
                 self.sound_pass(o)
         self.hover_pass()
-        self.t += dt
+        self.t += self.frame_ms if dt is None else dt
+        if self.on_frame:
+            self.on_frame(self)
 
     def hover_pass(self):
         """gb.exe 0x41154A, every frame after drawing: what is under the pointer (the click hit tests: scene, then
@@ -813,7 +820,7 @@ class VM:
             nxt = p.t0 + (p.position(self.t) - p.f0 + 1) * p.ms
             dt = max(nxt - self.t, 0.001)
         else:
-            dt = FRAME_MS
+            dt = self.frame_ms
         p.deliver(self, p.position(self.t))
         if p.paused is None and p.position(self.t) >= p.g['n']:
             self.mgr_stop(p, True)
@@ -1091,7 +1098,9 @@ class VM:
             diff = (target - sc.scroll) % sc.width
             sc.scroll = (sc.scroll + (8 if diff < sc.width // 2 else -8)) % sc.width
             steps += 1
-            self.t += FRAME_MS
+            self.t += self.frame_ms                # one drawn frame per step (no timer in the original)
+            if self.on_frame:
+                self.on_frame(self)
         self.say('pan to', target, '(%d steps)' % steps)
 
 
@@ -1260,7 +1269,7 @@ def main():
     if a[0] == 'run':
         gdir, f = a[1], a[2]
         opt = {'--scroll': '0', '--ms': '0', '--shot': None, '--gvd': None, '--pcm': None, '--wav': None,
-               '--headroom': str(HEADROOM_DB)}
+               '--headroom': str(HEADROOM_DB), '--fps': str(FPS)}
         events = []; trace = False; i = 3
         while i < len(a):
             if a[i] in ('--event', '--click'):
@@ -1271,7 +1280,7 @@ def main():
                 trace = True; i += 1
             else:
                 opt[a[i]] = a[i + 1]; i += 2
-        vm = VM(gdir, trace, gvddir=opt['--gvd'], pcmdir=opt['--pcm'])
+        vm = VM(gdir, trace, gvddir=opt['--gvd'], pcmdir=opt['--pcm'], fps=float(opt['--fps']))
         try:
             vm.load(f, int(opt['--scroll']))
             vm.run_for(float(opt['--ms']), events)
