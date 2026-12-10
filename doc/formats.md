@@ -336,12 +336,36 @@ timing comes from the data.
   stopped, not paused: stop and post the object's **own name** (not `END_name`); none of the five has such a
   handler in its scene. Stop with a1 != 0 (0x41BB90) stops the timer first, so the ring plays out to its end
   without setting flag 8: nothing is posted and 0x80 stays set.
-- Open: whether starting a streamed sound while an overlay video plays takes the manager's timer from the
-  video (the manager has one client; 0x423720 not yet read).
+- *Stream names can change*: op 27 (sprintf) on a type 19 object sets its file name (0x41BFC0: releases and
+  recreates the DirectSound buffer, so anything sounding stops, and closes the file); the next play opens the
+  new file. vk700 uses one stream object for Luke's lines (vk700lk2/lk4) and the mummy (vk700Mum).
+- *Streams and videos share one timer.* The sound manager (0x445278: +0x24 client, +0x08 priority, +0x0C timer
+  id) has a single client. Start (0x423720): if a client's timer is running and its priority is higher, refuse
+  (return 0); otherwise stop it (0x423530(old, 0)), call `old->vfunc[4]` ("you lost the timer") and take
+  over. Videos, overlay and full-screen, start at priority 2 (0x41DF74 / 0x41E0EF), streams at 1 (0x41BAC9 /
+  0x41BB69); 0x40FAA1 starts client 0 at priority 0 on shutdown. Stop (0x423530(client, release)) acts only
+  for the current client: it kills the timer, and with release also frees the slot. Consequences:
+  - **A stream started while a video plays is refused**: play returns before Play, so nothing is heard, 0x80
+    stays clear and nothing is posted. A paused video keeps its timer (0x41D2C0 only pauses the manager), so
+    it blocks streams too. Resume of a paused stream (0x41BB40) ignores a refusal and plays anyway, so its 2 s
+    ring would repeat with no refills.
+  - **A video started while a stream plays wins**: the stream's vfunc 4 (0x41BDA0) is stop(1), so its ring
+    plays on to its next end and stops; flag 8 is not set (unless the file end had already been read), so no
+    end is posted and the object stays flagged playing (a later play with a1 < 0 then does nothing).
+  - Two videos: a second video takes the timer (equal priority wins); the first one's next frame (0x41D1E0)
+    finds it is no longer the client, stops its decoder, and the overlay then posts `END_name` as if it ended.
+  - A video that ends by itself only kills the timer (0x41D277), so streams can start again; stopping it
+    (0x41D350, op 07) also frees the slot.
+  - In the shipped scenes the clash is avoided by hand: only bb300 has both an overlay (tracy1) and a stream,
+    and the handler that plays Luke's stream (`#1B1018E6`) stops the Tracy overlay first. wv500 / wv600 start
+    their music streams (Mdc07 / Mdc05) at start-up and stop them before leaving; the transition videos that
+    end coffin and vk700 come after the scene, when its objects are gone.
 
-`hlvm.py run ... --wav OUT.wav` mixes every sound and overlay soundtrack of the run (8-bit samples centred on
-0x80, scaled by volume, summed and clipped like DirectSound; loud passages of wv100 clip, as the original's
-mixer would have).
+`hlvm.py run ... --wav OUT.wav` mixes every sound and overlay soundtrack of the run: 8-bit samples centred on
+0x80, scaled by volume and summed, as DirectSound did. The original then clipped (wv100's loudest moment is
+1.3 dB over full scale). **Our choice** (10 December 2026): mix 6 dB lower and soft-limit anything still over
+(straight up to 80 % of full scale, then a tanh bend), so nothing hard-clips; `--headroom 0` gives the
+original's hard clipping. The C engine's mixer should do the same.
 
 Screen size globals (static start-up 0x40EDE0, never written again): 0x444AC4/0x444AC8 = 640 x 480 (screen,
 used by triggers and overlay clipping), 0x444ACC/0x444AD0 = 640 x 348 (scene view).
