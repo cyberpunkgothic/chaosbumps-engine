@@ -635,6 +635,34 @@ class VM:
         self.say('purse: put', gsf.name(h['f24']))
         return True
 
+    def stamp(self, o):
+        """Op 0E (0x4049B0 -> vfunc +0x1C, 0x4021D0): paint o's current picture into the scene's background
+        (position at scroll 0, y less the picture's top; a panorama wraps), whatever o's own flags.  Its
+        opaque pixels only (shadow pixels are not drawn by our views either)."""
+        pic = gsf.current_picture(o); sc = self.scene.pic
+        if pic is None or not sc.get('pixels'):
+            return
+        (l, t, r, b), data = pic
+        w, h = sc['w'], sc['h']
+        if not isinstance(sc['pixels'], bytearray):
+            sc['pixels'] = bytearray(sc['pixels'])
+        px, m = gsf.decode_sprite(data, r - l, b - t, o['flags'])
+        x0 = o['x'] + l; y0 = o['y'] + t - (SCREEN_H - h) // 2
+        for yy in range(b - t):
+            y = y0 + yy
+            if not 0 <= y < h:
+                continue
+            for xx in range(r - l):
+                if m[yy * (r - l) + xx] != 1:
+                    continue
+                x = x0 + xx
+                if sc['f54']:
+                    x %= w
+                elif not 0 <= x < w:
+                    continue
+                sc['pixels'][y * w + x] = px[yy * (r - l) + xx]
+        self.say('stamp', gsf.name(o['f24']), 'into the background') if self.trace else None
+
     def place(self, o, x, y, how=0):
         """0x41A340: put o's box at (x, y); how 4/8 = x is the left/right edge, 1/2 = y is the top/bottom
         edge, else the centre."""
@@ -1275,7 +1303,7 @@ class VM:
         elif op == 0x0D:
             self.vars.write(a[0], a[1])
         elif op == 0x0E:
-            pass                                   # repaint now
+            if obj: self.stamp(obj)
         elif op == 0x0F:
             if obj: obj['x'], obj['y'] = s32(a[1]), s32(a[2]); sync_pos(obj)
         elif op == 0x10:                           # 0x41DFF0: seek the full-screen video (a1 != 0: relative)

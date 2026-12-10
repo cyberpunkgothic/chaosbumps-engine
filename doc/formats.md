@@ -198,7 +198,7 @@ as used by `gsf.py dis`:
 | 07 | obj_v38 | a0 = 0 and a video is playing: video 0x423530; else obj->vfunc[0x38](a1): type 4 stops the overlay (0x409580: decoder stopped, `playing` cleared, so no END); sounds: a1 = 0 stop now (no event), a1 != 0 let the current pass finish (its end is then posted) |
 | 08 | obj_v44 | obj->vfunc[0x44]() (0x405DA0): sounds toggle: sounding -> stop(0), else play from 0 |
 | 09 / 0A | later / earlier | move obj one place later / earlier in the draw list (0x405350 / 0x4053B0) |
-| 0E | repaint | draw obj now (0x4049B0) |
+| 0E | stamp | paint obj's current picture into the scene's background (0x4049B0 -> vfunc +0x1C, 0x4021D0: position at scroll 0, y less the picture's top, a panorama wraps; drawn whatever obj's own flags, so a hidden object can be stamped). wv100: when Lizzy's video ends her overlay is removed and the hidden `#10E3E801`, a tiny Lizzy at the stocks, is stamped. Until 10 December 2026 both VMs ignored it (taken for a repaint) and she vanished |
 | 14 | fade | palette fade, mode a0 0-5, 12 steps (0x404CC0) |
 | 0B | event | raise event a0 (0x4108A0; key presses use the same path with KEY_DOWN etc.) |
 | 0C | getpos | (obj, or the held object if a0 = POINTER) screen box left/top (scrolled) -> var a1, var a2 |

@@ -1270,6 +1270,36 @@ static void overlay_pass(cb_vm *vm, cb_obj *o)
 
 static void place(cb_vm *vm, cb_obj *o, s64 x, s64 y, int how);
 
+/* op 0E: obj's current picture painted into the scene picture (position at scroll 0, y less the picture's
+ * top; a panorama wraps), whatever obj's own flags; opaque pixels only, as our views draw */
+static void stamp(cb_vm *vm, cb_obj *o)
+{
+    cb_obj *sc = vm->scene->pic;
+    cb_rect rc;
+    cb_blob data;
+    if (!sc || !sc->pixels || !sc->w || !sc->h || !cb_current_picture(o, &rc, &data)) return;
+    int sw = rc.r - rc.l, sh = rc.b - rc.t, w = (int)sc->w, h = (int)sc->h;
+    if (sw <= 0 || sh <= 0) return;
+    u8 *pix = malloc((size_t)sw * sh), *mask = malloc((size_t)sw * sh);
+    if (!pix || !mask) abort();
+    if (!cb_sprite(data.p, data.n, sw, sh, o->flags & 0x10, pix, mask)) {
+        u8 *dst = (u8 *)sc->pixels;
+        int x0 = o->x + rc.l, y0 = o->y + rc.t - (SCREEN_H - h) / 2;
+        for (int yy = 0; yy < sh; yy++) {
+            int y = y0 + yy;
+            if (y < 0 || y >= h) continue;
+            for (int xx = 0; xx < sw; xx++) {
+                if (mask[yy * sw + xx] != 1) continue;
+                int x = x0 + xx;
+                if (sc->f54) x = ((x % w) + w) % w;
+                else if (x < 0 || x >= w) continue;
+                dst[(size_t)y * w + x] = pix[yy * sw + xx];
+            }
+        }
+    }
+    free(pix); free(mask);
+}
+
 /* the overlay's own mini-interpreter (0x409260); returns 0, 1 = end, 2 = gosub *to */
 static int overlay_op(cb_vm *vm, cb_obj *o, u32 op, val *a, int n, u32 *to)
 {
@@ -2090,7 +2120,9 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
         break;
     }
     case 0x0D: var_write(vm, a[0], a[1]); break;
-    case 0x0E: break;
+    case 0x0E:      /* 0x4049B0 -> vfunc +0x1C (0x4021D0): paint obj into the background */
+        if (obj) stamp(vm, obj);
+        break;
     case 0x0F:
         if (obj) { obj->x = (int)S32(as_int(vm, a[1])); obj->y = (int)S32(as_int(vm, a[2])); sync_pos(vm, obj); }
         break;
