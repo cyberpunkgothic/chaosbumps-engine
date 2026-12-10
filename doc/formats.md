@@ -356,6 +356,14 @@ video player (its +0x18 = the current video's script).
 - **3D mazes:** a goto's scene can be a `mazeN.maz` (the sewers: wv101, wv102, wv220, wv330 trash cans ->
   maze3.maz); that is the separate 3D maze game, not written yet. The VM stops with CB_STOP_MAZE after the
   video and the player says so in its title, keeping the sound going (PageUp / PageDown move on).
+- **Maze-drop sound sync (our fix, not the original's; the user's request, 10 December 2026).** All 18 drops
+  play the fall sound #33C7BE27 (5.4 s, identical bytes everywhere; 1.6 s of silence, the slide, the grate's
+  clank from 4.54 s) and then a video whose last frame, the biggest change, is the grate flying open: frame
+  64 of the 65-frame wv*r1 videos (4.27 s), 65 of the 66-frame ones (4.33 s), 33 of dc900r1 (2.2 s). In the
+  original the clank comes 0.2-0.3 s after the grate opens (more in dc900). `maze_sync` (cb_vm.c, run when a
+  goto with a video leads to a `.maz`) moves the sound's start earlier so the clank meets that frame; it
+  plays on from the same moment, further into its data. Checked in wv220: clank and frame both at 8.267 s.
+  Only the player follows gotos, so the Python reference has no counterpart.
 - **Frame rate (our choice, 10 December 2026): a fixed 30 fps loop.** The original loop had no cap, so panning
   and everything run per frame (ONFRAME handlers, e.g. wack's moles: each idle mole has a 1-in-101 chance a
   frame) went faster on faster PCs. At 30 fps wv100's opening pan (128 steps) takes 4.3 s and a mole comes up

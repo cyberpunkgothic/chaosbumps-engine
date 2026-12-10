@@ -212,6 +212,7 @@ typedef struct cb_seg {         /* plays virtual[off .. off+total), virtual[k] =
 
 typedef struct cb_sound {
     int dead;                   /* its object is gone: no more segments; freed once they have played */
+    u32 hash;                   /* its object's name (maze_sync) */
     struct cb_file *grave;      /* ... and the let-go file its bytes may be in (kept until then) */
     const u8 *data;
     size_t len;
@@ -999,6 +1000,7 @@ static cb_sound *sound(cb_vm *vm, cb_obj *o)
         const u8 *d; size_t n;
         sound_data(vm, o, &d, &n);
         o->snd = sound_new(vm, d, n, o->wfx_rate ? o->wfx_rate : 22050, (s32)o->f38);
+        o->snd->hash = o->name;
     }
     return o->snd;
 }
@@ -2795,6 +2797,31 @@ static int guarded_load(cb_vm *vm, const char *name, int scroll)
 
 /* goto: the transition first (a .gvd or a video scene), then the scene; the end of a transition: its
  * destination.  Returns the result once nothing more is to follow. */
+/* Our fix, not the original's (asked for by the user, 10 December 2026).  Every drop into a 3D maze starts the
+ * fall sound #33C7BE27 (5.4 s, the same bytes in all 18 scenes) and then plays a video whose last frame is the
+ * grate flying open; the sound's clank starts 4.54 s in, but the last frame shows 4.27-4.33 s after the start
+ * (2.2 s in dc900's short one), so in the original the clank comes late.  Bring the sound forward so its clank
+ * meets that frame: it plays on from now, further in (its first 1.6 s are silence). */
+#define FALL_SOUND 0x33C7BE27u
+#define FALL_CLANK_MS 4540.0
+static void maze_sync(cb_vm *vm)
+{
+    cb_overlay *v = vm->player;
+    if (!v || !v->g.n) return;
+    double grate = v->t0 + (double)(v->g.n - 1 - v->f0) * v->ms;
+    for (int i = 0; i < vm->nsnds; i++) {
+        cb_sound *s = vm->snds[i];
+        if (s->hash != FALL_SOUND || !s->nsegs) continue;
+        cb_seg *g = &s->segs[s->nsegs - 1];
+        if (g->loop || g->has_cut) continue;
+        double shift = g->t0 + FALL_CLANK_MS - grate;
+        if (shift <= 0 || shift >= (double)(g->total * 1000) / g->rate) continue;
+        if (!g->has_from) { g->has_from = 1; g->from = g->t0; }
+        g->t0 -= shift;
+        say(vm, "sound %s brought %.0f ms forward to meet the grate (our fix)", nm(FALL_SOUND), shift);
+    }
+}
+
 static int follow(cb_vm *vm, int r)
 {
     for (int guard = 0; r == CB_VM_STOP && guard < 16; guard++) {
@@ -2805,6 +2832,7 @@ static int follow(cb_vm *vm, int r)
                 snprintf(vm->dest, sizeof vm->dest, "%s", s.scene);
                 vm->dest_scroll = s.scroll;
                 r = guarded_load(vm, s.video, 0);
+                if (has_ext(s.scene, ".maz")) maze_sync(vm);
             } else {
                 vm->has_dest = 0;
                 r = guarded_load(vm, s.scene, s.scroll);
