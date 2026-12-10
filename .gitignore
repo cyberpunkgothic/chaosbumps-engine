@@ -5,3 +5,4 @@ __pycache__/
 *.exe
 *.dll
 third_party/
+testbuild/
