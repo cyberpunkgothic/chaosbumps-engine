@@ -4,7 +4,8 @@
 the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
 
     hlvm.py run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--event NAME|0xHASH@MS ...] [--click X,Y@MS ...]
-                                 [--move X,Y@MS ...] [--shot OUT.png]
+                                 [--move X,Y@MS ...] [--down X,Y@MS ...] [--up X,Y@MS ...]
+                                 [--shot OUT.png]
                                  [--gvd GVDDIR] [--pcm PCMDIR] [--wav OUT.wav [--headroom DB]] [--fps N] [--trace]
         load a scene, run its start-up code, then N milliseconds of frames (ONFRAME, posted events, 66 ms
         animation ticks, draw pass: view triggers, overlay videos, sound ends), raising the given events at the
@@ -13,7 +14,9 @@ the C core.  Facts and addresses are in doc/formats.md ("Running a scene").
         overlay soundtracks; 6 dB headroom + soft limiter by default, --headroom 0 = the original's hard
         clipping).  GVDDIR / PCMDIR default to 'gvd' / 'pcm' folders next to GSFDIR.  --event clicks an object
         by name; --click clicks at a view position with the game's hit tests (scene objects, then the
-        full-screen video's hot spots); --move puts the pointer there (hover: OVER_ / EXIT_ events).  A scene with a full-screen video (type 9, e.g. dc850r1) runs as a
+        full-screen video's hot spots); --move puts the pointer there (hover: OVER_ / EXIT_ events; below y 475 the purse
+        opens, above y 20 it closes); --down / --up press / release the button (a drag = down, move, up; the
+        release raises DROP_ events); --click = down, then up a frame later.  A scene with a full-screen video (type 9, e.g. dc850r1) runs as a
         video scene: one pass per video frame, ending with the video.
     hlvm.py smoke GSFDIR [FILE ...] [--list]
         start every scene and run 10 s of frames; report scripts that fail (unknown ops, bad objects);
@@ -35,6 +38,11 @@ FRAME_MS = 1000 / FPS
 ONFRAME, BACKGROUND, POINTER = gbhash('ONFRAME'), gbhash('BACKGROUND'), gbhash('POINTER')
 LEAVING, DROP, OVER, EXIT = gbhash('LEAVING'), gbhash('DROP'), gbhash('OVER'), gbhash('EXIT')
 TOKEN, INVTOKEN = gbhash('TOKEN'), gbhash('invTOKEN')
+FONTCOUNT = gbhash('fontCOUNT')
+# purse combinations (gb.exe 0x410BAC): dropping one into the purse while the other is there gives the third
+COMBOS = [(gbhash('SCARAB'), gbhash('invHAND'), gbhash('invHANDSCARAB')),
+          (gbhash('MAGNET'), gbhash('STRING'), gbhash('MAGNETSTRING'))]
+TOKENS_VAR = 0xC000000F
 END = gbhash('END')                     # gb.exe 0x4421A0: END_<overlay> is posted when an overlay video ends
 EVENT_NAMES = {h: n for n, h in (('ONFRAME', ONFRAME), ('BACKGROUND', BACKGROUND), ('POINTER', POINTER),
                                  ('LEAVING', LEAVING), ('DROP', DROP), ('OVER', OVER), ('EXIT', EXIT))}
@@ -337,7 +345,13 @@ class VM:
         self.t = 0.0; self.next_anim = ANIM_MS
         self.log = []; self.trace = trace
         self.scene = None; self.held = None; self.queue = []
-        self.inventory = []; self.inv_enabled = 0
+        self.pointer_obj = None                  # the scene's POINTER object, held when nothing else is (+0x18)
+        self.saved_flags = 0                     # the held object's own flags (+0x2C)
+        self.purse = None                        # inventory list (+0x24): purse.gsf, loaded once
+        self.view = None                         # view list (+0x20): the scene, or the purse while it is open
+        self.inv_enabled = 0                     # +0x58: the purse may open
+        self.up_pending = None                   # a --click's button-up, delivered the frame after
+        self.carried = []                        # flag-0x2000 objects on their way to the next scene (+0x1C)
         self.hover = 0; self.pointer = None    # name under the pointer (game +0x30); pointer (x, y) or None
 
     def say(self, *a):
@@ -353,9 +367,55 @@ class VM:
         raise FileNotFoundError(name)
 
     def load(self, name, scroll=0):
+        first = self.scene is None
+        # 0x40F2E0 (unload): only a held item (not the pointer) stays held into the next scene
+        held = None if first or self.held is self.pointer_obj else self.held
+        self.leave_scene()
         self.scene = Scene(self.path(name), scroll)
         self.player = None
         self.say('scene', self.scene.name, 'scroll', self.scene.scroll)
+        self.purse_load()
+        if first and name.lower() != 'entry.gsf':
+            self.carry_hand()
+        # 0x40F520: the view is the scene; its POINTER object becomes the default (flag 0x1000, top of the
+        # list); an object still held from the last scene stays held (the default hides), else the default is
+        # held; the purse may open unless this is a video scene (+0x58 = no player)
+        sc = self.view = self.scene
+        p = sc.find(POINTER)
+        if p:
+            p['flags'] |= 0x1000
+            self.to_top(sc, p)
+        self.pointer_obj = p
+        if held:
+            self.to_top(sc, held)
+            if p and p is not held:
+                p['flags'] |= 2
+            self.held = held
+        else:
+            self.held = p
+        # 0x40F730: carried objects replace same-named ones (taking over as held / default), on top; hidden in
+        # a video scene
+        for c in self.carried:
+            ex = next((o for o in sc.objs if o['f24'] == c['f24'] and o is not c), None)
+            if ex:
+                if self.held is ex:
+                    self.held = c; c['flags'] &= ~2
+                if self.pointer_obj is ex:
+                    self.pointer_obj = c
+                sc.objs.remove(ex)
+            self.to_top(sc, c)
+            if sc.video:
+                c['flags'] |= 2
+        self.carried = []
+        # 0x40F7AF: no default yet (no POINTER of the scene's own) and no video: the carried hand becomes the
+        # default, and is held unless an item is; the default goes on top
+        if self.pointer_obj is None and not sc.video:
+            self.pointer_obj = sc.find(POINTER)
+            if self.held is None:
+                self.held = self.pointer_obj
+        if self.pointer_obj:
+            self.to_top(sc, self.pointer_obj)
+        self.inv_enabled = 0 if sc.video or not self.purse else 1
         if self.scene.video:
             path = self.find_gvd(self.scene.video)
             if path:
@@ -417,7 +477,7 @@ class VM:
             return bool(mask[(y - T) * w + (x - L)])
         return True
 
-    def hit_scene(self, x, y):
+    def hit_scene(self, x, y, lst=None):
         """0x4051D0: the last object in draw order that is hit; skips the held object and objects with flags
         2 (hidden) or 0x4000 (not clickable).  In the strips above and below the scene picture only flag-0x1000
         objects (inventory items) count.  Points are screen coordinates."""
@@ -425,21 +485,26 @@ class VM:
         # +0x1C / +0x20): inside the picture iff half <= y <= height + half.  A video scene has no picture
         # (height 0), so only row 240 is "inside": there only flag-0x1000 objects can be hit, and clicks
         # fall through to the video's hot spots
-        pic_h = self.scene.pic.get('h') or 0
+        lst = lst or self.view or self.scene
+        pic_h = lst.pic.get('h') or 0
         half = (SCREEN_H - pic_h) >> 1
         edge = y < half or y > pic_h + half
         found = None
-        for o in self.scene.objs:
+        for o in lst.objs:
             if o is self.held or o['flags'] & 0x4002 or (edge and not o['flags'] & 0x1000):
                 continue
-            if self.hit(o, x, y):
+            if self.hit(o, x, y, scrolled=lst is self.scene):
                 found = o
         return found
 
     def click_at(self, x, y):
-        """A click at view position (x, y): the scene's hit test, else the full-screen video's hot spots
-        (0x41CAC0: the last of the current list that is hit); then as click()."""
+        """Button down at view position (x, y) (WM_LBUTTONDOWN -> 0x410900): with the purse open, the purse's
+        own rules (purse_click); else the view's hit test, then the full-screen video's hot spots (0x41CAC0:
+        the last of the current list that is hit); then as click()."""
         self.pointer = (x, y)
+        if self.purse and self.view is self.purse:
+            self.purse_click(x, y)
+            return
         o = self.hit_scene(x, y)
         if o is None and getattr(self, 'player', None):
             for h in self.player.hotspots:
@@ -460,9 +525,241 @@ class VM:
                 return
             self.raise_event(BACKGROUND)
 
+    def drop_at(self, x, y):
+        """Button up (WM_LBUTTONUP -> 0x410DB0), not while the purse is open: on a named object (scene, else
+        the video's hot spots) raise DROP_target, then held_(DROP_target) and held_DROP, each only while the
+        same object is still held."""
+        self.pointer = (x, y)
+        if self.purse and self.view is self.purse:
+            return
+        o = self.hit_scene(x, y)
+        if o is None and getattr(self, 'player', None):
+            for h in self.player.hotspots:
+                if self.hit(h, x, y, scrolled=False):
+                    o = h
+        if not o or not o['f24']:
+            return
+        held = self.held['f24'] if self.held else 0
+        e = join(DROP, o['f24'])
+        self.say('drop at', (x, y), 'on', gsf.name(o['f24']), 'holding', gsf.name(held) if held else 'nothing')
+        self.raise_event(e)
+        if (self.held['f24'] if self.held else 0) != held:
+            return
+        self.raise_event(join(held, e))
+        if (self.held['f24'] if self.held else 0) != held:
+            return
+        self.raise_event(join(held, DROP))
+
+    # --- the held object and the purse (inventory) ----------------------------------------------------------
+    @staticmethod
+    def to_top(lst, o):
+        """0x4052A0 + 0x405300: take o out of the list and append it (drawn last, hit first)."""
+        if o in lst.objs:
+            lst.objs.remove(o)
+        lst.objs.append(o)
+
+    @staticmethod
+    def unlist(lst, o):
+        if lst and o in lst.objs:
+            lst.objs.remove(o)
+
+    def leave_scene(self):
+        """0x40F6B0: flag-0x2000 objects other than the held and default ones leave the scene for the next;
+        the default pointer always goes too."""
+        sc = self.scene
+        if sc is None:
+            return
+        for o in list(sc.objs):
+            if o['flags'] & 0x2000 and o is not self.held and o is not self.pointer_obj:
+                sc.objs.remove(o); self.carried.append(o)
+        p = self.pointer_obj
+        if p:
+            self.unlist(sc, p); self.unlist(self.purse, p); self.carried.append(p)
+
+    def carry_hand(self):
+        """A run that does not start at entry.gsf: carry in entry.gsf's hand (its POINTER, flagged 0x2000 by
+        entry's start-up), as the game would have."""
+        try:
+            e = Scene(self.path('entry.gsf'))
+        except FileNotFoundError:
+            return
+        h = e.find(POINTER)
+        if h:
+            h['flags'] |= 0x2000
+            self.carried.append(h)
+
+    def purse_load(self):
+        """0x40F3E3: the first scene loads purse.gsf as the inventory list, every item hidden; fontCOUNT is not
+        clickable (0x4000)."""
+        if self.purse is not None:
+            return
+        try:
+            self.purse = Scene(self.path('purse.gsf'))
+        except FileNotFoundError:
+            self.purse = False
+            return
+        for o in self.purse.objs:
+            o['flags'] |= 2
+        fc = self.purse.find(FONTCOUNT)
+        if fc:
+            fc['flags'] |= 0x4000
+
+    def take(self, o):
+        """Hold o: the old held object hides, o's flags are saved, it becomes screen-fixed (1) and an inventory
+        item (0x1000) and goes to the top of the scene list (op 18, 0x4101DC)."""
+        if self.held:
+            self.held['flags'] |= 2
+        self.saved_flags = o['flags']
+        o['flags'] |= 0x1001
+        self.held = o
+
+    def stow(self):
+        """0x40F850: the held object (unless it is the pointer) gets its flags back and goes into the purse,
+        shown; the pointer is held again, shown, on top of the view list."""
+        h, p = self.held, self.pointer_obj
+        if h is p or h is None:
+            return False
+        h['flags'] = self.saved_flags
+        self.unlist(self.scene, h)
+        if self.purse:
+            self.to_top(self.purse, h)
+        h['flags'] &= ~2
+        self.held = p
+        if p:
+            p['flags'] &= ~2
+            self.to_top(self.view or self.scene, p)
+        self.say('purse: put', gsf.name(h['f24']))
+        return True
+
+    def place(self, o, x, y, how=0):
+        """0x41A340: put o's box at (x, y); how 4/8 = x is the left/right edge, 1/2 = y is the top/bottom
+        edge, else the centre."""
+        w, h = gsf.pos(o)[2:]
+        o['x'] = x if how & 4 else x - w if how & 8 else x - (w >> 1)
+        o['y'] = y if how & 1 else y - h if how & 2 else y - (h >> 1)
+        sync_pos(o)
+
+    def purse_slide(self, opening):
+        """0x40FB40 / 0x40FCF0: the purse slides up over the scene (or back down) 30 px a drawn frame, while
+        the 66 ms clock stands still (no ticks in the loop): 11 frames for the 348-row purse.  The held object
+        and the pointer move into the new view list.  (Moving the pointer back above y 420 in the first 180 px
+        reverses an opening; not modelled.)"""
+        h = self.purse.pic.get('h') or 0
+        steps = 0; moved = 30
+        while h > moved:
+            moved += 30; steps += 1
+            self.t += self.frame_ms
+            if self.on_frame:
+                self.on_frame(self)
+        new = self.purse if opening else self.scene
+        for o in (self.held, self.pointer_obj):
+            if o is not None:
+                self.unlist(self.view, o)
+                if o not in new.objs:
+                    new.objs.append(o)
+        self.view = new
+        self.say('purse', 'opens' if opening else 'closes', '(%d frames)' % steps)
+
+    def purse_pass(self):
+        """0x411631, each pass after hover: pointer below y 475 opens the purse (if +0x58), above y 20 closes
+        it.  Opening first updates the token items from the token count (variable 0xC000000F): fontCOUNT shows
+        the count (hidden at 0); the single TOKEN shows when 2 or more are left (unless one is in the hand,
+        which counts as taken); the pile invTOKEN shows when any are left."""
+        if not self.purse or self.pointer is None or not self.inv_enabled:
+            return
+        y = self.pointer[1]
+        if y > 475 and self.view is not self.purse:
+            n = s32(self.vars.read(TOKENS_VAR))
+            fc = self.purse.find(FONTCOUNT)
+            if fc:
+                if n == 0:
+                    fc['flags'] |= 2
+                else:
+                    fc['text'] = '%d' % n; fc['flags'] &= ~2
+            if self.held and self.held['f24'] == TOKEN:
+                n -= 1
+            else:
+                tk = self.purse.find(TOKEN)
+                if tk:
+                    tk['flags'] = tk['flags'] | 2 if (n & 0xFFFFFFFF) <= 1 else tk['flags'] & ~2
+            pile = self.purse.find(INVTOKEN)
+            if pile:
+                pile['flags'] = pile['flags'] | 2 if n == 0 else pile['flags'] & ~2
+            self.purse_slide(True)
+        elif y < 20 and self.view is self.purse:
+            self.purse_slide(False)
+
+    def purse_click(self, x, y):
+        """0x410956, button down with the purse open; no script events.  Holding only the pointer: take the
+        item hit (else, ignoring pixels, the last whose rectangle holds the point); a token or the pile gives a
+        TOKEN (the pile hides when the last one goes).  Holding something: put it back (0x410A77) - a TOKEN on
+        its pile (+10, +10), anything else kept inside the opening (y 150-350) - and stow it; then the
+        combinations (SCARAB + invHAND, MAGNET + STRING) replace the pair with the joined item."""
+        P = self.purse
+        o = self.hit_scene(x, y, P)
+        if self.held is self.pointer_obj:
+            if o is None:
+                for it in P.objs:
+                    if it is self.held or it['flags'] & 0x4002:
+                        continue
+                    l, t, r, b = (gsf.current_picture(it) or (it['rect'], None))[0]
+                    if it['x'] + l <= x < it['x'] + r and it['y'] + t <= y < it['y'] + b:
+                        o = it
+            if o is None:
+                return
+            if o['f24'] == TOKEN:
+                o = P.find(INVTOKEN)
+            if o and o['f24'] == INVTOKEN:
+                if s32(self.vars.read(TOKENS_VAR)) == 1:
+                    o['flags'] |= 2
+                o = P.find(TOKEN)
+                if o is None:
+                    return
+                o['flags'] &= ~2
+            self.take(o)
+            self.to_top(P, o)
+            self.say('purse: take', gsf.name(o['f24']))
+            return
+        h = self.held
+        if h is None:
+            return
+        pile = None
+        if h['f24'] == TOKEN:
+            pile = P.find(INVTOKEN)
+            if pile:
+                self.place(h, pile['x'] + 10, pile['y'] + 10, 5)
+        bw, bh = gsf.pos(h)[2:]
+        l, t, b = h['x'], h['y'], h['y'] + bh
+        if bh > 300:
+            pl, pt, pr, pb = (gsf.current_picture(h) or (h['rect'], None))[0]
+            if t + pt < 150:
+                self.place(h, l, t - (t + pt) + 150, 5)
+            elif t + pb > 350:
+                self.place(h, l, b - (t + pb) + 350, 6)
+        elif t < 150:
+            self.place(h, l, 150, 5)
+        elif b > 350:
+            self.place(h, l, 350, 6)
+        self.stow()
+        if pile and h in P.objs and pile in P.objs:     # 0x4053F0: back right after its pile
+            P.objs.remove(h); P.objs.insert(P.objs.index(pile) + 1, h)
+        for a, b2, joined in COMBOS:
+            other = b2 if h['f24'] == a else a if h['f24'] == b2 else None
+            o2 = P.find(other) if other else None
+            if o2:
+                o2['flags'] |= 2; h['flags'] |= 2
+                j = P.find(joined)
+                if j:
+                    j['flags'] &= ~2
+                    self.place(j, h['x'], h['y'], 5)
+                    self.say('purse: combine', gsf.name(h['f24']), '+', gsf.name(other), '->', gsf.name(joined))
+                break
+
     # --- frames ------------------------------------------------------------------------------------------
     def frame(self, dt=None):
         """gb.exe 0x411340: ONFRAME, posted events, then the 66 ms animation clock."""
+        if self.held and self.pointer is not None:      # 0x4113C5: the held object sits on the pointer
+            self.place(self.held, *self.pointer)
         self.raise_event(ONFRAME)
         q, self.queue = self.queue, []
         for h in q:
@@ -479,6 +776,7 @@ class VM:
             elif o['type'] in (0x18, 0x19):
                 self.sound_pass(o)
         self.hover_pass()
+        self.purse_pass()
         self.t += self.frame_ms if dt is None else dt
         if self.on_frame:
             self.on_frame(self)
@@ -799,8 +1097,12 @@ class VM:
                 h, _ = ev.pop(0)
                 if isinstance(h, tuple) and h[0] == 'move':
                     self.pointer = h[1:]; self.say('pointer to', h[1:])
-                elif isinstance(h, tuple):
-                    self.click_at(*h)
+                elif isinstance(h, tuple) and h[0] == 'down':
+                    self.click_at(*h[1:])
+                elif isinstance(h, tuple) and h[0] == 'up':
+                    self.drop_at(*h[1:])
+                elif isinstance(h, tuple):         # a click: button down now, up after the next frame
+                    self.click_at(*h); self.up_pending = h
                 else:
                     self.say('input', EVENT_NAMES.get(h, gsf.name(h)))
                     self.click(h) if h != BACKGROUND else self.click(None)
@@ -808,6 +1110,9 @@ class VM:
                 self.video_scene_step()
             else:
                 self.frame()
+            if self.up_pending:
+                xy, self.up_pending = self.up_pending, None
+                self.drop_at(*xy)
 
     def video_scene_step(self):
         """One turn of the video-scene loop (gb.exe 0x411A2C): wait for the video clock's tick (0x4236E0; no
@@ -1004,12 +1309,22 @@ class VM:
             return ('gosub', a[0] & 0xFFFFFFFF)
         elif op == 0x17:
             return 'end'
-        elif op == 0x18:
-            if obj: self.held = obj; obj['held_flags'] = obj['flags']; obj['flags'] |= 0x1001
-        elif op == 0x19:
-            if self.held:
-                self.held['flags'] = self.held.pop('held_flags', self.held['flags']) & ~2
-                self.held = None
+        elif op == 0x18:                           # grab (0x4101DC): stow what is held, hold obj
+            if obj:
+                self.stow(); self.take(obj); self.to_top(sc, obj)
+                self.say('grab', gsf.name(obj['f24']))
+        elif op == 0x19:                           # release (0x410236)
+            if a[0]:
+                self.stow()                        # a0 != 0: into the purse
+            elif self.held and self.held is not self.pointer_obj:
+                h = self.held                      # a0 = 0: back into the scene, the pointer held again
+                h['flags'] = self.saved_flags
+                self.unlist(sc, h); self.unlist(self.purse, h); sc.objs.append(h)
+                p = self.held = self.pointer_obj
+                if p:
+                    self.unlist(sc, p); self.unlist(self.purse, p); sc.objs.append(p)
+                    p['flags'] &= ~2
+                self.say('release', gsf.name(h['f24']))
         elif op == 0x1B:
             self.queue.append(a[0] & 0xFFFFFFFF)
         elif op == 0x1C:
@@ -1017,8 +1332,22 @@ class VM:
             if obj and o2:
                 obj['x'], obj['y'], o2['x'], o2['y'] = o2['x'], o2['y'], obj['x'], obj['y']
                 sync_pos(obj); sync_pos(o2)
-        elif op == 0x1D:
-            self.say('inventory', gsf.name(a[0]), 'take' if a[1] else 'put')
+        elif op == 0x1D and self.purse:            # invsel (0x410431)
+            if a[1]:                               # take a0 out of the purse into the hand
+                self.stow()
+                o = self.purse.find(a[0])
+                if o:
+                    o['flags'] &= ~2
+                    self.unlist(self.purse, o); sc.objs.append(o)
+                    self.take(o)
+                    self.say('inventory: take', gsf.name(o['f24']))
+            elif obj:                              # put scene object a0 into the purse, hidden
+                if obj is self.held:
+                    self.stow()
+                else:
+                    self.unlist(sc, obj); self.purse.objs.append(obj)
+                obj['flags'] |= 2
+                self.say('inventory: put away', gsf.name(obj['f24']))
         elif op == 0x1E:
             self.say('scene op', a)
             raise Stop(('scene', a))
@@ -1274,8 +1603,8 @@ def main():
         while i < len(a):
             if a[i] in ('--event', '--click'):
                 events.append(parse_event(a[i + 1])); i += 2
-            elif a[i] == '--move':
-                (x, y), ms = parse_event(a[i + 1]); events.append((('move', x, y), ms)); i += 2
+            elif a[i] in ('--move', '--down', '--up'):
+                (x, y), ms = parse_event(a[i + 1]); events.append(((a[i][2:], x, y), ms)); i += 2
             elif a[i] == '--trace':
                 trace = True; i += 1
             else:

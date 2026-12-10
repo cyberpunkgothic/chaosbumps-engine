@@ -202,15 +202,15 @@ as used by `gsf.py dis`:
 | 15 | obj4 | object type 4 only (0x4095C0): seek the overlay to frame a1 (a2 != 0: relative), 0x41DFF0 |
 | 16 | gosub | continue at entry point a0 (0x40A030) |
 | 17 | end | stop this handler |
-| 18 / 19 | grab / release | pick up obj as the held (cursor) object / put it back |
+| 18 / 19 | grab / release | grab (0x4101DC): stow what is held, hold obj (see Inventory). release (0x410236): a0 != 0 stow the held item into the purse; a0 = 0 put it back into the scene and hold the pointer again |
 | 1B | post | append a0 to a global queue (critical section 0x444B0C) |
 | 1C | swappos | swap the positions of objects a0 and a1 |
-| 1D | invsel | inventory: take/put object a0 (a1 = direction) |
+| 1D | invsel | (0x410431) a1 != 0: take purse item a0 into the hand; a1 = 0: put scene object a0 away into the purse, hidden (stowed first if held) |
 | 1E | scene | variadic, 0x40C6F0: e.g. `1, 5, "credits.gsf", 0` loads a scene |
 | 1F | stop | end handler and set scene+0x54 = 1 |
 | 20 | remove | take obj out of the scene lists |
 | 21 | goto | if a2 >= 0 pan the current scene to a2; fade; raise LEAVING; play transition video a0 ("" = none); load scene a1 at scroll a3 (0x411B50 + 0x411C50). `entry.gsf`: `"gbv1.gvd", "wv100.gsf", 0, 2280` = the whole intro, then the village square at scroll 2280 |
-| 22 | set58 | scene+0x58 = a0 |
+| 22 | set58 | game +0x58 = a0: may the purse open (install sets 1 unless it is a video scene) |
 | 23 | flag2000 | obj flag 0x2000 = a1 != 0 |
 | 24 | random | var a0 = a1 + rand() % (a2 - a1 + 1) (MSVC rand) |
 | 26 | jump | go to code offset a0 (raw u32; 0x410627) unless its condition is true: 0x409EE0 runs a statement when its condition holds, but op 26 when it does NOT, so a plain `jump` always jumps. The overlay mini-interpreter (0x409260, ops 05-1B only) skips it |
@@ -270,6 +270,9 @@ video player (its +0x18 = the current video's script).
   the pointer counts only with flag 0x100; on change raise `EXIT_old`, `held_EXIT_old`, `OVER_new`,
   `held_OVER_new`. Inventory bar: pointer below y 475 opens it (if +0x58), above y 20 closes it; token count =
   variable 0xC000000F, shown with `fontCOUNT`.
+- **Mouse** (window procedure 0x411140): WM_LBUTTONDOWN = click (0x4108F0), WM_LBUTTONUP = drop (0x410DB0),
+  WM_KEYDOWN / UP 0x410EE0 / 0x411060. Inside the window the Windows cursor is hidden (WM_SETCURSOR ->
+  SetCursor(NULL), 0x40A235): the held object is the only pointer.
 - **Click** (0x410CF9): on an object `held_target` then `target`; on nothing `held_BACKGROUND` then
   `BACKGROUND`. **Drop** (0x410DB0): `DROP_target`, `held_DROP_target`, `held_DROP`.
 - **Edge scroll** (0x4111F0): pointer x > 635 / < 5: 16 px, > 590 / < 50: 8, > 540 / < 100: 4, scaled by the
@@ -315,6 +318,48 @@ sound), and at the end `END_#69E7D5A3` (= `#5414F98A`) reaches the scene. `hlvm.
 211, 332 and 454 matches the DOSBox-X shots in pose and place (mean differences 2.2-4.0/255; the rest is the
 256-colour darkening and the pointer). The reference played her at ~12 frames/s, not 15: DOSBox-X lags, so
 timing comes from the data.
+
+**Inventory (the purse).** Game fields: +0x14 held object, +0x18 default pointer (the hand, POINTER =
+`#4EA4949B`), +0x1C objects carried to the next scene, +0x20 view list, +0x24 inventory list, +0x28 scene
+list, +0x2C the held object's own flags. Lists are linked through object +0x20 (head +0x24, tail +0x28;
+0x405250 find by name, 0x4052A0 unlink, 0x405300 append, which sets the object's wrap width +0x2A).
+- *The purse* is `purse.gsf`, loaded once by the first scene (0x40F3E3) as the inventory list, every item
+  hidden; `fontCOUNT` is made unclickable (0x4000). Its picture is a full 640 x 348 open bum bag; it holds
+  `#38AFB99A` (8 frames), `PORK`, `invTOKEN` (the pile), `TOKEN` (one token), `invHANDSCARAB`, `fontCOUNT`,
+  `MAGNETSTRING`. Other items (SCARAB, invHAND, MAGNET, STRING, ...) come from scenes.
+- *The hand travels*: entry.gsf flags its POINTER 0x2000. Leaving a scene (0x40F6B0) moves flag-0x2000
+  objects (not the held or default one) and the default pointer to the carry chain; unload (0x40F2E0) keeps
+  `held` only if it is an item. Install (0x40F520): default = the scene's own POINTER (122 of 516 scenes have
+  one), flag 0x1000, on top; a held item stays held (the default hides), else the default is held; +0x58 =
+  1 if no video. Merge (0x40F730): each carried object replaces a same-named one (taking over held / default)
+  and goes on top (hidden in a video scene); then, still without a default and not a video scene, the
+  carried POINTER becomes the default and is held if nothing is (0x40F7AF). So the one hand from entry.gsf
+  is the pointer everywhere.
+- *Holding*: each pass the held object is centred on the pointer (0x4113C5 -> 0x41A340; 0x41A340(x, y, how):
+  how 4/8 = x is the left/right edge, 1/2 = y is the top/bottom edge, else centre). Taking an object hides
+  the old held one, saves the object's flags in +0x2C, sets 1 (screen-fixed) and 0x1000. **Stow** (0x40F850):
+  a held item (not the pointer) gets its flags back, goes to the end of the purse list, shown; the pointer is
+  held again, shown, on top of the view list. grab stows first.
+- *Opening* (0x411631, each pass after hover, if +0x58): pointer below y 475 -> token items updated from
+  `$C000000F` (fontCOUNT = "%d", hidden at 0; TOKEN shown when 2 or more, unless a token is in the hand,
+  which counts as taken; invTOKEN shown when any), then **slide** (0x40FB40): purse and scene move up 30 px a
+  drawn frame (11 frames for 348 rows; no animation ticks meanwhile); the pointer back above y 420 within the
+  first 180 px reverses it. The held object and the pointer move into the purse list, which becomes the view.
+  Pointer above y 20: slide back down (0x40FCF0), they move back to the scene list.
+- *Clicks in the open purse* (0x410956) raise no events. Holding the pointer: take the item hit (else the
+  last whose rectangle holds the point, pixels ignored); TOKEN or the pile gives a TOKEN, the pile hiding
+  when the last one goes. Holding an item: a TOKEN is placed on its pile (+10, +10); anything else is moved
+  inside the opening (picture or box between y 150 and 350); stow; a token goes back right after its pile
+  (0x4053F0). **Combinations**: stowing SCARAB while invHAND is there (or the reverse) hides both and shows
+  invHANDSCARAB at the dropped item's place; MAGNET + STRING -> MAGNETSTRING (0x410BAC).
+- *Using items*: 39 handlers are `item_target` clicks (14 `#38AFB99A`, 10 TOKEN, 6 POINTER, 4 PORK, ...), a
+  few `item_DROP_target`. E.g. wv130: with a token held, clicking `SLOT` (`TOKEN_SLOT`, `#75E3E44A`) takes 1
+  off `$C000000F`, puts the token away and starts the slot machine (op 1E). The drop (button up, not in the
+  purse) raises `DROP_target`, then `held_DROP_target`, then `held_DROP`, each only while the same object
+  is held; nothing without a named target.
+- `hlvm` models all of the above (`--move`, `--down`, `--up`, `--click` = down, then up a frame later).
+  Not modelled: the slide's reversal, the purse layout routine 0x404F80 (list y offsets), palette remapping
+  of purse items on install (0x4057F0).
 
 **Clicks and hit tests.** A click (0x410900) takes the pointer relative to the view (game +0x60 / +0x64) and
 asks the scene list (0x4051D0): the **last** object in draw order whose vfunc 0x2C says hit, skipping the
