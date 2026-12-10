@@ -1,4 +1,4 @@
-# DreamWorks engine (working name)
+# ChaosBumps Engine (working name)
 
 Own-code reimplementation of the engine behind late-1990s DreamWorks Interactive games, starting with
 *Goosebumps: Escape from HorrorLand*. Work in progress; no playable build yet.
@@ -23,4 +23,4 @@ Own-code reimplementation of the engine behind late-1990s DreamWorks Interactive
 
 ## Licence
 
-GPL-2.0-or-later.
+GPL-2.0-or-later; see `LICENSE`. Not affiliated with DreamWorks Interactive, Scholastic, or Universal.
