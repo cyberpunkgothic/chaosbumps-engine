@@ -350,7 +350,8 @@ video player (its +0x18 = the current video's script).
   wv140 grabbing the hand runs mode 1 (the red flash).
 - **Sounds at the unload** (0x40F2E0): each object gets vfunc +0x38(1); for an in-memory sound that is
   Stop(1) (0x405D40), which lets a one-shot play to its end and a loop finish its current pass. So a goto
-  does not cut a sound just started (wv220's trash can: the 5.4 s fall sound runs on through the video).
+  does not cut a sound just started (wv220's trash can: the 5.4 s fall sound, whose first 1.6 s are silent,
+  runs on through the video, which itself is silent: see the format-less video audio under `.gvd`).
   Ours cut them until 10 December 2026.
 - **3D mazes:** a goto's scene can be a `mazeN.maz` (the sewers: wv101, wv102, wv220, wv330 trash cans ->
   maze3.maz); that is the separate 3D maze game, not written yet. The VM stops with CB_STOP_MAZE after the
@@ -735,8 +736,12 @@ objects, u32 matte` (16-byte form, flag 1), then audio bytes, video bytes (an In
 frame number), `objects` bytes, `matte` bytes. With flag 2 everything after the header is **one LZSS stream**
 (the scene-picture LZSS, 0x402FE0; read and unpacked by 0x41C60F) that unpacks to exactly audio + video +
 objects + matte bytes; the header's lengths are the unpacked ones. `tools/gvd.py`: `buf()` gives the bytes a
-chunk's offsets refer to. Audio is 1470 bytes per frame (= 22050/15) in some files, 1456 in many; some files have
-audio chunks but no preload/WAVEFORMAT.
+chunk's offsets refer to. Audio is 1470 bytes per frame (= 22050/15) in some files, 1456 in many; 17 files have
+audio chunks but no preload/WAVEFORMAT: the maze entrances (wv101r1, wv102r1, wv220r1, wv330r1: 57476 bytes from
+frame 16; bb110s1a, bb311r1, hp*r1, vk*s1, vv*r1: 29392 from frame 17). With no preload gb.exe skips the
+WAVEFORMAT and never makes the video's sound buffer (0x41D9F2 jumps past 0x412550, its only caller), and the
+frame-audio code tests the buffer and drops the audio (0x41C7DE, 0x41D3A9): **these tracks are never heard**.
+Found 10 December 2026 when the user heard a hiss over wv220's trash-can fall that the original doesn't have.
 
 **Object blocks** (gb.exe 0x41C8D0; 147 blocks in 18 files, all parse exactly): a list of objects as in `.gsf`
 files: type 0x15 = the script for this stretch of video (92), type 0x11 = hot spots on the video (64), type 6 =

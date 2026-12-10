@@ -224,7 +224,10 @@ class Overlay:
         g = self.g
         if not hasattr(self, '_audio'):
             pre = self.d[g['preload'][0]:g['preload'][0] + g['preload'][1]]
-            parts = [gvd.buf(self.d, c)[c['audio'][0]:c['audio'][0] + c['audio'][1]] for c in g['chunks']]
+            # no preload = no WAVEFORMAT: gb.exe makes no sound buffer and drops the frames' audio (0x41D9F2,
+            # 0x41C7DE); the maze-entrance videos (wv220r1 ...) carry a track the original never plays
+            parts = [gvd.buf(self.d, c)[c['audio'][0]:c['audio'][0] + c['audio'][1]] if g['preload'][1] else b''
+                     for c in g['chunks']]
             self._audio = pre + b''.join(parts); self._start = [0]
             for p in parts:
                 self._start.append(self._start[-1] + len(p))

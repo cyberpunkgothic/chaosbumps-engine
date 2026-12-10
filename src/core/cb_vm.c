@@ -861,8 +861,12 @@ static s64 ov_position(const cb_overlay *ov, double t)
 static void ov_audio(cb_vm *vm, cb_overlay *ov, s64 frame, const u8 **p, size_t *n)
 {
     if (!ov->have_audio) {
+        /* No preload means no WAVEFORMAT, and then gb.exe never makes the video's sound buffer (0x41D9F2 skips
+         * 0x412550) and drops every frame's audio (0x41C7DE, 0x41D3A9 test it): the 17 maze-entrance videos
+         * (wv220r1 ...) carry a stray 1.3-2.6 s track that the original never plays. */
+        int has = ov->g.preload_len != 0;
         size_t total = ov->g.preload_len;
-        for (u32 i = 0; i < ov->g.n; i++) total += ov->g.chunks[i].audio;
+        for (u32 i = 0; i < ov->g.n; i++) total += has ? ov->g.chunks[i].audio : 0;
         ov->audio = malloc(total ? total : 1);
         ov->astart = malloc((ov->g.n + 1) * sizeof *ov->astart);
         if (!ov->audio || !ov->astart) abort();
@@ -870,7 +874,7 @@ static void ov_audio(cb_vm *vm, cb_overlay *ov, s64 frame, const u8 **p, size_t 
         size_t at = ov->g.preload_len;
         ov->astart[0] = 0;
         for (u32 i = 0; i < ov->g.n; i++) {
-            u32 a = ov->g.chunks[i].audio;
+            u32 a = has ? ov->g.chunks[i].audio : 0;
             if (a) {
                 const u8 *c = cb_gvd_chunk_data(&ov->g, i);
                 if (!c) vm_err(vm, "Bad: %s: chunk %u", ov->name, i);
