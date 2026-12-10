@@ -19,7 +19,8 @@ typedef u8 *(*cb_vm_open_fn)(void *ctx, int kind, const char *name, size_t *size
 enum { CB_VM_OK = 0, CB_VM_STOP = 1, CB_VM_ERROR = 2 };
 
 /* Input for cb_vm_run_for, at a time from the start of the run (ms). */
-enum { CB_IN_NAME, CB_IN_CLICK, CB_IN_MOVE, CB_IN_DOWN, CB_IN_UP, CB_IN_SCROLL /* x = dx (tests: a player's pan) */ };
+enum { CB_IN_NAME, CB_IN_CLICK, CB_IN_MOVE, CB_IN_DOWN, CB_IN_UP, CB_IN_SCROLL /* x = dx (tests: a player's pan) */,
+       CB_IN_LEAVE /* the mouse left the window: no edge scrolling until it moves again (ours) */ };
 typedef struct cb_vm_input {
     int kind;
     u32 name;                   /* CB_IN_NAME: click this object (BACKGROUND = the background) */
@@ -68,16 +69,28 @@ typedef struct cb_vm_view {
     const char *name;
     const struct cb_obj *pic;   /* the scene picture (h = 0 in a video scene) */
     struct cb_obj *const *objs; /* draw order */
-    int nobjs, scroll, width;
+    int nobjs, scroll, range, wrap;  /* scroll range = picture width - 640; wrap: goes round */
     struct cb_gvd *video;       /* the full-screen video, or NULL */
     s64 video_frame;
     double t;
+    /* the purse: while it slides, pic / objs (the scene) are drawn dy rows down (dy <= 0), clipped to the
+     * scene picture's own rows, and the purse below them purse_dy rows down, clipped to its rows; the held
+     * object stays where it is (it follows the pointer).  Once open, pic / objs are the purse's. */
+    int sliding, dy, purse_dy, purse_open;
+    const struct cb_obj *purse_pic;
+    struct cb_obj *const *purse_objs;
+    int npurse;
+    const struct cb_obj *held;
+    const u8 *palette;          /* the scene's colours, which the purse is kept in (0x405110) */
 } cb_vm_view;
 void cb_vm_view_info(const cb_vm *vm, cb_vm_view *v);
 /* A playing, shown overlay: its video and frame. */
 int cb_vm_overlay(const cb_vm *vm, const struct cb_obj *o, struct cb_gvd **g, s64 *frame);
 int cb_vm_screen_x(cb_vm *vm, const struct cb_obj *o);
-void cb_vm_scroll_by(cb_vm *vm, int dx);                  /* the player's edge scrolling */
+void cb_vm_scroll_by(cb_vm *vm, int dx);                  /* tests: a scripted pan (CB_IN_SCROLL) */
+/* The pointer where the mouse is now, from inside the frame callback (during a pan or the purse slide, where
+ * input waits): no events, just the position the loop reads. */
+void cb_vm_pointer(cb_vm *vm, int x, int y);
 
 /* The sound of the run, as hlvm --wav mixes it: output samples [i0, i0 + n) at `rate` (sample i = time
  * i * 1000 / rate ms, nothing after `until`) added into acc. */

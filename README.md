@@ -7,9 +7,9 @@ Build (Windows, Visual Studio 2022 Build Tools): `tools\get_sdl3.bat` once (SDL 
 `build\chaosbumps.exe DATADIR [SCENE.gsf [SCROLL]]` runs the game straight from its archives (DATADIR = the
 CD's `DATA` folder with `disk1.cfs` / `disk2.cfs`): from `entry.gsf` (the intro) unless a scene is given, with
 the scenes' scripts, animations, overlay videos, full-screen videos, transitions and sound. Space skips a video,
-the pointer at a screen edge (or Left / Right) pans, PageUp / PageDown change scene, F9 switches videos
-between full colour and the original's 256-colour look, F11 full screen, Escape quits. No clicks,
-purse, menus or saves yet.
+the hand follows the mouse (clicks, hover, the edge scroll, and the purse at the bottom edge as in the
+original), Left / Right pan, PageUp / PageDown change scene, F9 switches videos between full colour and the
+original's 256-colour look, F11 full screen, Escape quits. No menus or saves yet.
 
 ## Layout
 
@@ -21,7 +21,8 @@ purse, menus or saves yet.
   (`list`, `extract`, `walk`, `view`, `views`, `iv3`, `vrgb`, `run`, `smoke`), used to check it against the Python tools.
   Note: `run --ms N` (as `hlvm.py run --ms N`) does not count the frames of script pans, so the scene time at the
   end can be later than N (wv100: N + 4267 ms).
-  Player test options: `--click X,Y@MS`, `--pan DX,FRAMES@MS` (pan as the screen edge does), `--dump DIR,MS`
+  Player test options: `--click X,Y@MS`, `--move X,Y@MS` (the pointer; either turns the real mouse off),
+  `--pan DX,FRAMES@MS` (a scripted pan, mouse off), `--dump DIR,MS`
   (the screen every MS of scene time), `--raw OUT.s16` (the sound sent to the device), `--256`, `--sharp` (actor videos as the original drew them).
 - `doc/formats.md` - file formats and engine behaviour, worked out from the game files and `gb.exe`.
 - `tools/` - Python tools (run with the project `.venv`):

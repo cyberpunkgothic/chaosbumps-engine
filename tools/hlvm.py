@@ -28,7 +28,7 @@ clock, so panning (8 px a frame) and per-frame games (ONFRAME, e.g. wack's moles
 the loop runs at a fixed 30 fps (our choice; --fps N to compare) and the 66 ms clock is kept exactly.
 Sleep (op 11) advances the clock.
 """
-import struct, sys, os
+import math, struct, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gsf, gvd
 from gbhash import gbhash
@@ -132,8 +132,36 @@ class Scene:
         self.pic['children'] = self.objs           # draw order = list order
         # type 0x0B link table: a uses b's pictures / frames / sound (gsf.link)
         gsf.link(objs, self.find)
-        self.width = pic['w'] if pic['f54'] else 0  # panorama wrap width (0 = no scrolling)
-        self.scroll = scroll % self.width if self.width else 0
+        # the scroll range is the picture width less 640 (0x405742); a wrapping picture (+0x58: its last 640
+        # columns repeat its first) goes round by that range, keeping the scroll in (0, range]; others stop
+        self.range = max(pic['w'] - SCREEN_W, 0)
+        self.wrap = bool(pic['f58'] and self.range)
+        self.scroll = 0
+        self.set_scroll(scroll)
+
+    def set_scroll(self, s):
+        """0x404F80 (a negative scroll leaves it as it is)."""
+        if s < 0:
+            return
+        if self.wrap:
+            s = self.range if s == 0 else (s - 1) % self.range + 1   # the original's s - R / s + R, in range
+        else:
+            s = min(s, self.range)
+        self.scroll = s
+
+    def scroll_by(self, dx):
+        """0x405070: returns the distance moved."""
+        R, s = self.range, self.scroll
+        if not dx:
+            return 0
+        if s + dx >= R:
+            if self.wrap: s -= R
+            else: dx = R - s
+        if s + dx <= 0:
+            if self.wrap: s += R
+            else: dx = -s
+        self.scroll = s + dx
+        return dx
 
     def find(self, h):
         for o in self.objs:
@@ -637,8 +665,9 @@ class VM:
 
     def stamp(self, o):
         """Op 0E (0x4049B0 -> vfunc +0x1C, 0x4021D0): paint o's current picture into the scene's background
-        (position at scroll 0, y less the picture's top; a panorama wraps), whatever o's own flags.  Its
-        opaque pixels only (shadow pixels are not drawn by our views either)."""
+        (its screen rectangle at scroll 0, y less the picture's top), whatever o's own flags, and again one wrap
+        width on if it starts left of 640 (the repeated end of a wrapping picture).  Its opaque pixels only
+        (shadow pixels are not drawn by our views either)."""
         pic = gsf.current_picture(o); sc = self.scene.pic
         if pic is None or not sc.get('pixels'):
             return
@@ -647,20 +676,19 @@ class VM:
         if not isinstance(sc['pixels'], bytearray):
             sc['pixels'] = bytearray(sc['pixels'])
         px, m = gsf.decode_sprite(data, r - l, b - t, o['flags'])
+        ww = self.scene.range if self.scene.wrap else 0
         x0 = o['x'] + l; y0 = o['y'] + t - (SCREEN_H - h) // 2
-        for yy in range(b - t):
-            y = y0 + yy
-            if not 0 <= y < h:
-                continue
-            for xx in range(r - l):
-                if m[yy * (r - l) + xx] != 1:
+        if ww and o['x'] + r < 0 and x0 + ww < SCREEN_W:
+            x0 += ww
+        for x0 in ((x0, x0 + ww) if ww and x0 < SCREEN_W else (x0,)):
+            for yy in range(b - t):
+                y = y0 + yy
+                if not 0 <= y < h:
                     continue
-                x = x0 + xx
-                if sc['f54']:
-                    x %= w
-                elif not 0 <= x < w:
-                    continue
-                sc['pixels'][y * w + x] = px[yy * (r - l) + xx]
+                for xx in range(r - l):
+                    x = x0 + xx
+                    if m[yy * (r - l) + xx] == 1 and 0 <= x < w:
+                        sc['pixels'][y * w + x] = px[yy * (r - l) + xx]
         self.say('stamp', gsf.name(o['f24']), 'into the background') if self.trace else None
 
     def place(self, o, x, y, how=0):
@@ -672,17 +700,31 @@ class VM:
         sync_pos(o)
 
     def purse_slide(self, opening):
-        """0x40FB40 / 0x40FCF0: the purse slides up over the scene (or back down) 30 px a drawn frame, while
-        the 66 ms clock stands still (no ticks in the loop): 11 frames for the 348-row purse.  The held object
-        and the pointer move into the new view list.  (Moving the pointer back above y 420 in the first 180 px
-        reverses an opening; not modelled.)"""
-        h = self.purse.pic.get('h') or 0
-        steps = 0; moved = 30
-        while h > moved:
-            moved += 30; steps += 1
+        """0x40FB40 / 0x40FCF0: the purse and the scene, stacked, slide up (or back down) 30 px a drawn frame,
+        the held object kept at the pointer, the edge scroll run each frame; no ticks in the loop.  Opening
+        counts by the purse's height, closing by the scene's (11 frames for 348 rows).  An opening turns back
+        while the pointer is above y 420 in its first 180 px; back at the start it gives up.  Otherwise the
+        held object and the pointer move into the new view list.  self.slide = how far the purse has risen."""
+        hp = self.purse.pic.get('h') or 0
+        h = hp if opening else (self.scene.pic.get('h') or 0)
+        steps = 0; done = 30; step = 30
+        self.slide = 0 if opening else hp
+        while h > done and done > 0:
+            self.slide += step if opening else -30
+            if self.held is not None and self.pointer is not None:
+                self.place(self.held, self.pointer[0], self.pointer[1], 0)
+            if opening and self.pointer is not None:
+                step = -30 if self.pointer[1] < 420 and done <= 180 else 30
+            done += step if opening else 30
+            steps += 1
             self.t += self.frame_ms
             if self.on_frame:
                 self.on_frame(self)
+            self.edge_scroll()
+        self.slide = None
+        if done <= 0:
+            self.say('purse turns back (%d frames)' % steps)
+            return
         new = self.purse if opening else self.scene
         for o in (self.held, self.pointer_obj):
             if o is not None:
@@ -809,9 +851,26 @@ class VM:
                 self.sound_pass(o)
         self.hover_pass()
         self.purse_pass()
+        self.edge_scroll()
         self.t += self.frame_ms if dt is None else dt
         if self.on_frame:
             self.on_frame(self)
+
+    def edge_scroll(self):
+        """0x4111F0, after each pass: the pointer near a side edge scrolls the panorama, 16 / 8 / 4 px scaled by
+        60 / (measured frame rate + 1), at most 64.  The game measured frames / elapsed ms; on our fixed clock
+        that is ceil(1000 / frame ms) - 1 (30 fps: 29, so 32 / 16 / 8 px a frame)."""
+        sc = self.scene
+        view = getattr(self, 'view', None)
+        if self.pointer is None or getattr(self, 'pointer_out', False) or sc is None or (view is not None and view is not sc):
+            return
+        x = self.pointer[0]
+        speed = 16 if x > 635 else -16 if x < 5 else 8 if x > 590 else -8 if x < 50 else -4 if x < 100 else 4 if x > 540 else 0
+        if not speed:
+            return
+        fps = min(math.ceil(1000 / self.frame_ms) - 1, 180)
+        dx = max(-64, min(64, int(speed * 60 / (fps + 1))))
+        sc.scroll_by(dx)
 
     def hover_pass(self):
         """gb.exe 0x41154A, every frame after drawing: what is under the pointer (the click hit tests: scene, then
@@ -839,10 +898,14 @@ class VM:
 
     # --- type 6 triggers (gb.exe 0x40B550 draw, 0x40B790 tick) ------------------------------------------
     def screen_x(self, o):
+        """0x41A410: less the scroll unless flag 1; off the left edge, on by the wrap width (+0x2A, 0x405300)."""
         sc = self.scene
-        x = o['x'] - (0 if o['flags'] & 1 else sc.scroll)
-        if sc.width and x < 0 and x + sc.width < SCREEN_W:
-            x += sc.width
+        if o['flags'] & 1:
+            return o['x']
+        x = o['x'] - sc.scroll
+        ww = sc.range if sc.wrap else 0
+        if ww and x + o['rect'][2] < 0 and x + o['rect'][0] + ww < SCREEN_W:
+            x += ww
         return x
 
     def view_trigger(self, o):
@@ -1296,10 +1359,7 @@ class VM:
         elif op == 0x0C:                           # screen position (box) -> vars
             o = self.held if (a[0] & 0xFFFFFFFF) == POINTER else obj
             if o:
-                x = o['x'] - (0 if o['flags'] & 1 else sc.scroll)
-                if sc.width and x < 0 and x + sc.width < SCREEN_W:
-                    x += sc.width
-                self.vars.write(a[1], x); self.vars.write(a[2], o['y'])
+                self.vars.write(a[1], self.screen_x(o)); self.vars.write(a[2], o['y'])
         elif op == 0x0D:
             self.vars.write(a[0], a[1])
         elif op == 0x0E:
@@ -1465,16 +1525,20 @@ class VM:
             raise gsf.Bad('op 0x%X not modelled' % op)
 
     def pan(self, target):
-        """gb.exe 0x411B50: scroll the shorter way round to target, 8 pixels a step."""
+        """gb.exe 0x411B50: 8 px a frame the shorter way round the range; a target below 8 on a wrapping picture
+        is its end.  Each frame also runs the edge scroll.  (The original does one still frame when already
+        there unless game +0x34; we do none, as before.)"""
         sc = self.scene
-        if not sc.width:
-            return
-        target = s32(target) % sc.width
+        R, cur, target = sc.range, sc.scroll, s32(target)
+        if target < 8 and sc.wrap:
+            target = R
+        half = int(R / 2)
+        step = -8 if cur > target and cur - target < half else -8 if target - cur > half else 8 if cur != target else 0
         steps = 0
-        while abs(sc.scroll - target) >= 8 and steps < sc.width // 8:
-            diff = (target - sc.scroll) % sc.width
-            sc.scroll = (sc.scroll + (8 if diff < sc.width // 2 else -8)) % sc.width
+        while step and abs(sc.scroll - target) >= 8 and steps < int(R / 8):
             steps += 1
+            self.edge_scroll()
+            sc.scroll_by(step)
             self.t += self.frame_ms                # one drawn frame per step (no timer in the original)
             if self.on_frame:
                 self.on_frame(self)
@@ -1682,6 +1746,7 @@ def main():
             im.save(opt['--shot']); print('view at scroll', sc.scroll, '->', opt['--shot'])
         hidden = [gsf.name(o['f24']) for o in vm.scene.objs if o['flags'] & 2]
         print('hidden at end:', ' '.join(hidden))
+        print('scroll at end:', vm.scene.scroll)
         if opt.get('--save'):                   # OUT.reg[:slot]: the save gb.exe would write now (gbsave.py)
             import gbsave
             out, _, slot = opt['--save'].partition(':')

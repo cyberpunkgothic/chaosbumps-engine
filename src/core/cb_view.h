@@ -22,5 +22,9 @@ void cb_view(const cb_obj *scene, int scroll, u8 *out, int (*hidden)(void *ctx, 
  * the picture's rows; the rest of the screen is left as it is (a video scene's video drawn first shows). */
 void cb_view_rgb(const cb_obj *scene, cb_obj *const *objs, u32 nobjs, int scroll, u32 *screen, const u32 pal[256],
                  void (*overlay)(void *ctx, const cb_obj *o), void *ctx);
+/* As cb_view_rgb, everything dy rows down but still clipped to the picture's own rows (the purse slide,
+ * 0x404F80); bg = 0 draws the objects only. */
+void cb_view_rgb_at(const cb_obj *scene, cb_obj *const *objs, u32 nobjs, int scroll, int dy, int bg, u32 *screen,
+                    const u32 pal[256], void (*overlay)(void *ctx, const cb_obj *o), void *ctx);
 
 #endif

@@ -606,11 +606,11 @@ def view(sc, scroll, hidden=()):
         (rl, rt, rr, rb), data = pic
         x, y, _, _ = pos(o)
         if not o['flags'] & 1:
+            # 0x41A410: off the left edge, on by the wrap width (width - 640 if the picture wraps, +0x2A)
+            ww = w - SCREEN_W if sc['f58'] and w > SCREEN_W else 0
             x -= scroll
-            if x + rr < 0 and x + rr + w > 0:
-                x += w                              # wrap around the panorama
-            elif x + rl >= SCREEN_W and x + rl - w < SCREEN_W:
-                x -= w
+            if ww and x + rr < 0 and x + rl + ww < SCREEN_W:
+                x += ww
         l, t, r, b = x + rl, y + rt, x + rr, y + rb
         if l <= SCREEN_W and r >= 0:
             if o.get('f48'):

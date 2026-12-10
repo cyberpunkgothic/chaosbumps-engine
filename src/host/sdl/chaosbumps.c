@@ -63,6 +63,9 @@ typedef struct app {
     double vm0;
     int quit, halted, want_scene, want_scroll, fullscreen_toggle;
     int row0, row1;             /* screen rows the scene draws in */
+    int dy;                     /* and how far down (the purse slide) */
+    cb_vm_input inq[64];        /* mouse buttons and leaving the window, sent between steps */
+    int ninq;
     char status[160];
     cb_vm_input clicks[32];
     int nclicks, next_click;
@@ -290,7 +293,7 @@ static void draw_overlay(void *ctx, const cb_obj *o)
     cb_vdec *d = decoder(a, g);
     cb_vpic p;
     if (!d || !cb_vdec_seek(d, f) || !cb_vdec_picture(d, &p)) return;
-    int x0 = cb_vm_screen_x(a->vm, o) + o->rect.l, y0 = o->y + o->rect.t;
+    int x0 = cb_vm_screen_x(a->vm, o) + o->rect.l, y0 = o->y + a->dy + o->rect.t;
     if (cb_vdec_kind(d) == CB_VID_RRAG) {          /* its own transparency, never doubled (0x41CB3C) */
         blit(a, &p, x0, y0, 1, NULL, NULL, a->row0, a->row1);
         return;
@@ -306,6 +309,34 @@ static void draw_overlay(void *ctx, const cb_obj *o)
     free(mask);
 }
 
+static void bands(app *a, const cb_obj *pic)
+{
+    int h = (int)pic->h;
+    a->row0 = h > 0 ? (H - h) / 2 : 0;
+    a->row1 = h > 0 ? a->row0 + h : H;
+}
+
+/* The purse slide (0x40FB40 / 0x40FCF0): the purse, then the scene, each moved and clipped to its own rows,
+ * then the held object where the pointer is */
+static void render_slide(app *a, const cb_vm_view *v)
+{
+    bands(a, v->purse_pic);
+    a->dy = v->purse_dy;
+    cb_view_rgb_at(v->purse_pic, v->purse_objs, (u32)v->npurse, 0, v->purse_dy, 1, a->screen, a->pal, draw_overlay, a);
+    cb_obj *rest[1024];
+    u32 n = 0;
+    for (int i = 0; i < v->nobjs && n < 1024; i++)
+        if (v->objs[i] != v->held) rest[n++] = v->objs[i];
+    bands(a, v->pic);
+    a->dy = v->dy;
+    cb_view_rgb_at(v->pic, rest, n, v->scroll, v->dy, 1, a->screen, a->pal, draw_overlay, a);
+    a->dy = 0;
+    if (v->held) {
+        cb_obj *one[1] = {(cb_obj *)v->held};
+        cb_view_rgb_at(v->pic, one, 1, v->scroll, 0, 0, a->screen, a->pal, draw_overlay, a);
+    }
+}
+
 static void render(app *a)
 {
     cb_vm_view v;
@@ -313,10 +344,11 @@ static void render(app *a)
     memset(a->screen, 0, (size_t)W * H * 4);
     if (!v.pic) return;
     int h = (int)v.pic->h;
-    a->row0 = h > 0 ? (H - h) / 2 : 0;
-    a->row1 = h > 0 ? a->row0 + h : H;
+    bands(a, v.pic);
+    a->dy = 0;
+    const u8 *cp = v.palette ? v.palette : v.pic->palette;
     for (int k = 0; k < 256; k++)
-        a->pal[k] = (u32)v.pic->palette[3 * k] << 16 | (u32)v.pic->palette[3 * k + 1] << 8 | v.pic->palette[3 * k + 2];
+        a->pal[k] = (u32)cp[3 * k] << 16 | (u32)cp[3 * k + 1] << 8 | cp[3 * k + 2];
     if (v.video) {
         /* the full-screen video (0x41CB00), centred; doubled up to 320 wide unless RLE-8; the scene on top */
         cb_vdec *d = decoder(a, v.video);
@@ -333,7 +365,8 @@ static void render(app *a)
             blit(a, &p, (W - gw * scale) / 2, (H - gh * scale) / 2, scale, NULL, NULL, 0, H);
         }
     }
-    cb_view_rgb(v.pic, v.objs, (u32)v.nobjs, v.scroll, a->screen, a->pal, draw_overlay, a);
+    if (v.sliding) render_slide(a, &v);
+    else cb_view_rgb(v.pic, v.objs, (u32)v.nobjs, v.scroll, a->screen, a->pal, draw_overlay, a);
     char t[200];
     snprintf(t, sizeof t, "ChaosBumps Engine - %s%s%s", v.name ? v.name : "", a->colour256 ? " (256 colours)" : "",
              a->status);
@@ -348,13 +381,42 @@ static void present(app *a)
     SDL_RenderPresent(a->ren);
 }
 
-/* --- input (for now: keys for the viewer) -------------------------------------------------------------------- */
+/* --- input ------------------------------------------------------------------------------------------------- */
 
+/* window -> 640 x 480; outside the picture (the window's black borders) it sticks to the edge, as the
+ * original's full-screen pointer did */
+static void to_screen(app *a, float wx, float wy, int *x, int *y)
+{
+    float lx, ly;
+    SDL_RenderCoordinatesFromWindow(a->ren, wx, wy, &lx, &ly);
+    *x = lx < 0 ? 0 : lx > W - 1 ? W - 1 : (int)lx;
+    *y = ly < 0 ? 0 : ly > H - 1 ? H - 1 : (int)ly;
+}
+
+static void queue_input(app *a, int kind, int x, int y)
+{
+    if (a->ninq == 64) return;
+    cb_vm_input *e = &a->inq[a->ninq++];
+    memset(e, 0, sizeof *e);
+    e->kind = kind; e->x = x; e->y = y;
+}
+
+/* Runs inside the interpreter's frames too: the pointer goes straight in (cb_vm_pointer only records it),
+ * buttons wait for the next turn of the loop, as the original's did while it panned or slid */
 static void events(app *a)
 {
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
+        int x, y;
         if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
+        else if (ev.type == SDL_EVENT_MOUSE_MOTION && !a->npans && !a->nclicks) {   /* tests: no mouse */
+            to_screen(a, ev.motion.x, ev.motion.y, &x, &y);
+            cb_vm_pointer(a->vm, x, y);
+        } else if ((ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+                   ev.button.button == SDL_BUTTON_LEFT) {
+            to_screen(a, ev.button.x, ev.button.y, &x, &y);
+            queue_input(a, ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? CB_IN_DOWN : CB_IN_UP, x, y);
+        } else if (ev.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) queue_input(a, CB_IN_LEAVE, 0, 0);
         else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
             SDL_Keycode k = ev.key.key;
             if (k == SDLK_ESCAPE) a->quit = 1;
@@ -370,19 +432,12 @@ static void events(app *a)
     }
 }
 
-/* pointer at an edge (or Left / Right): pan 8 px a frame */
-static int edge_pan(app *a)
+/* Left / Right: pan 8 px a frame (ours; the pointer at an edge scrolls in the interpreter, 0x4111F0) */
+static int key_pan(app *a)
 {
+    (void)a;
     const bool *keys = SDL_GetKeyboardState(NULL);
-    int dir = keys[SDL_SCANCODE_LEFT] ? -1 : keys[SDL_SCANCODE_RIGHT] ? 1 : 0;
-    if (!dir && !a->npans && (SDL_GetWindowFlags(a->win) & SDL_WINDOW_MOUSE_FOCUS)) {   /* --pan: tests, no mouse */
-        float mx, my, lx, ly;
-        SDL_GetMouseState(&mx, &my);
-        SDL_RenderCoordinatesFromWindow(a->ren, mx, my, &lx, &ly);
-        if (lx >= 0 && lx < 20) dir = -1;
-        else if (lx >= W - 20 && lx < W) dir = 1;
-    }
-    return dir * PAN;
+    return (keys[SDL_SCANCODE_LEFT] ? -PAN : 0) + (keys[SDL_SCANCODE_RIGHT] ? PAN : 0);
 }
 
 /* --- the loop ---------------------------------------------------------------------------------------------- */
@@ -506,6 +561,7 @@ int main(int argc, char **argv)
     a.tex = SDL_CreateTexture(a.ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
     SDL_SetTextureScaleMode(a.tex, SDL_SCALEMODE_NEAREST);
     a.screen = calloc((size_t)W * H, 4);
+    SDL_HideCursor();                           /* the game draws its own hand */
 
     a.vm = cb_vm_new(open_file, &a, FPS);
     cb_vm_set_log(a.vm, log_line, NULL);
@@ -533,10 +589,10 @@ int main(int argc, char **argv)
             if (a.dump_every <= 0) a.dump_every = 1000;
             a.dump_dir = dir;
         }
-        else if (!strcmp(argv[i], "--click") && i + 1 < argc && a.nclicks < 32) {
+        else if ((!strcmp(argv[i], "--click") || !strcmp(argv[i], "--move")) && i + 1 < argc && a.nclicks < 32) {
             cb_vm_input *e = &a.clicks[a.nclicks++];
+            e->kind = argv[i][2] == 'c' ? CB_IN_CLICK : CB_IN_MOVE;
             const char *at = strchr(argv[++i], '@');
-            e->kind = CB_IN_CLICK;
             e->ms = at ? atof(at + 1) : 0;
             if (sscanf(argv[i], "%d,%d", &e->x, &e->y) != 2) a.nclicks--;
         } else if (pos == 0) { first = argv[i]; pos++; }
@@ -571,7 +627,13 @@ int main(int argc, char **argv)
                 continue;
             }
         }
-        int d = edge_pan(&a);
+        if (a.ninq) {                           /* one button (or leave) a turn: each may start a script */
+            cb_vm_input e = a.inq[0];
+            memmove(a.inq, a.inq + 1, --a.ninq * sizeof *a.inq);
+            result(&a, cb_vm_send(a.vm, &e));
+            continue;
+        }
+        int d = key_pan(&a);
         if (a.npans) {
             cb_vm_view v;
             cb_vm_view_info(a.vm, &v);

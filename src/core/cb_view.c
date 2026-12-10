@@ -23,9 +23,9 @@ static int strip_curve(const u8 tab[26], int c)
 }
 
 /* out8: picture rows (640 x h indices); out32: the whole 640 x 480 screen, colours through pal */
-static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u8 *out8, u32 *out32,
-                 const u32 *pal, int (*hidden)(void *ctx, u32 name), void (*custom)(void *ctx, const cb_obj *o),
-                 void *ctx)
+static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, int dy, int bg, u8 *out8,
+                 u32 *out32, const u32 *pal, int (*hidden)(void *ctx, u32 name),
+                 void (*custom)(void *ctx, const cb_obj *o), void *ctx)
 {
     const int W = CB_SCREEN_W;
     int w = (int)sc->w, h = (int)sc->h;
@@ -37,7 +37,7 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u
     cb_curve_table(sc, tab);
     if (out8)
         memset(out8, 0, (size_t)W * h);
-    if (sc->pixels && w > 0) {
+    if (bg && sc->pixels && w > 0) {
         /* background: outer 26 strips each side pulled in by tab rows at top and bottom (0x41B3xx); a flat
          * picture (panorama flag +0x54 = 0, e.g. entry's copyright card) is copied straight (0x41B6F0) */
         for (int c = 0; c < W / 8; c++) {
@@ -53,7 +53,8 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u
                     for (int i = 0; i < 8; i++)
                         o[i] = row[(scroll + c * 8 + i) % w];
                 } else {
-                    u32 *o = out32 + (size_t)(top + j) * W + c * 8;
+                    if (top + j + dy < row0 || top + j + dy >= row1) continue;
+                    u32 *o = out32 + (size_t)(top + j + dy) * W + c * 8;
                     for (int i = 0; i < 8; i++)
                         o[i] = pal[row[(scroll + c * 8 + i) % w]];
                 }
@@ -74,11 +75,11 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u
             continue;
         int x = o->x, y = o->y;
         if (!(o->flags & 1)) {
+            /* 0x41A410: off the left edge, on by the wrap width (width - 640 if the picture wraps, +0x2A) */
+            int ww = sc->f58 && w > W ? w - W : 0;
             x -= scroll;
-            if (x + rc.r < 0 && x + rc.r + w > 0)
-                x += w;                         /* wrap around the panorama */
-            else if (x + rc.l >= W && x + rc.l - w < W)
-                x -= w;
+            if (ww && x + rc.r < 0 && x + rc.l + ww < W)
+                x += ww;
         }
         int l = x + rc.l, t = y + rc.t, r = x + rc.r, b = y + rc.b;
         if (l <= W && r >= 0) {
@@ -116,7 +117,7 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u
         if (cb_sprite(data.p, data.n, sw, sh, o->flags & 0x10, pix, mask))
             continue;
         for (int yy = 0; yy < sh; yy++) {
-            int sy = y + rc.t + yy - shift;
+            int sy = y + dy + rc.t + yy - shift;
             if (sy < row0 || sy >= row1)
                 continue;
             for (int xx = 0; xx < sw; xx++) {
@@ -134,11 +135,17 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u
 
 void cb_view(const cb_obj *sc, int scroll, u8 *out, int (*hidden)(void *ctx, u32 name), void *ctx)
 {
-    view(sc, sc->children, sc->nchildren, scroll, out, NULL, NULL, hidden, NULL, ctx);
+    view(sc, sc->children, sc->nchildren, scroll, 0, 1, out, NULL, NULL, hidden, NULL, ctx);
 }
 
 void cb_view_rgb(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u32 *screen, const u32 pal[256],
                  void (*overlay)(void *ctx, const cb_obj *o), void *ctx)
 {
-    view(sc, objs, nobjs, scroll, NULL, screen, pal, NULL, overlay, ctx);
+    view(sc, objs, nobjs, scroll, 0, 1, NULL, screen, pal, NULL, overlay, ctx);
+}
+
+void cb_view_rgb_at(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, int dy, int bg, u32 *screen,
+                    const u32 pal[256], void (*overlay)(void *ctx, const cb_obj *o), void *ctx)
+{
+    view(sc, objs, nobjs, scroll, dy, bg, NULL, screen, pal, NULL, overlay, ctx);
 }

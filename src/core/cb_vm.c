@@ -195,7 +195,7 @@ typedef struct cb_scene {
     int has_video;
     cb_obj *pic;
     cb_list objs;
-    int width, scroll;
+    int range, wrap, scroll;    /* picture +0x30 = width - 640, +0x58 (wraps), +0x44 */
 } cb_scene;
 
 /* --- sounds ------------------------------------------------------------------------------------------------ */
@@ -274,7 +274,8 @@ struct cb_vm {
     int up_pending, upx, upy;
     cb_list carried;
     u32 hover;
-    int has_pointer, px, py;
+    int has_pointer, px, py, pointer_out;
+    int sliding, slide;         /* the purse is sliding; how far it has risen */     /* pointer_out: the mouse has left the player's window */
     u32 *queue;
     int nq, qcap;
     cb_overlay *player, *overlays;
@@ -628,6 +629,27 @@ static void link_scene(cb_gsf *g, cb_scene *sc)
     }
 }
 
+/* The scroll range is the picture width less 640 (0x405742); a wrapping picture (+0x58: its last 640 columns
+ * repeat its first) goes round by that range and keeps the scroll in (0, range], others stop at 0 and range. */
+static void set_scroll(cb_scene *sc, int s)     /* 0x404F80 (a negative scroll leaves it as it is) */
+{
+    int R = sc->range;
+    if (s < 0) return;
+    if (sc->wrap) s = s == 0 ? R : (s - 1) % R + 1;     /* the original's s - R / s + R, kept in range */
+    else if (s > R) s = R;
+    sc->scroll = s;
+}
+
+static int scroll_by(cb_scene *sc, int dx)      /* 0x405070: returns the distance moved */
+{
+    int R = sc->range, s = sc->scroll;
+    if (!dx) return 0;
+    if (s + dx >= R) { if (sc->wrap) s -= R; else dx = R - s; }
+    if (s + dx <= 0) { if (sc->wrap) s += R; else dx = -s; }
+    sc->scroll = s + dx;
+    return dx;
+}
+
 static cb_scene *scene_new(cb_vm *vm, const char *name, int scroll)
 {
     char real[64] = "";
@@ -654,8 +676,9 @@ static cb_scene *scene_new(cb_vm *vm, const char *name, int scroll)
         l_push(&sc->objs, o);
     }
     link_scene(&f->g, sc);
-    sc->width = pic->f54 ? (int)pic->w : 0;
-    sc->scroll = sc->width ? ((scroll % sc->width) + sc->width) % sc->width : 0;
+    sc->range = pic->w > SCREEN_W ? (int)pic->w - SCREEN_W : 0;
+    sc->wrap = pic->f58 && sc->range;
+    set_scroll(sc, scroll);
     return sc;
 }
 
@@ -1270,8 +1293,9 @@ static void overlay_pass(cb_vm *vm, cb_obj *o)
 
 static void place(cb_vm *vm, cb_obj *o, s64 x, s64 y, int how);
 
-/* op 0E: obj's current picture painted into the scene picture (position at scroll 0, y less the picture's
- * top; a panorama wraps), whatever obj's own flags; opaque pixels only, as our views draw */
+/* op 0E (0x4021D0): obj's current picture painted into the scene picture (its screen rectangle at scroll 0,
+ * y less the picture's top), whatever obj's own flags, and again one wrap width on if it starts left of 640
+ * (the repeated end of a wrapping picture); opaque pixels only, as our views draw */
 static void stamp(cb_vm *vm, cb_obj *o)
 {
     cb_obj *sc = vm->scene->pic;
@@ -1284,18 +1308,18 @@ static void stamp(cb_vm *vm, cb_obj *o)
     if (!pix || !mask) abort();
     if (!cb_sprite(data.p, data.n, sw, sh, o->flags & 0x10, pix, mask)) {
         u8 *dst = (u8 *)sc->pixels;
+        int ww = vm->scene->wrap ? vm->scene->range : 0;
         int x0 = o->x + rc.l, y0 = o->y + rc.t - (SCREEN_H - h) / 2;
-        for (int yy = 0; yy < sh; yy++) {
-            int y = y0 + yy;
-            if (y < 0 || y >= h) continue;
-            for (int xx = 0; xx < sw; xx++) {
-                if (mask[yy * sw + xx] != 1) continue;
-                int x = x0 + xx;
-                if (sc->f54) x = ((x % w) + w) % w;
-                else if (x < 0 || x >= w) continue;
-                dst[(size_t)y * w + x] = pix[yy * sw + xx];
+        if (ww && o->x + rc.r < 0 && x0 + ww < SCREEN_W) x0 += ww;
+        for (int pass = 0; pass < (ww && x0 < SCREEN_W ? 2 : 1); pass++, x0 += ww)
+            for (int yy = 0; yy < sh; yy++) {
+                int y = y0 + yy;
+                if (y < 0 || y >= h) continue;
+                for (int xx = 0; xx < sw; xx++) {
+                    int x = x0 + xx;
+                    if (mask[yy * sw + xx] == 1 && x >= 0 && x < w) dst[(size_t)y * w + x] = pix[yy * sw + xx];
+                }
             }
-        }
     }
     free(pix); free(mask);
 }
@@ -1336,9 +1360,11 @@ static int raise_event(cb_vm *vm, u32 h)
 
 static int screen_x(cb_vm *vm, const cb_obj *o)
 {
+    /* 0x41A410: less the scroll unless flag 1; off the left edge, on by the wrap width (+0x2A, 0x405300) */
     cb_scene *sc = vm->scene;
-    int x = o->x - ((o->flags & 1) ? 0 : sc->scroll);
-    if (sc->width && x < 0 && x + sc->width < SCREEN_W) x += sc->width;
+    if (o->flags & 1) return o->x;
+    int x = o->x - sc->scroll, ww = sc->wrap ? sc->range : 0;
+    if (ww && x + o->rect.r < 0 && x + o->rect.l + ww < SCREEN_W) x += ww;
     return x;
 }
 
@@ -1604,13 +1630,32 @@ static void place(cb_vm *vm, cb_obj *o, s64 x, s64 y, int how)
 
 static void frame_hook(cb_vm *vm) { if (vm->frame_fn) vm->frame_fn(vm, vm->frame_ctx); }
 
+/* 0x40FB40 / 0x40FCF0: the purse and the scene, stacked, slide up (or back down) 30 px a drawn frame, the held
+ * object kept at the pointer, the edge scroll run each frame; no ticks in the loop.  Opening counts by the
+ * purse's height, closing by the scene's (11 frames for 348 rows).  An opening turns back while the pointer is
+ * above y 420 in its first 180 px; back at the start it gives up.  Otherwise the held object and the pointer
+ * move into the new view list.  vm->slide = how far the purse has risen (for the player). */
+static void edge_scroll(cb_vm *vm);
+
 static void purse_slide(cb_vm *vm, int opening)
 {
-    int h = (int)vm->purse->pic->h, steps = 0, moved = 30;
-    while (h > moved) {
-        moved += 30; steps++;
+    int hp = (int)vm->purse->pic->h, h = opening ? hp : (int)vm->scene->pic->h, steps = 0, done = 30, step = 30;
+    vm->sliding = 1;
+    vm->slide = opening ? 0 : hp;
+    while (h > done && done > 0) {
+        vm->slide += opening ? step : -30;
+        if (vm->held && vm->has_pointer) place(vm, vm->held, vm->px, vm->py, 0);
+        if (opening && vm->has_pointer) step = vm->py < 420 && done <= 180 ? -30 : 30;
+        done += opening ? step : 30;
+        steps++;
         vm->t += vm->frame_ms;
         frame_hook(vm);
+        edge_scroll(vm);
+    }
+    vm->sliding = 0;
+    if (done <= 0) {
+        say(vm, "purse turns back (%d frames)", steps);
+        return;
     }
     cb_scene *nw = opening ? vm->purse : vm->scene;
     cb_obj *two[2] = {vm->held, vm->pointer_obj};
@@ -1753,6 +1798,23 @@ static void hover_pass(cb_vm *vm)
     }
 }
 
+/* 0x4111F0, after each pass of the scene loop: the pointer near a side edge scrolls the panorama, 16 / 8 / 4
+ * px scaled by 60 / (measured frame rate + 1) (at most 64).  The game measured frames / elapsed ms; on our
+ * fixed clock that is ceil(1000 / frame ms) - 1 (30 fps: 29, so 32 / 16 / 8 px a frame). */
+static void edge_scroll(cb_vm *vm)
+{
+    cb_scene *sc = vm->scene;
+    if (!vm->has_pointer || vm->pointer_out || !sc || (vm->view && vm->view != sc)) return;
+    int x = vm->px, speed = x > 635 ? 16 : x < 5 ? -16 : x > 590 ? 8 : x < 50 ? -8 : x < 100 ? -4 : x > 540 ? 4 : 0;
+    if (!speed) return;
+    int fps = (int)ceil(1000.0 / vm->frame_ms) - 1;
+    if (fps > 180) fps = 180;
+    int dx = speed * 60 / (fps + 1);
+    if (dx > 64) dx = 64;
+    if (dx < -64) dx = -64;
+    scroll_by(sc, dx);
+}
+
 static void frame(cb_vm *vm, int has_dt, double dt)
 {
     if (vm->held && vm->has_pointer) place(vm, vm->held, vm->px, vm->py, 0);
@@ -1779,25 +1841,29 @@ static void frame(cb_vm *vm, int has_dt, double dt)
     free(snap);
     hover_pass(vm);
     purse_pass(vm);
+    edge_scroll(vm);
     vm->t += has_dt ? dt : vm->frame_ms;
     frame_hook(vm);
 }
 
 static void pan(cb_vm *vm, val tv)
 {
+    /* 0x411B50: 8 px a frame the shorter way round the range; a target below 8 on a wrapping picture is its
+     * end.  Each frame also runs the edge scroll.  (The original does one still frame when already there
+     * unless game +0x34; we do none, as before.) */
     cb_scene *sc = vm->scene;
-    if (!sc->width) return;
-    s64 target = S32(as_int(vm, tv)) % sc->width;
-    if (target < 0) target += sc->width;
+    int R = sc->range, cur = sc->scroll, target = (int)S32(as_int(vm, tv));
+    if (target < 8 && sc->wrap) target = R;
+    int half = R / 2, step = cur > target && cur - target < half ? -8 : target - cur > half ? -8 : cur != target ? 8 : 0;
     int steps = 0;
-    while (llabs(sc->scroll - target) >= 8 && steps < sc->width / 8) {
-        s64 diff = ((target - sc->scroll) % sc->width + sc->width) % sc->width;
-        sc->scroll = (int)(((sc->scroll + (diff < sc->width / 2 ? 8 : -8)) % sc->width + sc->width) % sc->width);
+    while (step && abs(sc->scroll - target) >= 8 && steps < R / 8) {
         steps++;
+        edge_scroll(vm);
+        scroll_by(sc, step);
         vm->t += vm->frame_ms;
         frame_hook(vm);
     }
-    say(vm, "pan to %lld (%d steps)", (long long)target, steps);
+    say(vm, "pan to %d (%d steps)", target, steps);
 }
 
 /* --- the full-screen video of a video scene ------------------------------------------------------------------------ */
@@ -2113,9 +2179,7 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
     case 0x0C: {
         cb_obj *o = ((u64)as_int(vm, a[0]) & 0xFFFFFFFF) == H_POINTER ? vm->held : obj;
         if (o) {
-            int x = o->x - ((o->flags & 1) ? 0 : sc->scroll);
-            if (sc->width && x < 0 && x + sc->width < SCREEN_W) x += sc->width;
-            var_write_i(vm, a[1], x); var_write_i(vm, a[2], o->y);
+            var_write_i(vm, a[1], screen_x(vm, o)); var_write_i(vm, a[2], o->y);
         }
         break;
     }
@@ -2580,9 +2644,10 @@ static void input(cb_vm *vm, const cb_vm_input *e)
 {
     switch (e->kind) {
     case CB_IN_MOVE:
-        vm->has_pointer = 1; vm->px = e->x; vm->py = e->y;
+        vm->has_pointer = 1; vm->px = e->x; vm->py = e->y; vm->pointer_out = 0;
         say(vm, "pointer to (%d, %d)", e->x, e->y);
         break;
+    case CB_IN_LEAVE: vm->pointer_out = 1; break;
     case CB_IN_DOWN: click_at(vm, e->x, e->y); break;
     case CB_IN_UP: drop_at(vm, e->x, e->y); break;
     case CB_IN_SCROLL: cb_vm_scroll_by(vm, e->x); break;
@@ -2718,13 +2783,34 @@ void cb_vm_view_info(const cb_vm *vm, cb_vm_view *v)
     cb_scene *sc = vm->scene;
     if (!sc) return;
     v->pic = sc->pic; v->objs = sc->objs.v; v->nobjs = sc->objs.n;
-    v->scroll = sc->scroll; v->width = sc->width;
+    v->scroll = sc->scroll; v->range = sc->range; v->wrap = sc->wrap;
     v->name = sc->name;
+    v->palette = sc->pic ? sc->pic->palette : NULL;
     if (vm->player) {
         v->video = &vm->player->g;
         v->video_frame = vm->player->cur > 0 ? vm->player->cur : 0;
     }
     v->t = vm->t;
+    cb_scene *p = vm->purse;
+    if (p && vm->sliding) {
+        int hp = (int)p->pic->h, h = (int)sc->pic->h;
+        v->sliding = 1;
+        /* 0x404F80 keeps each offset within 1 - h .. h - 1 */
+        v->dy = -vm->slide < 1 - h ? 1 - h : -vm->slide;
+        v->purse_dy = hp - vm->slide > hp - 1 ? hp - 1 : hp - vm->slide;
+        v->purse_pic = p->pic; v->purse_objs = p->objs.v; v->npurse = p->objs.n;
+        v->held = vm->held;
+    } else if (p && vm->view == p) {
+        v->purse_open = 1;
+        v->pic = p->pic; v->objs = p->objs.v; v->nobjs = p->objs.n;
+        v->scroll = p->scroll; v->range = p->range; v->wrap = p->wrap;
+        v->held = vm->held;
+    }
+}
+
+void cb_vm_pointer(cb_vm *vm, int x, int y)
+{
+    vm->has_pointer = 1; vm->px = x; vm->py = y; vm->pointer_out = 0;
 }
 
 int cb_vm_overlay(const cb_vm *vm, const cb_obj *o, cb_gvd **g, s64 *frame)
@@ -2740,8 +2826,7 @@ int cb_vm_screen_x(cb_vm *vm, const cb_obj *o) { return screen_x(vm, o); }
 
 void cb_vm_scroll_by(cb_vm *vm, int dx)
 {
-    cb_scene *sc = vm->scene;
-    if (sc && sc->width) sc->scroll = ((sc->scroll + dx) % sc->width + sc->width) % sc->width;
+    if (vm->scene) scroll_by(vm->scene, dx);
 }
 
 int cb_vm_run_for(cb_vm *vm, double ms, const cb_vm_input *in, int nin)

@@ -362,6 +362,9 @@ static int vm_run(int argc, char **argv)
         if (wav) write_mix(vm, wav, headroom);
         cb_vm_hidden(vm, hidden, sizeof hidden);
         printf("hidden at end: %s\n", hidden);
+        cb_vm_view ve;
+        cb_vm_view_info(vm, &ve);
+        printf("scroll at end: %d\n", ve.scroll);
     }
     cb_vm_free(vm);
     free(in);

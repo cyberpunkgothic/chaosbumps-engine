@@ -133,8 +133,18 @@ and the scene's table is not installed (0x40B102 copies it to 0x444D18 only if +
 sprites in a flat scene would use the last panorama's table; not modelled). Found 10 December 2026: we had
 bent entry's card, making its text wobble at the sides. The scroll lives at the picture's +0x44; the only
 code that changes it is 0x405070 (dx, dy), called by the edge scroll, the pan (op 13) and the purse slide.
-Sprites (0x4014F0): screen rect = position + frame rect - scroll (unless flag 1), wrapped by the panorama
-width; if `+0x48 != 0` the object is a parallax layer, shifted by `((l + r - 640) / 2) / f48`; if flag 0x20 it
+**Scroll range** (found 10 December 2026): the loader sets +0x30 = picture width - 640 (0x405742, for every
+picture). If the picture's +0x58 is set (the header word before the panorama flag) it wraps: its last 640
+columns repeat its first 640 (checked: all 33 such panoramas, column for column), and 0x405070 goes round by
++0x30, keeping the scroll in (0, +0x30] (0 becomes +0x30; 0x404F80 does the same when a scene is put in).
+Otherwise the scroll stops at 0 and +0x30. The panorama draw (0x41B510) has no wrap of its own: it reads 640
+columns on from the scroll. Until then both VMs went round the full width (a whole turn showed 640 px twice)
+and never scrolled the 10 wide flat pictures (the credits, which wrap). Without +0x58: wv400, wv404-406,
+wv500, wv600, vv500, dc850. An object's wrap width +0x2A is +0x30 if the picture wraps, else 0 (0x405300).
+Sprites (0x4014F0): screen rect = position + frame rect - scroll (unless flag 1), wrapped: when the right edge
+is off the left of the screen and left + wrap width < 640, on by the wrap width (0x41A410; never the other
+way). The stamp (op 0E, 0x4021D0) paints at scroll 0 and again one wrap width on when it starts left of 640,
+so the repeated end matches; if `+0x48 != 0` the object is a parallax layer, shifted by `((l + r - 640) / 2) / f48`; if flag 0x20 it
 follows the curve: column `((r - l) / 2 + l) >> 3`, `e = bottom if bottom > 240 else top`, y += `(e - k) * 480 /
 (2 * (240 - k)) - e` (C division throughout). Checked against DOSBox-X in `wv100` at scroll 1256: outer
 columns match to 0.4-0.6/255 mean difference; the rest is Lizzy's video overlay, the pointer and the lantern
@@ -302,10 +312,18 @@ video player (its +0x18 = the current video's script).
   SetCursor(NULL), 0x40A235): the held object is the only pointer.
 - **Click** (0x410CF9): on an object `held_target` then `target`; on nothing `held_BACKGROUND` then
   `BACKGROUND`. **Drop** (0x410DB0): `DROP_target`, `held_DROP_target`, `held_DROP`.
-- **Edge scroll** (0x4111F0): pointer x > 635 / < 5: 16 px, > 590 / < 50: 8, > 540 / < 100: 4, scaled by the
-  measured frame rate.
-- **Pan** (0x411B50): moves 8 px per drawn frame with no timer (speed depended on the PC); it parks the
-  pointer at (320, 0) meanwhile.
+- **Edge scroll** (0x4111F0, after every pass of the scene loop, and every frame of a pan or a purse slide):
+  pointer x (GetCursorPos less the window's corner, no bounds check: the game ran full screen) > 635 / < 5:
+  16 px, > 590 / < 50: 8, > 540 / < 100: 4, then dx = speed x 60 / (fps + 1), at most 64, fps = frames x 1000
+  / (ms since start + 1) capped at 180; 0x405070(dx, 0) on the view list. Ours (10 December 2026): fps =
+  ceil(1000 / frame ms) - 1 = 29 on the fixed 30 fps clock, so 32 / 16 / 8 px a frame; the player stops it
+  when the mouse leaves its window (CB_IN_LEAVE) and pins the pointer to the screen edge over the window's
+  black borders. Both VMs run it, so `--move` tests compare.
+- **Pan** (0x411B50): range R = +0x30; a target below 8 on a wrapping picture means R; the step is -8 when
+  the scroll is above the target by less than R / 2 or below it by more, else +8 (0 when there); then 8 px per
+  drawn frame (no timer: speed depended on the PC) until within 8 or R / 8 frames. Each frame runs the edge
+  scroll. With game +0x34 clear it does one still frame even when already there; we do none. It parks the
+  pointer at (320, 0) meanwhile (not modelled).
 - **Frame rate (our choice, 10 December 2026): a fixed 30 fps loop.** The original loop had no cap, so panning
   and everything run per frame (ONFRAME handlers, e.g. wack's moles: each idle mole has a 1-in-101 chance a
   frame) went faster on faster PCs. At 30 fps wv100's opening pan (128 steps) takes 4.3 s and a mole comes up
@@ -374,8 +392,16 @@ list, +0x2C the held object's own flags. Lists are linked through object +0x20 (
   `$C000000F` (fontCOUNT = "%d", hidden at 0; TOKEN shown when 2 or more, unless a token is in the hand,
   which counts as taken; invTOKEN shown when any), then **slide** (0x40FB40): purse and scene move up 30 px a
   drawn frame (11 frames for 348 rows; no animation ticks meanwhile); the pointer back above y 420 within the
-  first 180 px reverses it. The held object and the pointer move into the purse list, which becomes the view.
-  Pointer above y 20: slide back down (0x40FCF0), they move back to the scene list.
+  first 180 px reverses it, and back at the start it gives up. The held object and the pointer move into the
+  purse list, which becomes the view. Pointer above y 20: slide back down (0x40FCF0, counted by the scene
+  picture's height, no reversal), they move back to the scene list. Geometry (0x404F80's dy half): the purse
+  starts at offset h - 1, the scene at 0, and 0x405070(0, -30) moves both each frame (closing: the scene from
+  1 - h, both +30). A picture at offset d is drawn d rows down but clipped to its own rows (+0x7C..+0x84), so
+  the scene rises out of the top of its band and the purse up from the bottom of its band; their objects move
+  with them; the held object is put back at the pointer each frame. Modelled 10 December 2026 in both VMs
+  (`vm->slide`, how far the purse has risen); the player draws the purse, then the scene, then the held
+  object. The purse keeps its pixels in the scene's colours (the install remap), so it is drawn with the
+  scene's palette.
 - *Clicks in the open purse* (0x410956) raise no events. Holding the pointer: take the item hit (else the
   last whose rectangle holds the point, pixels ignored); TOKEN or the pile gives a TOKEN, the pile hiding
   when the last one goes. Holding an item: a TOKEN is placed on its pile (+10, +10); anything else is moved
