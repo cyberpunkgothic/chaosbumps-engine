@@ -16,6 +16,7 @@
  * the screen as DIR/fTIME.bmp every MS; --raw OUT.s16 copies the sound sent to the device (16-bit mono 22050 Hz, no header). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +55,7 @@ typedef struct app {
     vslot cache[NCACHE];
     Uint64 uses;
     int colour256;
+    int sharp;                  /* --sharp: cut-out videos drawn as the original (pixel repeat, hard edge) */
     u32 lut_pal[256];
     int lut_ok;
     u8 *lut;                    /* 15-bit colour -> palette index */
@@ -203,6 +205,81 @@ static void blit(app *a, const cb_vpic *p, int x0, int y0, int scale, const int 
     }
 }
 
+/* Full colour only (our choice, 10 December 2026): a cut-out video drawn smoothly.  The original doubled
+ * its small videos by repeating pixels and kept the matte's edge pixels whole, which at today's sizes looks
+ * blocky with a pale outline (the edge pixels are part figure, part the grey backdrop she was filmed on).
+ * Here: a source pixel is "clean" if its whole block is inside the matte; each shown pixel is a bilinear
+ * mix of the clean pixels around it (so the backdrop never bleeds in), and matte pixels on the edge are
+ * blended 70 / 30 with the scene behind (half and half made thin limbs see-through). */
+static void blit_smooth(app *a, const cb_vpic *p, int x0, int y0, int scale, const int *mrect, const u8 *mask,
+                        int r0, int r1)
+{
+    int l = mrect[0], t = mrect[1], r = mrect[2], b = mrect[3], mw = r - l, mh = b - t;
+    int sw = p->w, sh = p->h;
+    u8 *clean = calloc((size_t)sw * sh, 1);
+    if (!clean) return;
+    for (int py = 0; py < sh; py++)
+        for (int px = 0; px < sw; px++) {
+            int ok = 1;
+            for (int dy = 0; dy < scale && ok; dy++)
+                for (int dx = 0; dx < scale && ok; dx++) {
+                    int x = (px + p->left) * scale + dx - l, y = (py + p->top) * scale + dy - t;
+                    ok = x >= 0 && y >= 0 && x < mw && y < mh && mask[(size_t)y * mw + x];
+                }
+            if (p->mask && !p->mask[(size_t)py * sw + px]) ok = 0;
+            clean[(size_t)py * sw + px] = (u8)ok;
+        }
+    for (int y = t; y < b; y++) {
+        int sy = y0 + y;
+        if (sy < r0 || sy >= r1) continue;
+        for (int x = l; x < r; x++) {
+            int sx = x0 + x;
+            if (sx < 0 || sx >= W || !mask[(size_t)(y - t) * mw + (x - l)]) continue;
+            /* source position of the pixel centre */
+            double u = (x + 0.5) / scale - 0.5 - p->left, v = (y + 0.5) / scale - 0.5 - p->top;
+            int ix = (int)floor(u), iy = (int)floor(v);
+            double fx = u - ix, fy = v - iy, acc[3] = {0, 0, 0}, wsum = 0;
+            for (int k = 0; k < 4; k++) {
+                int qx = ix + (k & 1), qy = iy + (k >> 1);
+                if (qx < 0 || qy < 0 || qx >= sw || qy >= sh || !clean[(size_t)qy * sw + qx]) continue;
+                double wgt = ((k & 1) ? fx : 1 - fx) * ((k >> 1) ? fy : 1 - fy);
+                u32 c = p->rgb[(size_t)qy * sw + qx];
+                acc[0] += wgt * (c >> 16 & 255); acc[1] += wgt * (c >> 8 & 255); acc[2] += wgt * (c & 255);
+                wsum += wgt;
+            }
+            if (wsum <= 0) {                    /* no clean pixel next to it: the nearest clean one within 2 */
+                int best = -1, bd = 99;
+                int cx = (int)floor(u + 0.5), cy = (int)floor(v + 0.5);
+                for (int dy = -2; dy <= 2; dy++)
+                    for (int dx = -2; dx <= 2; dx++) {
+                        int qx = cx + dx, qy = cy + dy;
+                        if (qx < 0 || qy < 0 || qx >= sw || qy >= sh || !clean[(size_t)qy * sw + qx]) continue;
+                        if (dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; best = qy * sw + qx; }
+                    }
+                if (best < 0) {                 /* a sliver thinner than a source pixel: as it was */
+                    int qx = cx < 0 ? 0 : cx >= sw ? sw - 1 : cx, qy = cy < 0 ? 0 : cy >= sh ? sh - 1 : cy;
+                    best = qy * sw + qx;
+                }
+                u32 c = p->rgb[best];
+                acc[0] = c >> 16 & 255; acc[1] = c >> 8 & 255; acc[2] = c & 255; wsum = 1;
+            }
+            double cr = acc[0] / wsum, cg = acc[1] / wsum, cb = acc[2] / wsum;
+            int edge = 0;
+            for (int k = 0; k < 4 && !edge; k++) {
+                int nx = x - l + (k == 0) - (k == 1), ny = y - t + (k == 2) - (k == 3);
+                edge = nx < 0 || ny < 0 || nx >= mw || ny >= mh || !mask[(size_t)ny * mw + nx];
+            }
+            u32 *dst = &a->screen[(size_t)sy * W + sx];
+            if (edge) {
+                cr = 0.7 * cr + 0.3 * (*dst >> 16 & 255); cg = 0.7 * cg + 0.3 * (*dst >> 8 & 255);
+                cb = 0.7 * cb + 0.3 * (*dst & 255);
+            }
+            *dst = (u32)(cr + 0.5) << 16 | (u32)(cg + 0.5) << 8 | (u32)(cb + 0.5);
+        }
+    }
+    free(clean);
+}
+
 /* an overlay's video, in its turn in the draw order (0x409480 -> 0x41CF20) */
 static void draw_overlay(void *ctx, const cb_obj *o)
 {
@@ -223,7 +300,8 @@ static void draw_overlay(void *ctx, const cb_obj *o)
     int rect[4];
     u8 *mask;
     int m = cb_gvd_matte(g, (u32)f, rect, &mask);
-    if (m > 0) blit(a, &p, x0, y0, scale, rect, mask, a->row0, a->row1);
+    if (m > 0 && !a->colour256 && !a->sharp) blit_smooth(a, &p, x0, y0, scale, rect, mask, a->row0, a->row1);
+    else if (m > 0) blit(a, &p, x0, y0, scale, rect, mask, a->row0, a->row1);
     else if (m == 0 && !(g->flags & 1)) blit(a, &p, x0, y0, scale, NULL, NULL, a->row0, a->row1);  /* no matte */
     free(mask);
 }
@@ -297,7 +375,7 @@ static int edge_pan(app *a)
 {
     const bool *keys = SDL_GetKeyboardState(NULL);
     int dir = keys[SDL_SCANCODE_LEFT] ? -1 : keys[SDL_SCANCODE_RIGHT] ? 1 : 0;
-    if (!dir && (SDL_GetWindowFlags(a->win) & SDL_WINDOW_MOUSE_FOCUS)) {
+    if (!dir && !a->npans && (SDL_GetWindowFlags(a->win) & SDL_WINDOW_MOUSE_FOCUS)) {   /* --pan: tests, no mouse */
         float mx, my, lx, ly;
         SDL_GetMouseState(&mx, &my);
         SDL_RenderCoordinatesFromWindow(a->ren, mx, my, &lx, &ly);
@@ -439,6 +517,7 @@ int main(int argc, char **argv)
     int scroll = 0;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--256")) a.colour256 = 1;
+        else if (!strcmp(argv[i], "--sharp")) a.sharp = 1;
         else if (!strcmp(argv[i], "--raw") && i + 1 < argc) a.raw = fopen(argv[++i], "wb");
         else if (!strcmp(argv[i], "--pan") && i + 1 < argc && a.npans < 16) {
             const char *at = strchr(argv[++i], '@');

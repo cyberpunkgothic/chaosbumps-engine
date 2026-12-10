@@ -751,6 +751,12 @@ here; the "(110, 110, 110)" grey above was read through the fast path). **The 25
 user's option) maps video colours to the nearest colour of the screen palette (the scene's; a bare video's
 own).
 
+**Smooth actor videos (our choice, 10 December 2026).** In full colour the player draws cut-out (matte)
+videos smoothly: bilinear instead of pixel-doubled, with the matte's edge pixels coloured only from source
+pixels wholly inside the matte (the edge ones are part figure, part the grey backdrop, which showed as a pale
+paper-cut outline against dark scenes) and blended 70 / 30 with the scene. The 256-colour look (F9) and
+`--sharp` draw them as the original did.
+
 **How the game draws videos** (from gb.exe, 10 December 2026):
 - Doubling (0x41DA7B): the video's frame is shown at twice its size when header flag 4 is set, or when the
   opener asks for it and the video is at most 320 wide; **never for BI_RLE8**. Overlays open with 0
