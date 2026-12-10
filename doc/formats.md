@@ -125,7 +125,14 @@ the 348-row scene sits at y = 66. The **curve table** (scene +0x88: the 26-byte 
 80 eight-pixel screen strips on each side: strip c uses `k = table[c]` (c < 26), `table[79-c]` (c > 53), else 0.
 Background (0x41B3xx): strip rows `k .. h-k` of the panorama are stretched over the full height (Bresenham,
 0x41B403: output row j shows source row `k + j * (h - 2k) / h`; when `k > h / 2` the step is negative and
-the sum never turns, so every row shows row k - only `credits_misc`'s odd table does that).
+the sum never turns, so every row shows row k - only `credits_misc`'s odd table would do that, and it is a
+flat picture). **Flat pictures** (panorama flag +0x54 = 0, e.g. `entry.gsf`'s copyright card,
+`credits_misc`): the loader keeps the pixels at +0x18 instead of +0x14 (0x40572A), the draw takes the plain
+path 0x41B6F0 (rows copied straight, centred, from +0x44 / +0x4C on, no curve, no wrap; 0x404C17 picks it),
+and the scene's table is not installed (0x40B102 copies it to 0x444D18 only if +0x54 is set, so curve-following
+sprites in a flat scene would use the last panorama's table; not modelled). Found 10 December 2026: we had
+bent entry's card, making its text wobble at the sides. The scroll lives at the picture's +0x44; the only
+code that changes it is 0x405070 (dx, dy), called by the edge scroll, the pan (op 13) and the purse slide.
 Sprites (0x4014F0): screen rect = position + frame rect - scroll (unless flag 1), wrapped by the panorama
 width; if `+0x48 != 0` the object is a parallax layer, shifted by `((l + r - 640) / 2) / f48`; if flag 0x20 it
 follows the curve: column `((r - l) / 2 + l) >> 3`, `e = bottom if bottom > 240 else top`, y += `(e - k) * 480 /
@@ -325,7 +332,9 @@ object block is loaded (0x41C8D0): type 6 objects post their names at once; a ty
 the object (replacing one not yet run); type 0x11 hot spots are kept for clicks on the video (not modelled
 yet). In the draw pass (0x409080), while the decoder runs, the pending script runs from offset 0 through the
 object's own **mini-interpreter** (0x409260), which knows only ops 05/06 (hide/show), 0B/1B (post), 0F
-(position = position from the file + (a1, a2)), 16 and 17, each on name 0 or the object's own name; other ops
+(moved by (a1, a2) from where it is now: 0x4093C5 -> 0x41A340 with 5, left / top; until 10 December 2026
+`hlvm` and `cb_vm` added them to the position from the file, which put Lizzy 1065 instead of 677 at the end
+of her run), 16 and 17, each on name 0 or the object's own name; other ops
 are skipped. Once the decoder has stopped, `playing` is cleared and `END_name` (`join(hash("END"), name)`,
 0x41B230) is posted. A stopped (op 07) overlay posts no END.
 
@@ -378,8 +387,17 @@ list, +0x2C the held object's own flags. Lists are linked through object +0x20 (
   purse) raises `DROP_target`, then `held_DROP_target`, then `held_DROP`, each only while the same object
   is held; nothing without a named target.
 - `hlvm` models all of the above (`--move`, `--down`, `--up`, `--click` = down, then up a frame later).
-  Not modelled: the slide's reversal, the purse layout routine 0x404F80 (list y offsets), palette remapping
-  of purse items on install (0x4057F0).
+  Not modelled: the slide's reversal, the purse layout routine 0x404F80 (list y offsets).
+- *Colours of things that move between scenes* (install 0x40F579, skipped for video scenes, game +0x80):
+  0x4057F0 builds a table from the purse's palette to the new scene's, each colour to the nearest one
+  (0x405780: squared RGB distance, the first of equals); vfunc +0xC applies it in place to the held object
+  and to every carried object (sprites 0x401B30: skip, count, pixels; shadow sprites 0x420BD0: codes below 5
+  take one byte), and 0x405110 applies it to the purse's picture and items, then copies the new palette
+  into the purse. So the table is always "last scene -> this scene", and the hand from `entry.gsf` keeps
+  its colours everywhere. `cb_vm` does this (from 10 December 2026; before, the hand was drawn with entry's
+  indices in each scene's palette and came out blue in wv100); `hlvm` does not (its screenshots of a
+  carried hand are wrong). Starting at a scene other than entry, `cb_vm` first moves the purse to entry's
+  colours, as if entry had been installed.
 
 **Clicks and hit tests.** A click (0x410900) takes the pointer relative to the view (game +0x60 / +0x64) and
 asks the scene list (0x4051D0): the **last** object in draw order whose vfunc 0x2C says hit, skipping the

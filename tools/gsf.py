@@ -582,7 +582,7 @@ def strip_curve(tab, c):
 def view(sc, scroll, hidden=()):
     """What the player sees of scene sc at horizontal scroll `scroll`: 640 x h, palette indices.
     Background: panorama strips 8 pixels wide, outer 26 strips each side zoomed vertically (source rows k..h-k
-    stretched over h; gb.exe 0x41B3xx).  Sprites: position in screen coordinates (scene drawn at y
+    stretched over h; gb.exe 0x41B3xx); a flat picture (panorama flag +0x54 = 0) is not bent.  Sprites: position in screen coordinates (scene drawn at y
     (480 - h) / 2), + frame rect, - scroll unless flag 1; +0x48 != 0 = parallax (0x4014F0: shift by
     ((l + r - 640) / 2) / f48); flag 0x20 = follows the curve (y zoom about screen row 240)."""
     w, h, src = sc['w'], sc['h'], sc['pixels']
@@ -590,7 +590,8 @@ def view(sc, scroll, hidden=()):
     out = bytearray(SCREEN_W * h)
     if src:
         for c in range(SCREEN_W // 8):
-            k = strip_curve(tab, c); dd = h - 2 * k
+            # a flat (non-panorama, +0x54 = 0) picture is copied straight (0x41B6F0): no curve (entry's card)
+            k = strip_curve(tab, c) if sc['f54'] else 0; dd = h - 2 * k
             for j in range(h):
                 # 0x41B403 steps Bresenham-style: one source row on when the sum turns non-negative, so with
                 # k > h / 2 (credits_misc's odd table) it never moves on

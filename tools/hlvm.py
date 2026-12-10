@@ -925,9 +925,8 @@ class VM:
             o['flags'] &= ~2
         elif op in (0x0B, 0x1B):
             self.post(a[0], 'from overlay script')
-        elif op == 0x0F and me:                  # position = the position from the file + (a1, a2)
-            x0, y0 = struct.unpack('<hh', struct.pack('<I', o['f0c_orig']))
-            o['x'], o['y'] = x0 + s32(a[1]), y0 + s32(a[2]); sync_pos(o)
+        elif op == 0x0F and me:                  # 0x4093C5: moved by (a1, a2) from where it is now (0x41A340, 5)
+            self.place(o, o['x'] + s32(a[1]), o['y'] + s32(a[2]), 5)
             if self.trace:
                 self.say('overlay', gsf.name(o['f24']), 'moved to', o['x'], o['y'])
         elif op == 0x16:

@@ -38,9 +38,10 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, u
     if (out8)
         memset(out8, 0, (size_t)W * h);
     if (sc->pixels && w > 0) {
-        /* background: outer 26 strips each side pulled in by tab rows at top and bottom (0x41B3xx) */
+        /* background: outer 26 strips each side pulled in by tab rows at top and bottom (0x41B3xx); a flat
+         * picture (panorama flag +0x54 = 0, e.g. entry's copyright card) is copied straight (0x41B6F0) */
         for (int c = 0; c < W / 8; c++) {
-            int k = strip_curve(tab, c), d = h - 2 * k;
+            int k = sc->f54 ? strip_curve(tab, c) : 0, d = h - 2 * k;
             for (int j = 0; j < h; j++) {
                 /* 0x41B403: a Bresenham step, one source row on when the sum turns non-negative, so with
                  * k > h / 2 (credits_misc's odd table) it never moves on */

@@ -266,6 +266,7 @@ struct cb_vm {
     cb_file *files;
     cb_scene *scene, *purse, *view;
     int purse_tried;
+    u8 purse_pal[768];          /* the purse's palette (0x405110 sets it to each installed scene's) */
     cb_obj *held, *pointer_obj;
     u16 saved_flags;
     int inv_enabled;
@@ -1267,6 +1268,8 @@ static void overlay_pass(cb_vm *vm, cb_obj *o)
     post(vm, join(H_END, o->name));
 }
 
+static void place(cb_vm *vm, cb_obj *o, s64 x, s64 y, int how);
+
 /* the overlay's own mini-interpreter (0x409260); returns 0, 1 = end, 2 = gosub *to */
 static int overlay_op(cb_vm *vm, cb_obj *o, u32 op, val *a, int n, u32 *to)
 {
@@ -1275,8 +1278,8 @@ static int overlay_op(cb_vm *vm, cb_obj *o, u32 op, val *a, int n, u32 *to)
     else if (op == 0x06 && me) o->flags &= ~2;
     else if (op == 0x0B || op == 0x1B) post(vm, as_int(vm, a[0]));
     else if (op == 0x0F && me) {
-        o->x = (int)(o->x0 + S32(as_int(vm, a[1]))); o->y = (int)(o->y0 + S32(as_int(vm, a[2])));
-        sync_pos(vm, o);
+        /* 0x4093C5: moved by (a1, a2) from where it is now (0x41A340 with 5: left / top) */
+        place(vm, o, o->x + S32(as_int(vm, a[1])), o->y + S32(as_int(vm, a[2])), 5);
     } else if (op == 0x16) { *to = (u32)(u64)as_int(vm, a[0]); return 2; }
     else if (op == 0x17) return 1;
     return 0;
@@ -1428,6 +1431,84 @@ static void leave_scene(cb_vm *vm)
     if (p) { unlist(sc, p); unlist(vm->purse, p); l_push(&vm->carried, p); }
 }
 
+/* --- colours of objects that move between scenes (0x4057F0, 0x405780, 0x401B30, 0x420BD0) ------------------- */
+
+/* table[i] = the colour of `to` nearest to from[i] (squared RGB distance, the first of equals) */
+static void remap_table(const u8 *from, const u8 *to, u8 table[256])
+{
+    for (int i = 0; i < 256; i++) {
+        int best = -1, bd = 0;
+        for (int k = 0; k < 256; k++) {
+            int dr = to[3 * k] - from[3 * i], dg = to[3 * k + 1] - from[3 * i + 1], db = to[3 * k + 2] - from[3 * i + 2];
+            int d = dr * dr + dg * dg + db * db;
+            if (best < 0 || d < bd) { bd = d; best = k; }
+        }
+        table[i] = (u8)best;
+    }
+}
+
+/* one picture's pixel bytes through the table, in place (sprite: skip, count, pixels ...; shadow sprite:
+ * codes below 5 take one byte, others code, count, pixels) */
+static void remap_picture(const cb_blob *b, int shadow, const u8 table[256])
+{
+    u8 *p = (u8 *)b->p;
+    if (!p) return;
+    s64 left = b->n;
+    if (shadow) {
+        while (left > 0) {
+            if (*p < 5) { p += 2; left -= 2; continue; }
+            u32 n = p[1];
+            p += 2; left -= n + 2;
+            for (u32 i = 0; i < n; i++, p++) *p = table[*p];
+        }
+    } else {
+        while (left > 1) {
+            u32 n = p[1];
+            p += 2; left -= n + 2;
+            for (u32 i = 0; i < n; i++, p++) *p = table[*p];
+        }
+    }
+}
+
+/* vfunc +0xC of the sprite classes: every frame (types 2 / 3 / 5) or the one picture (type 1) */
+static void remap_object(cb_obj *o, const u8 table[256])
+{
+    if (o->flags & 4) return;
+    int shadow = (o->flags & 0x10) != 0;
+    if (o->type == CB_T_IMAGE) remap_picture(&o->data, shadow, table);
+    else if (o->type == CB_T_ANIM || o->type == CB_T_PLACED || o->type == CB_T_FRAMES)
+        for (u32 i = 0; i < o->nframes; i++) remap_picture(&o->frames[i].pic, shadow, table);
+}
+
+/* install (0x40F59D, not for video scenes): what came along from the last scene, and the purse, are moved to
+ * the new scene's colours */
+static void remap_install(cb_vm *vm, cb_obj *held, const u8 *pal, int purse_only)
+{
+    u8 table[256];
+    remap_table(vm->purse_pal, pal, table);
+    cb_obj *done[512];
+    int nd = 0;
+    cb_list *lists[2] = {&vm->carried, &vm->purse->objs};
+    cb_obj *one[1] = {held};
+    for (int l = purse_only ? 1 : -1; l < 2; l++) {
+        int n = l < 0 ? 1 : lists[l]->n;
+        for (int i = 0; i < n; i++) {
+            cb_obj *o = l < 0 ? one[0] : lists[l]->v[i];
+            int seen = !o;
+            for (int k = 0; k < nd && !seen; k++) seen = done[k] == o;
+            if (seen) continue;
+            remap_object(o, table);
+            if (nd < 512) done[nd++] = o;
+        }
+    }
+    cb_obj *pp = vm->purse->pic;
+    if (pp && pp->pixels) {
+        u8 *px = (u8 *)pp->pixels;
+        for (size_t i = 0, n = (size_t)pp->w * pp->h; i < n; i++) px[i] = table[px[i]];
+    }
+    memcpy(vm->purse_pal, pal, 768);
+}
+
 static void carry_hand(cb_vm *vm)
 {
     size_t size;
@@ -1437,7 +1518,11 @@ static void carry_hand(cb_vm *vm)
     free(d);
     cb_scene *e = scene_new(vm, "entry.gsf", 0);
     cb_obj *h = find(e, H_POINTER);
-    if (h) { h->flags |= 0x2000; l_push(&vm->carried, h); }
+    if (h) {
+        h->flags |= 0x2000;
+        l_push(&vm->carried, h);
+        if (vm->purse) remap_install(vm, NULL, e->pic->palette, 1);    /* as if entry had been installed */
+    }
     scene_free(e);
 }
 
@@ -1451,6 +1536,7 @@ static void purse_load(cb_vm *vm)
     if (!d) return;
     free(d);
     vm->purse = scene_new(vm, "purse.gsf", 0);
+    memcpy(vm->purse_pal, vm->purse->pic->palette, 768);
     for (int i = 0; i < vm->purse->objs.n; i++) vm->purse->objs.v[i]->flags |= 2;
     cb_obj *fc = find(vm->purse, H_FONTCOUNT);
     if (fc) fc->flags |= 0x4000;
@@ -2280,6 +2366,7 @@ static void load(cb_vm *vm, const char *name, int scroll)
         to_top(sc, c);
         if (sc->has_video) c->flags |= 2;
     }
+    if (vm->purse && !sc->has_video) remap_install(vm, held, sc->pic->palette, 0);
     vm->carried.n = 0;
     if (!vm->pointer_obj && !sc->has_video) {
         vm->pointer_obj = find(sc, H_POINTER);
