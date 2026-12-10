@@ -10,9 +10,10 @@ scene, F11 full screen, Escape quits. No scripts, sound or video yet.
 
 ## Layout
 
-- `src/core/` - the C core: `cb_fsh2` archives, `cb_gsf` scene files, `cb_view` drawing.
+- `src/core/` - the C core: `cb_fsh2` archives, `cb_gsf` scene files, `cb_view` drawing, `cb_gvd` videos;
+  `ffmpeg/` = FFmpeg's Indeo 3 decoder (LGPL 2.1+, see its README).
 - `src/host/sdl/chaosbumps.c` - the SDL3 player; `src/tools/cbtool.c` - the core from the command line
-  (`list`, `extract`, `walk`, `view`, `views`), used to check it against the Python tools.
+  (`list`, `extract`, `walk`, `view`, `views`, `iv3`), used to check it against the Python tools.
 - `doc/formats.md` - file formats and engine behaviour, worked out from the game files and `gb.exe`.
 - `tools/` - Python tools (run with the project `.venv`):
   - `fsh2.py` - `.cfs` archive reader; `gsf.py` - scene files; `gvd.py` - video files; `gbhash.py` - name hashes.
@@ -33,4 +34,4 @@ scene, F11 full screen, Escape quits. No scripts, sound or video yet.
 
 ## Licence
 
-GPL-2.0-or-later; see `LICENSE`. Not affiliated with DreamWorks Interactive, Scholastic, or Universal.
+GPL-2.0-or-later; see `LICENSE`. `src/core/ffmpeg/` is LGPL-2.1-or-later (FFmpeg). Not affiliated with DreamWorks Interactive, Scholastic, or Universal.

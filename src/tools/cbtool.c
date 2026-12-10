@@ -7,6 +7,8 @@
  *   cbtool walk FILE.gsf ...                    parse every object; report problems only
  *   cbtool view FILE.gsf SCROLL OUT.bmp         the 640-wide screen view (links applied, nothing hidden)
  *   cbtool views GSFDIR OUTDIR SCROLL...        view every scene at each scroll (OUTDIR/NAME_SCROLL.bmp)
+ *   cbtool iv3 FILE.gvd OUT.yuv                 decode an Indeo 3 video: every picture as raw yuv410p
+ *                                               (as ffmpeg -f rawvideo -pix_fmt yuv410p -fps_mode passthrough)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +17,8 @@
 #include "cb_fsh2.h"
 #include "cb_gsf.h"
 #include "cb_view.h"
+#include "cb_gvd.h"
+#include "ffmpeg/cb_indeo3.h"
 
 #ifdef _WIN32
 #include <direct.h>
@@ -99,8 +103,88 @@ static const char *base_name(const char *p)
     return b;
 }
 
+static int iv3(const char *in, const char *outp)
+{
+    size_t n;
+    u8 *d = cb_read_file(in, &n);
+    cb_gvd g;
+    if (!d || cb_gvd_open(&g, d, n)) {
+        fprintf(stderr, "%s: not a gvd file\n", in);
+        free(d);
+        return 1;
+    }
+    if (memcmp(g.fourcc, "IV3", 3) && memcmp(g.fourcc, "iv3", 3)) {
+        fprintf(stderr, "%s: %s, not Indeo 3\n", in, g.fourcc);
+        cb_gvd_close(&g);
+        free(d);
+        return 1;
+    }
+    int w = g.w, h = g.h < 0 ? -g.h : g.h;
+    cb_iv3 *dec = cb_iv3_open(w, h);
+    FILE *f = fopen(outp, "wb");
+    if (!dec || !f) {
+        fprintf(stderr, "cannot start\n");
+        return 1;
+    }
+    int cw = (w + 3) >> 2, ch = (h + 3) >> 2, cp = (cw + 15) & ~15;
+    u8 *Y = malloc((size_t)w * h), *U = malloc((size_t)cp * ch), *V = malloc((size_t)cp * ch);
+    u8 *pkt = NULL;
+    size_t pcap = 0;
+    int pics = 0, syncs = 0, errs = 0, empty = 0;
+    for (u32 i = 0; i < g.n; i++) {
+        const u8 *c = cb_gvd_chunk_data(&g, i);
+        if (!c) {
+            printf("frame %u: chunk unreadable\n", i);
+            errs++;
+            continue;
+        }
+        u32 vl = g.chunks[i].video;
+        if (!vl) {                              /* no picture data (hpwvl's last six): nothing new */
+            empty++;
+            continue;
+        }
+        if (vl + 64 > pcap) {
+            free(pkt);
+            pcap = vl + 64;
+            pkt = malloc(pcap);
+        }
+        memcpy(pkt, c + g.chunks[i].audio, vl);
+        memset(pkt + vl, 0, 64);                /* FFmpeg's zeroed packet padding */
+        int r = cb_iv3_decode(dec, pkt, (int)vl);
+        if (r < 0) {
+            printf("frame %u: decode error %d\n", i, r);
+            errs++;
+            continue;
+        }
+        if (r == 0) {
+            syncs++;
+            continue;
+        }
+        cb_iv3_output(dec, Y, w, U, cp, V, cp);
+        fwrite(Y, 1, (size_t)w * h, f);
+        for (int y = 0; y < ch; y++)
+            fwrite(U + (size_t)y * cp, 1, cw, f);
+        for (int y = 0; y < ch; y++)
+            fwrite(V + (size_t)y * cp, 1, cw, f);
+        pics++;
+    }
+    fclose(f);
+    printf("%s: %dx%d, %u frames: %d pictures, %d sync, %d empty, %d errors\n", in, w, h, g.n, pics, syncs, empty,
+           errs);
+    cb_iv3_close(dec);
+    free(Y);
+    free(U);
+    free(V);
+    free(pkt);
+    cb_gvd_close(&g);
+    free(d);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !strcmp(argv[1], "iv3"))
+        return iv3(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "list")) {
         cb_fsh2 a;
         if (cb_fsh2_open(&a, argv[2])) {

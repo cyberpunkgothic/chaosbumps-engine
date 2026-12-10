@@ -694,6 +694,13 @@ too. On undamaged frames the two decoders agree to 1.3/255. Preview:
 778, 780, 785) and `build/preview/dc850r1_frame777_damage.mp4` (frames 726-831 side by side, normal then
 quarter speed).
 
+**Our decoder** (10 December 2026, user's choice): FFmpeg's `indeo3.c` taken as source into
+`src/core/ffmpeg/` (FFmpeg n9.1, LGPL 2.1+; changes listed in its README), behind `cb_iv3_*`. `cbtool iv3`
+gives **byte-identical** yuv410p output to FFmpeg 9.0.2 for all 253 Indeo videos (82,872 pictures). The only
+frame it rejects is dc850r1's 777 above (the player holds 776). `hpwvl`'s last six chunks (1020-1025) hold
+no video bytes at all: nothing new is shown, nothing is wrong. The 6 RLE-8 files and the RRAG file need
+their own small decoders (still to do in C).
+
 **Test oracle** `tools/vfwdec.c`: a 32-bit program (build with the x86 MSVC tools) that loads a Video for
 Windows codec DLL and calls its `DriverProc` directly (nothing installed), decoding dumped frames to BMP. The
 codec DLL is not part of the project; take it from your own Windows 95 install. The output buffer must

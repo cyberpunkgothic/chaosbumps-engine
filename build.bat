@@ -9,7 +9,9 @@ if not exist build mkdir build
 if not exist build\obj mkdir build\obj
 call "%ProgramFiles(x86)%\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 set CFLAGS=/nologo /O2 /W4 /wd4996 /Isrc\core
-set CORE=src\core\cb_types.c src\core\cb_fsh2.c src\core\cb_gsf.c src\core\cb_view.c
+rem FFmpeg's Indeo 3 decoder (LGPL-2.1+, src\core\ffmpeg) is built with its own milder warning level
+cl /nologo /O2 /W3 /wd4244 /wd4018 /wd4057 /c /Fobuild\obj\ src\core\ffmpeg\indeo3.c || exit /b 1
+set CORE=src\core\cb_types.c src\core\cb_fsh2.c src\core\cb_gsf.c src\core\cb_view.c src\core\cb_gvd.c build\obj\indeo3.obj
 cl %CFLAGS% /Fobuild\obj\ /Febuild\cbtool.exe src\tools\cbtool.c %CORE% || exit /b 1
 echo Built: build\cbtool.exe
 if not exist third_party\SDL3\include\SDL3\SDL.h (echo SDL3 missing: run tools\get_sdl3.bat & exit /b 1)
