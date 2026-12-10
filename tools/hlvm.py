@@ -114,14 +114,8 @@ class Scene:
             init_object(o)
             self.objs.append(o)
         self.pic['children'] = self.objs           # draw order = list order
-        # type 0x0B link table (gb.exe 0x41E420): for each pair (a, b), a->vfunc[0x10](b) lets a use b's data,
-        # in order, so chains work.  Sounds (0x405C10): a 0x18 takes a duplicate of a 0x18's buffer, keeping its
-        # own volume.  (Pictures of types 1/2/12 are shared the same way; not modelled here yet.)
-        for lk in (o for o in objs if o and o['type'] == 0x0B):
-            for a, b in lk['pairs']:
-                A, B = self.find(a), self.find(b)
-                if A and B and A['type'] == 0x18 and B['type'] == 0x18 and B.get('data') is not None:
-                    A['data'] = B['data']; A['wfx'] = B.get('wfx'); A['flags'] |= 4
+        # type 0x0B link table: a uses b's pictures / frames / sound (gsf.link)
+        gsf.link(objs, self.find)
         self.width = pic['w'] if pic['f54'] else 0  # panorama wrap width (0 = no scrolling)
         self.scroll = scroll % self.width if self.width else 0
 
@@ -137,7 +131,7 @@ def init_object(o):
     o['f0c_orig'] = o['f0c']
     if o['type'] == 2:
         o['cur'] = s32(o['f50']); o['ticks'] = o['f68']; o['count'] = o['f70']; o['seq'] = 0
-        if o['frames'] and o['a']:
+        if o['a']:                          # also with no frames of its own (flag 4): a link may give it some
             start_seq(o, 0)
     elif o['type'] in (3, 5):
         o['cur'] = 0

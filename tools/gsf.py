@@ -421,6 +421,49 @@ def read_object(d, p, ver_only=False):
     return o, r.p
 
 
+def link(objs, find):
+    """Apply the type 0x0B link tables in `objs` (gb.exe 0x41E420): for each pair (a, b), in order, so chains
+    work, a->vfunc[0x10](b) makes a show b's data and sets a's flag 4.  Every pair in the game joins two objects
+    of the same type.  `find(hash)` returns the live object.
+      types 1 / 4 / 0C (0x401B90): b's picture, rect (+0x14) and picture size (+0x34); 0C (0x41EC00) also b's
+        font child and 255-byte character table (+0x50).  Position, box size and flags stay a's own.
+      types 2 / 3 / 5 (0x41AB50): b's frame list, and b's current frame (+0x50; 0 if out of range), whose rect
+        becomes a's (0x41A890).  a keeps its own sequence tables, so it animates b's frames its own way.
+      type 18 (0x405C10): a duplicate of b's sound buffer; a keeps its own volume."""
+    for lk in (o for o in objs if o and o['type'] == 0x0B):
+        for a, b in lk['pairs']:
+            A, B = find(a), find(b)
+            if not A or not B or A['type'] != B['type']:
+                continue
+            t = A['type']
+            if t in (1, 4, 0x0C):
+                A['data'] = B.get('data'); A['rect'] = B['rect']; A['f34'] = B.get('f34')
+                if t == 0x0C:
+                    A['font'] = B.get('font'); A['table'] = B.get('table')
+            elif t in (2, 3, 5):
+                A['frames'] = B['frames']
+                cur = B.get('cur', B.get('f50', 0) if t == 2 else 0)
+                cur = s32(cur) if isinstance(cur, int) and cur > 0x7FFFFFFF else cur
+                A['cur'] = cur if cur < len(A['frames']) else 0
+                if 0 <= A['cur'] < len(A['frames']):
+                    A['rect'] = A['frames'][A['cur']][0]
+            elif t == 0x18:
+                if B.get('data') is None:
+                    continue
+                A['data'] = B['data']; A['wfx'] = B.get('wfx')
+            A['flags'] |= 4
+
+
+def finder(sc):
+    """find(hash) over a scene's children, for link()."""
+    m = {c['f24']: c for c in sc['children'] if 'f24' in c}
+    return m.get
+
+
+def s32(v):
+    return v - (1 << 32) if v & 0x80000000 else v
+
+
 def walk(d):
     """The whole file: a list of top-level objects until the end of the file."""
     objs, p = [], 0
@@ -656,6 +699,7 @@ def main():
             objs = walk(d)
             hid = entry_hidden(d, objs)
             for k, sc in enumerate(o for o in objs if o and o['type'] == 8):
+                link(objs, finder(sc))
                 if not sc['pixels']:
                     continue
                 w, h, pix, drawn = compose(sc, hid)
@@ -670,6 +714,7 @@ def main():
         d = open(sys.argv[2], 'rb').read()
         objs = walk(d)
         sc = [o for o in objs if o and o['type'] == 8][0]
+        link(objs, finder(sc))
         pix = view(sc, int(sys.argv[3]), entry_hidden(d, objs))
         im = Image.frombytes('P', (SCREEN_W, sc['h']), pix); im.putpalette(sc['palette']); im.save(sys.argv[4])
     elif cmd == 'dis':

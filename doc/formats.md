@@ -383,7 +383,14 @@ current block script (0x4108A0), during the one pass it lives. In the scene's sc
 - *Shared buffers*: the type 0B **link table** (applied at scene load, 0x41E420) calls `a->vfunc[0x10](b)` for
   each pair (a, b) in order, so chains work. For sounds (0x405C10) a type 18 takes a duplicate of a type 18 b's
   buffer, keeps its own volume and gets flag 4; only vv522_4 uses it for sounds (#22DB1709 / 170A share 1708's).
-  37 scenes use the same table for pictures of types 1, 2 and 0C (vfunc 0x10 of those classes; not modelled yet).
+  37 scenes use the same table for pictures (every pair joins two objects of the same type; 114 + 60 type 2,
+  82 + 41 type 1, 21 type 0C). Type 1/4/0C (0x401B90): a takes b's picture, rect (+0x14) and picture size
+  (+0x34); 0C (0x41EC00) also b's font child and 255-byte table (+0x50). Types 2/3/5 (0x41AB50): a frees its
+  own frames, takes b's frame list (+0x4C count, +0x54 entries of 16 bytes: picture, ?, rect) and b's current
+  frame (+0x50, 0 if past the end), whose rect becomes a's (0x41A890; that routine also scales the rect by the
+  byte +0x58 / 128 when non-zero, not seen used). a keeps its position, box, flags and its own sequence
+  tables, so it animates b's frames its own way. All of them set a's flag 4. `gsf.link()` does this for both
+  `gsf.py compose/view` and `hlvm`; e.g. WV810 shows all three valve wheels and bb100 all its eyes.
 - *Type 19, streamed* (vtable 0x43F628): the `.PCM` file (raw 8-bit 22050 Hz mono, no header; 18 in the
   archives, 5 used by scenes: bb300luke, tsybtsy0, vk700Mum, Mdc05, Mdc07; the maze ones are not scene objects)
   plays through a 44,100-byte (2 s) looping DirectSound ring (0x41BEB0), filled 8 KB at a time (0x41BDB0 ->
