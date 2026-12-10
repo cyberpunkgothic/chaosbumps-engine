@@ -2553,6 +2553,7 @@ static void input(cb_vm *vm, const cb_vm_input *e)
         break;
     case CB_IN_DOWN: click_at(vm, e->x, e->y); break;
     case CB_IN_UP: drop_at(vm, e->x, e->y); break;
+    case CB_IN_SCROLL: cb_vm_scroll_by(vm, e->x); break;
     case CB_IN_CLICK: click_at(vm, e->x, e->y); vm->up_pending = 1; vm->upx = e->x; vm->upy = e->y; break;
     default:
         say(vm, "input %s", event_name(e->name));

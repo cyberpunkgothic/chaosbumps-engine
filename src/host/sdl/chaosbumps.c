@@ -12,7 +12,8 @@
  * scenes run at a fixed 30 fps on the interpreter's clock (doc/formats.md, the frame-rate decision).  Sound
  * is mixed as the original's DirectSound did, 6 dB quieter with a soft limiter (the headroom decision).
  * For tests: --click X,Y@MS clicks there at that interpreter time (repeatable); --256 starts in the
- * 256-colour look; --raw OUT.s16 copies the sound sent to the device (16-bit mono 22050 Hz, no header). */
+ * 256-colour look; --pan DX,FRAMES@MS pans DX a frame for FRAMES frames from that time; --dump DIR,MS saves
+ * the screen as DIR/fTIME.bmp every MS; --raw OUT.s16 copies the sound sent to the device (16-bit mono 22050 Hz, no header). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <stdio.h>
@@ -63,6 +64,10 @@ typedef struct app {
     char status[160];
     cb_vm_input clicks[32];
     int nclicks, next_click;
+    struct { int dx, frames; double ms; } pans[16];     /* --pan (tests) */
+    int npans;
+    const char *dump_dir;       /* --dump DIR,MS (tests): the screen every MS of interpreter time */
+    double dump_every, dump_next;
     double shell_t;             /* time of the last shell request (the shell isn't done yet) */
     SDL_AudioStream *audio;     /* NULL: no sound device (the mix still runs, so sounds are let go) */
     s64 mixed;                  /* the next output sample to mix */
@@ -361,6 +366,13 @@ static void on_frame(cb_vm *vm, void *ctx)
     cb_vm_view v;
     cb_vm_view_info(vm, &v);
     mix_to(a, v.t);
+    if (a->dump_dir && v.t >= a->dump_next) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/f%06d.bmp", a->dump_dir, (int)v.t);
+        SDL_Surface *s = SDL_CreateSurfaceFrom(W, H, SDL_PIXELFORMAT_XRGB8888, a->screen, W * 4);
+        if (s) { SDL_SaveBMP(s, path); SDL_DestroySurface(s); }
+        a->dump_next += a->dump_every;
+    }
     pace(a, v.t);
 }
 
@@ -428,6 +440,20 @@ int main(int argc, char **argv)
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--256")) a.colour256 = 1;
         else if (!strcmp(argv[i], "--raw") && i + 1 < argc) a.raw = fopen(argv[++i], "wb");
+        else if (!strcmp(argv[i], "--pan") && i + 1 < argc && a.npans < 16) {
+            const char *at = strchr(argv[++i], '@');
+            if (sscanf(argv[i], "%d,%d", &a.pans[a.npans].dx, &a.pans[a.npans].frames) == 2 && at) {
+                a.pans[a.npans].ms = atof(at + 1);
+                a.npans++;
+            }
+        } else if (!strcmp(argv[i], "--dump") && i + 1 < argc) {
+            static char dir[1024];
+            snprintf(dir, sizeof dir, "%s", argv[++i]);
+            char *c = strrchr(dir, ',');
+            if (c) { *c = 0; a.dump_every = atof(c + 1); }
+            if (a.dump_every <= 0) a.dump_every = 1000;
+            a.dump_dir = dir;
+        }
         else if (!strcmp(argv[i], "--click") && i + 1 < argc && a.nclicks < 32) {
             cb_vm_input *e = &a.clicks[a.nclicks++];
             const char *at = strchr(argv[++i], '@');
@@ -467,6 +493,12 @@ int main(int argc, char **argv)
             }
         }
         int d = edge_pan(&a);
+        if (a.npans) {
+            cb_vm_view v;
+            cb_vm_view_info(a.vm, &v);
+            for (int k = 0; k < a.npans; k++)
+                if (v.t >= a.pans[k].ms && a.pans[k].frames > 0) { d += a.pans[k].dx; a.pans[k].frames--; }
+        }
         if (d) cb_vm_scroll_by(a.vm, d);
         result(&a, cb_vm_step(a.vm));
     }

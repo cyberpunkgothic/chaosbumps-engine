@@ -19,6 +19,10 @@ purse, menus or saves yet.
   `ffmpeg/` = FFmpeg's Indeo 3 decoder (LGPL 2.1+, see its README).
 - `src/host/sdl/chaosbumps.c` - the SDL3 player; `src/tools/cbtool.c` - the core from the command line
   (`list`, `extract`, `walk`, `view`, `views`, `iv3`, `vrgb`, `run`, `smoke`), used to check it against the Python tools.
+  Note: `run --ms N` (as `hlvm.py run --ms N`) does not count the frames of script pans, so the scene time at the
+  end can be later than N (wv100: N + 4267 ms).
+  Player test options: `--click X,Y@MS`, `--pan DX,FRAMES@MS` (pan as the screen edge does), `--dump DIR,MS`
+  (the screen every MS of scene time), `--raw OUT.s16` (the sound sent to the device), `--256`.
 - `doc/formats.md` - file formats and engine behaviour, worked out from the game files and `gb.exe`.
 - `tools/` - Python tools (run with the project `.venv`):
   - `fsh2.py` - `.cfs` archive reader; `gsf.py` - scene files; `gvd.py` - video files; `gbhash.py` - name hashes.

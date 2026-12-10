@@ -19,7 +19,7 @@ typedef u8 *(*cb_vm_open_fn)(void *ctx, int kind, const char *name, size_t *size
 enum { CB_VM_OK = 0, CB_VM_STOP = 1, CB_VM_ERROR = 2 };
 
 /* Input for cb_vm_run_for, at a time from the start of the run (ms). */
-enum { CB_IN_NAME, CB_IN_CLICK, CB_IN_MOVE, CB_IN_DOWN, CB_IN_UP };
+enum { CB_IN_NAME, CB_IN_CLICK, CB_IN_MOVE, CB_IN_DOWN, CB_IN_UP, CB_IN_SCROLL /* x = dx (tests: a player's pan) */ };
 typedef struct cb_vm_input {
     int kind;
     u32 name;                   /* CB_IN_NAME: click this object (BACKGROUND = the background) */

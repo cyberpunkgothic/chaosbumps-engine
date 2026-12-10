@@ -14,6 +14,7 @@
  *                                               run a scene with the script VM; prints the same log as
  *                                               tools/hlvm.py run
  *              [--wav OUT.wav [--headroom DB]] ... the run's sound, as hlvm mixes it (6 dB headroom default)
+ *              [--pan DX,FRAMES@MS]            ... scroll DX a frame for FRAMES frames (as a player's pan)
  *              [--follow]                      ... or as the player: through gotos and their transitions
  *   cbtool smoke GSFDIR [FILE...] [--list]      start every scene and run 10 s (as hlvm.py smoke)
  *   cbtool vrgb FILE.gvd OUT.rgb [FIRST [LAST]] every frame's picture as raw rgb24 in the video's frame size
@@ -316,6 +317,15 @@ static int vm_run(int argc, char **argv)
                 e->ms = at ? atof(at + 1) : 0;
                 e->name = (name[0] == '0' && (name[1] == 'x' || name[1] == 'X')) ? (u32)strtoul(name + 2, NULL, 16)
                                                                                  : cb_hash(name);
+            }
+        } else if (!strcmp(o, "--pan")) {          /* DX,FRAMES@MS: scroll DX a frame for FRAMES frames */
+            int dx, frames; double at;
+            parse_xy(v, &dx, &frames, &at);
+            in = realloc(in, (argc + nin + frames) * sizeof *in);
+            for (int k = 0; k < frames; k++) {
+                cb_vm_input *e = &in[nin++];
+                memset(e, 0, sizeof *e);
+                e->kind = CB_IN_SCROLL; e->x = dx; e->ms = at + k * 1000.0 / fps;
             }
         } else if (!strcmp(o, "--move") || !strcmp(o, "--down") || !strcmp(o, "--up")) {
             cb_vm_input *e = &in[nin++];

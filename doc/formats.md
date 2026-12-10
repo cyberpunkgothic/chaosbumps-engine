@@ -334,7 +334,8 @@ yet). In the draw pass (0x409080), while the decoder runs, the pending script ru
 object's own **mini-interpreter** (0x409260), which knows only ops 05/06 (hide/show), 0B/1B (post), 0F
 (moved by (a1, a2) from where it is now: 0x4093C5 -> 0x41A340 with 5, left / top; until 10 December 2026
 `hlvm` and `cb_vm` added them to the position from the file, which put Lizzy 1065 instead of 677 at the end
-of her run), 16 and 17, each on name 0 or the object's own name; other ops
+of her run; checked again with the player panned the way a play-tester did: with the old rule her last
+move put her in front of the carved face, with the new one she runs on into the street), 16 and 17, each on name 0 or the object's own name; other ops
 are skipped. Once the decoder has stopped, `playing` is cleared and `END_name` (`join(hash("END"), name)`,
 0x41B230) is posted. A stopped (op 07) overlay posts no END.
 
