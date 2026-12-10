@@ -104,7 +104,15 @@ by the panorama width.
 | 02 | type 05, then `u32 +0x68, u32 +0x70, u32 start frame (+0x50), u32 na, u32 nb, u32 n`, na x 14 bytes, nb x 6 bytes, n bytes |
 | 04 | type 01, `u8` (bit 4 kept), then one child object; if it is not type 9 it is dropped and the next one is read |
 | 06 | `u8 f` (bits 3-4 cleared); if `f & 0x20`: `u16` |
-| 0C | type 01, `u32 n` + n bytes text, `u32 +0x154, u32 +0x15C`; unless flag 4: 255 bytes (kept only if the first is 0xFF, else unread), then one child object (font) |
+| 0C | type 01, `u32 n` + n bytes text, `u32 +0x154, u32 +0x15C` (+0x15C = the longest a typed save name may be, 10 for the slot labels); unless flag 4: 255 bytes (kept only if the first is 0xFF, else unread), then one child object (font) |
+
+**Drawing text** (0x41ECC0; the text's own picture is not drawn): a pen starts at the text's box left/top
+(position + rect, minus the scroll unless flag 1). A space moves it 20 pixels; any other character c draws the
+font's (a type 05 object's) frame `table[c]` with that frame's box left/top at the pen, then the pen moves on by
+the frame's width; a table value of 0xFF skips the character without moving; a frame number past the font's last
+is frame 0. Without a table (0x41EB75): A-Z and a-z = frames 0-25, 0-9 = 26-35, everything else skipped. The
+font draws with the text's flags 1 and 0x1000. ChaosBumps: `text()` in `cb_view.c`; `gsf.py view` draws the same
+(both match on all 1,000 test views).
 | 11 | `u32` (read and dropped), `u32 n` (+0x2C), n x u32 polygon points (+0x30): `u16 x, u16 y`, relative to the object's position |
 | 18 | `u8 +0x30` (& 0x7F; 1 = loop), `s32 +0x38` volume (hundredths of a dB, 0 = full; only for version >= 0x3FF); unless flag 4: 16-byte WAVEFORMAT (PCM 8-bit mono; 22050 Hz in 451, 30000 in 2, 11025 in 1), `u32 raw size`, packed sound |
 | 19 | `u8 +0x30` (& 0x73; 1 = loop), 16-byte WAVEFORMAT, `s32 +0x38` volume, `u32 n` + n bytes: the `.PCM` file name |
@@ -655,10 +663,16 @@ request that op 1E sub 1 left in game +4 after each one. At the end it unloads, 
 (0x404F80; a held item goes back to the scene list) and calls 0x412000(2).
 
 **Options** (`options.gsf`; switch 0x42083C): the menu reads SAVE GAME, LOAD GAME, CONTINUE, RESTART, SCORE, ABOUT, QUIT. 0 = **quit** (+0x54 = 1, the
-quit flag; seen in DOSBox-X: QUIT ends the game); 1 = continue (back); 2 = save (a held
+quit flag); 1 = continue (back); 2 = save (a held
 item is put in the purse first, 0x40F850); 3 = restore; 4 = new game (clear every variable 0x40BCE0, mazes
 won = 0, drop a held item, reload `purse.gsf`, go to `ENTRY.GSF`); 5 = show the page named in a2
 (`score.gsf`, `about.gsf`; 0x420860 runs it the same way).
+
+**QUIT goes through the score page**: its button sets `$800000E1` and asks for `score.gsf`. A click outside the
+token slots on that page (`#58DEE8BF` left, `#58DEE8C5` right), or Escape, leaves it; the options loop then raises
+event 0 again, and options.gsf's start-up code sees `$800000E1` and asks for request 0. So the player sees the
+tokens collected before the game ends. (Pages nest: about -> credits -> credits_dwi ..., each request 5 opening
+the next, 0 or 1 going back.)
 
 **Save menu** (`savegame.gsf`, 0x41FD50; switch 0x420204 -> 0x4201DC). The six slot labels are text objects
 whose text 0x41FC30 fills from the registry's `SAVEGAME0`-`9` (`fontGAME0`-`9`, up to 19 characters).
@@ -715,6 +729,18 @@ items; `show` prints one), and `hlvm.py run ... --save OUT.reg:SLOT` writes the 
 Both write REGEDIT4 files for `regedit`. **Checked 10 December 2026:** the decoder re-encodes the reference
 pack's own two saves (bb310 "CHAMBER", wv100) byte for byte, and a `make` save for wv130 (3 tokens, the token
 pile) loaded in DOSBox-X exactly where intended; the pack's saves loaded too.
+
+**In ChaosBumps** (`cb_vm.c`, the shell section; 10 December 2026): the menus run as in gb.exe, but as a stack
+inside the normal frame loop rather than nested loops: entering a menu parks the scene, view, held object,
+pointer and purse state, pauses every sound and video (resumed on the way out), loads the menu's `.gsf` and
+raises event 0; after each pass `shell_pass()` acts on the request op 1E left. Op 1F (`stop`) inside a menu only
+ends the menu. The host passes keys in as `CB_IN_KEY` (Windows virtual-key codes, so the typing rules above
+apply as written), and quitting ends the run with `CB_STOP_QUIT`. Saves are the same bytes as gb.exe's (checked
+identical with `hlvm.py --save` for wv100, wv200, wv130 and bb310), but kept as one file per slot instead of in
+the registry: `GAMEn.reg` (n = 0-5) in the save folder, a REGEDIT4 file holding the same `SAVEGAMEn` and
+`GAMEn` values under the original key (`cb_slots.c`), so a save can also be imported into a real install with
+regedit. The player's save folder is `%APPDATA%\ChaosBumps\HorrorLand\` (SDL's pref path), or `--saves DIR`.
+Restored keep.gsf objects are re-mapped from keep.gsf's palette to the purse's, as they differ.
 
 To put saves into a **copy** of the Win95 image without booting Windows, run Win95's real-mode regedit in
 DOSBox-X's own shell: `imgmount c COPY.img -size 512,63,16,520 -t hdd`, `ver set 7 10` (else "Incorrect MS-DOS

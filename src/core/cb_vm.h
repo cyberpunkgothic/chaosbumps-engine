@@ -20,7 +20,9 @@ enum { CB_VM_OK = 0, CB_VM_STOP = 1, CB_VM_ERROR = 2 };
 
 /* Input for cb_vm_run_for, at a time from the start of the run (ms). */
 enum { CB_IN_NAME, CB_IN_CLICK, CB_IN_MOVE, CB_IN_DOWN, CB_IN_UP, CB_IN_SCROLL /* x = dx (tests: a player's pan) */,
-       CB_IN_LEAVE /* the mouse left the window: no edge scrolling until it moves again (ours) */ };
+       CB_IN_LEAVE /* the mouse left the window: no edge scrolling until it moves again (ours) */,
+       CB_IN_KEY /* a key went down: x = its Windows virtual-key code (0x1B Escape, 0x0D Enter, 8 Backspace,
+                    0x23 End, 0x20 Space, '0'-'9', 'A'-'Z') */ };
 typedef struct cb_vm_input {
     int kind;
     u32 name;                   /* CB_IN_NAME: click this object (BACKGROUND = the background) */
@@ -43,13 +45,24 @@ int cb_vm_run_for(cb_vm *vm, double ms, const cb_vm_input *in, int nin);
 
 const char *cb_vm_stop_text(const cb_vm *vm);  /* e.g. ('goto', 0, 'wv100.gsf', 1256) */
 enum { CB_STOP_NONE, CB_STOP_GOTO, CB_STOP_VIDEO_END, CB_STOP_SHELL, CB_STOP_STOP,
-       CB_STOP_MAZE /* follow: the next scene is a 3D maze (.maz), not written yet; stop.scene = it */ };
+       CB_STOP_MAZE /* follow: the next scene is a 3D maze (.maz), not written yet; stop.scene = it */,
+       CB_STOP_QUIT /* QUIT in the options menu */ };
 typedef struct cb_vm_stop {
     int kind;
     char video[64], scene[64];  /* goto: the transition ("" = none), the scene */
     int scroll;
 } cb_vm_stop;
 const cb_vm_stop *cb_vm_stop_info(const cb_vm *vm);
+
+/* Save slots 0-5 (gb.exe kept them in the registry; the host stores them).  read: the slot's label into label
+ * ("" if empty) and, when blob is not NULL, its save (malloc'd); 0 = empty or unreadable.  write: 0 = failed. */
+typedef int (*cb_vm_slot_read_fn)(void *ctx, int slot, char *label, size_t labelsz, u8 **blob, size_t *n);
+typedef int (*cb_vm_slot_write_fn)(void *ctx, int slot, const char *label, const u8 *blob, size_t n);
+void cb_vm_set_slots(cb_vm *vm, cb_vm_slot_read_fn rd, cb_vm_slot_write_fn wr, void *ctx);
+/* How many menus are up (0 = playing). */
+int cb_vm_menus(const cb_vm *vm);
+/* The save gb.exe would write now (0x41F370; tests), malloc'd. */
+u8 *cb_vm_save_blob(cb_vm *vm, size_t *n);
 const char *cb_vm_error(const cb_vm *vm);
 void cb_vm_say(cb_vm *vm, const char *fmt, ...);
 /* The names of the scene's hidden objects (flag 2), space-separated, in list order. */

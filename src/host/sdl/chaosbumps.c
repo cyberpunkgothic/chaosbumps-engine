@@ -1,17 +1,21 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 /* The ChaosBumps player (SDL3).  Runs the game's scenes with their scripts and videos, over the game's own
- * archives, videos, and sound, with the mouse, clicks, and the purse.  Not yet: menus, saves, the 3D mazes.
+ * archives, videos, and sound, with the mouse, clicks, the purse, and the game's menus and saves.  Not yet:
+ * the 3D mazes.
  *
  *   chaosbumps DATADIR [SCENE.gsf|VIDEO.gvd [SCROLL]]
  *
  * DATADIR holds the game's disk1.cfs / disk2.cfs (the CD's DATA folder); without a scene the game starts at
  * entry.gsf (the intro).  Keys: Space skips a video (where the game allows it), the pointer at a screen edge
  * (or Left / Right) pans, PageUp / PageDown go to the previous / next scene, F9 switches between full colour
- * and the original's 256-colour look for videos, F11 or Alt+Enter toggle full screen, Escape quits.  The
+ * and the original's 256-colour look for videos, F11 or Alt+Enter toggle full screen, Escape (or End) opens
+ * the options menu (save, load, restart, score, about, quit); other keys go to the game as gb.exe's did.
+ * Saves are GAME0-5.reg files in SDL's pref path (%APPDATA%\ChaosBumps\HorrorLand\), or --saves DIR.  The
  * scenes run at a fixed 30 fps on the interpreter's clock (doc/formats.md, the frame-rate decision).  Sound
  * is mixed as the original's DirectSound did, 6 dB quieter with a soft limiter (the headroom decision).
- * For tests: --click X,Y@MS clicks there at that interpreter time (repeatable); --256 starts in the
+ * For tests: --click X,Y@MS clicks there at that interpreter time (repeatable); --move X,Y@MS moves the
+ * pointer; --key ESC|ENTER|BS|END|SPACE|C@MS presses a key; --256 starts in the
  * 256-colour look; --pan DX,FRAMES@MS pans DX a frame for FRAMES frames from that time; --dump DIR,MS saves
  * the screen as DIR/fTIME.bmp every MS; --raw OUT.s16 copies the sound sent to the device (16-bit mono 22050 Hz, no header). */
 #include <SDL3/SDL.h>
@@ -25,6 +29,7 @@
 #include "cb_gsf.h"
 #include "cb_view.h"
 #include "cb_vm.h"
+#include "cb_slots.h"
 #include "cb_video.h"
 
 #define FPS 30
@@ -422,6 +427,25 @@ static void queue_input(app *a, int kind, int x, int y)
     e->kind = kind; e->x = x; e->y = y;
 }
 
+/* SDL key -> the Windows virtual-key code the game expects (0 = not one of its keys) */
+static int to_vk(SDL_Keycode k)
+{
+    if (k >= SDLK_A && k <= SDLK_Z) return 'A' + (int)(k - SDLK_A);
+    if (k >= SDLK_0 && k <= SDLK_9) return '0' + (int)(k - SDLK_0);
+    switch (k) {
+    case SDLK_ESCAPE: return 0x1B;
+    case SDLK_RETURN: case SDLK_KP_ENTER: return 0x0D;
+    case SDLK_BACKSPACE: return 8;
+    case SDLK_END: return 0x23;
+    case SDLK_SPACE: return 0x20;
+    case SDLK_LEFT: return 0x25;
+    case SDLK_UP: return 0x26;
+    case SDLK_RIGHT: return 0x27;
+    case SDLK_DOWN: return 0x28;
+    default: return 0;
+    }
+}
+
 /* Runs inside the interpreter's frames too: the pointer goes straight in (cb_vm_pointer only records it),
  * buttons wait for the next turn of the loop, as the original's did while it panned or slid */
 static void events(app *a)
@@ -440,15 +464,14 @@ static void events(app *a)
         } else if (ev.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) queue_input(a, CB_IN_LEAVE, 0, 0);
         else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
             SDL_Keycode k = ev.key.key;
-            if (k == SDLK_ESCAPE) a->quit = 1;
-            else if (k == SDLK_SPACE) cb_vm_skip_video(a->vm);
-            else if (k == SDLK_F9) a->colour256 = !a->colour256;
+            int vk = to_vk(k);
+            if (k == SDLK_F9) a->colour256 = !a->colour256;
             else if (k == SDLK_PAGEDOWN || k == SDLK_PAGEUP) {
                 a->cur = (a->cur + (k == SDLK_PAGEDOWN ? 1 : a->nscenes - 1)) % a->nscenes;
                 a->want_scene = a->cur; a->want_scroll = 0;
             } else if (k == SDLK_F11 || (k == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
                 SDL_SetWindowFullscreen(a->win, !(SDL_GetWindowFlags(a->win) & SDL_WINDOW_FULLSCREEN));
-            }
+            } else if (vk) queue_input(a, CB_IN_KEY, vk, 0);        /* the game's keys (0x410EE0) */
         }
     }
 }
@@ -551,6 +574,8 @@ static void result(app *a, int r)
     if (r == CB_VM_ERROR) {
         snprintf(a->status, sizeof a->status, " - stopped: %s", cb_vm_error(a->vm));
         a->halted = 1;
+    } else if (r == CB_VM_STOP && cb_vm_stop_info(a->vm)->kind == CB_STOP_QUIT) {
+        a->quit = 1;
     } else if (r == CB_VM_STOP) {
         const cb_vm_stop *s = cb_vm_stop_info(a->vm);
         snprintf(a->status, sizeof a->status, " - %s (not handled yet)", cb_vm_stop_text(a->vm));
@@ -565,6 +590,20 @@ static void result(app *a, int r)
             a->shell_t = v.t;
         }
     }
+}
+
+/* --- save slots (src/core/cb_slots.c) */
+
+static char save_dir[1024];
+static int slot_write(void *ctx, int slot, const char *label, const u8 *blob, size_t n)
+{
+    (void)ctx;
+    return cb_slot_write(save_dir, slot, label, blob, n);
+}
+static int slot_read(void *ctx, int slot, char *label, size_t labelsz, u8 **blob, size_t *n)
+{
+    (void)ctx;
+    return cb_slot_read(save_dir, slot, label, labelsz, blob, n);
 }
 
 int main(int argc, char **argv)
@@ -626,6 +665,22 @@ int main(int argc, char **argv)
             if (a.dump_every <= 0) a.dump_every = 1000;
             a.dump_dir = dir;
         }
+        else if (!strcmp(argv[i], "--saves") && i + 1 < argc) {
+            snprintf(save_dir, sizeof save_dir, "%s", argv[++i]);
+            size_t l = strlen(save_dir);
+            if (l && save_dir[l - 1] != '/' && save_dir[l - 1] != '\\' && l + 1 < sizeof save_dir) strcat(save_dir, "/");
+        } else if (!strcmp(argv[i], "--key") && i + 1 < argc && a.nclicks < 32) {     /* NAME@MS: a key (tests) */
+            cb_vm_input *e = &a.clicks[a.nclicks++];
+            e->kind = CB_IN_KEY;
+            char nm[32];
+            const char *at = strchr(argv[++i], '@');
+            snprintf(nm, sizeof nm, "%.*s", at ? (int)(at - argv[i]) : (int)strlen(argv[i]), argv[i]);
+            e->ms = at ? atof(at + 1) : 0;
+            e->x = !SDL_strcasecmp(nm, "ESC") ? 0x1B : !SDL_strcasecmp(nm, "ENTER") ? 0x0D : !SDL_strcasecmp(nm, "BS") ? 8
+                 : !SDL_strcasecmp(nm, "END") ? 0x23 : !SDL_strcasecmp(nm, "SPACE") ? 0x20
+                 : strlen(nm) == 1 ? SDL_toupper((unsigned char)nm[0]) : 0;
+            if (!e->x) a.nclicks--;
+        }
         else if ((!strcmp(argv[i], "--click") || !strcmp(argv[i], "--move")) && i + 1 < argc && a.nclicks < 32) {
             cb_vm_input *e = &a.clicks[a.nclicks++];
             e->kind = argv[i][2] == 'c' ? CB_IN_CLICK : CB_IN_MOVE;
@@ -635,6 +690,11 @@ int main(int argc, char **argv)
         } else if (pos == 0) { first = argv[i]; pos++; }
         else if (pos == 1) { scroll = atoi(argv[i]); pos++; }
     }
+    if (!save_dir[0]) {                         /* the user's own folder, e.g. %APPDATA%\ChaosBumps\HorrorLand\ */
+        char *pref = SDL_GetPrefPath("ChaosBumps", "HorrorLand");
+        if (pref) { snprintf(save_dir, sizeof save_dir, "%s", pref); SDL_free(pref); }
+    }
+    cb_vm_set_slots(a.vm, slot_read, slot_write, NULL);
     for (int s = 0; s < a.nscenes; s++)
         if (!SDL_strcasecmp(a.scenes[s], first)) a.cur = s;
     a.want_scene = -1;

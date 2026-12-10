@@ -599,9 +599,56 @@ def view(sc, scroll, hidden=()):
                 for i in range(8):
                     out[j * SCREEN_W + c * 8 + i] = src[sy * w + (scroll + c * 8 + i) % w]
     top = (SCREEN_H - h) // 2
+
+    def blit(rect, data, x, y, flags):
+        (rl, rt, rr, rb) = rect
+        sw, sh = rr - rl, rb - rt
+        if sw <= 0 or sh <= 0:
+            return
+        p, m = decode_sprite(data, sw, sh, flags)
+        for yy in range(sh):
+            sy = y + rt + yy - top
+            if not 0 <= sy < h:
+                continue
+            for xx in range(sw):
+                sx = x + rl + xx
+                if m[yy * sw + xx] == 1 and 0 <= sx < SCREEN_W:
+                    out[sy * SCREEN_W + sx] = p[yy * sw + xx]
+
     for o in sc['children']:
+        if o['flags'] & 2 or o['f24'] in hidden:
+            continue
+        if o['type'] == 0x0C:
+            # text (0x41ECC0): from the box's left/top, each character draws font frame table[c] with that
+            # frame's left/top at the pen, which then moves to the frame's right; a space moves it 20; table
+            # 0xFF = skipped; a frame past the last is frame 0; the font takes the text's flags 1 and 0x1000
+            f = o.get('font')
+            if not o.get('text') or not f or not f.get('frames'):
+                continue
+            x, y, _, _ = pos(o)
+            x += o['rect'][0]; y += o['rect'][1]
+            if not o['flags'] & 1:
+                x -= scroll
+            for ch in o['text'].encode('latin-1'):
+                if ch == 0:
+                    break
+                if ch == 0x20:
+                    x += 20; continue
+                if o.get('table'):
+                    k = o['table'][ch] if ch < 255 else 0xFF
+                else:               # 0x41EB75: the default table
+                    k = (ch - 65 if 65 <= ch <= 90 else ch - 97 if 97 <= ch <= 122 else
+                         26 + ch - 48 if 48 <= ch <= 57 else 0xFF)
+                if k == 0xFF:
+                    continue
+                if k >= len(f['frames']):
+                    k = 0
+                rect, data = f['frames'][k]
+                blit(rect, data, x - rect[0], y - rect[1], (f['flags'] & ~0x1001) | (o['flags'] & 0x1001))
+                x += rect[2] - rect[0]
+            continue
         pic = current_picture(o)
-        if pic is None or o['flags'] & 2 or o['f24'] in hidden:
+        if pic is None:
             continue
         (rl, rt, rr, rb), data = pic
         x, y, _, _ = pos(o)

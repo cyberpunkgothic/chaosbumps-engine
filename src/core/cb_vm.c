@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #define ANIM_MS 66
 #define SCREEN_W 640
@@ -66,7 +67,7 @@ u32 cb_hash(const char *s)
 }
 
 static u32 H_ONFRAME, H_BACKGROUND, H_POINTER, H_LEAVING, H_DROP, H_OVER, H_EXIT, H_TOKEN, H_INVTOKEN,
-    H_FONTCOUNT, H_END, H_RIDWALL;
+    H_FONTCOUNT, H_END, H_RIDWALL, H_START, H_KEY, H_KEY_SPACE, H_KEY_LEFT, H_KEY_UP, H_KEY_RIGHT, H_KEY_DOWN;
 static u32 COMBOS[2][3];
 
 static void init_names(void)
@@ -76,7 +77,9 @@ static void init_names(void)
     H_ONFRAME = cb_hash("ONFRAME"); H_BACKGROUND = cb_hash("BACKGROUND"); H_POINTER = cb_hash("POINTER");
     H_LEAVING = cb_hash("LEAVING"); H_DROP = cb_hash("DROP"); H_OVER = cb_hash("OVER"); H_EXIT = cb_hash("EXIT");
     H_TOKEN = cb_hash("TOKEN"); H_INVTOKEN = cb_hash("invTOKEN"); H_FONTCOUNT = cb_hash("fontCOUNT");
-    H_END = cb_hash("END"); H_RIDWALL = cb_hash("ridwall");
+    H_END = cb_hash("END"); H_RIDWALL = cb_hash("ridwall"); H_START = cb_hash("start"); H_KEY = cb_hash("KEY");
+    H_KEY_SPACE = cb_hash("KEY_SPACE"); H_KEY_LEFT = cb_hash("KEY_LEFT"); H_KEY_UP = cb_hash("KEY_UP");
+    H_KEY_RIGHT = cb_hash("KEY_RIGHT"); H_KEY_DOWN = cb_hash("KEY_DOWN");
     COMBOS[0][0] = cb_hash("SCARAB"); COMBOS[0][1] = cb_hash("invHAND"); COMBOS[0][2] = cb_hash("invHANDSCARAB");
     COMBOS[1][0] = cb_hash("MAGNET"); COMBOS[1][1] = cb_hash("STRING"); COMBOS[1][2] = cb_hash("MAGNETSTRING");
 }
@@ -253,6 +256,16 @@ typedef struct cb_overlay {
 /* --- the machine ---------------------------------------------------------------------------------------------- */
 
 enum { MGR_NONE, MGR_OBJ, MGR_PLAYER };
+enum { MENU_OPTIONS = 1, MENU_SAVE, MENU_RESTORE, MENU_PAGE };
+#define MAX_MENUS 32
+
+typedef struct cb_park {        /* what a menu parked (the lists of the level below it) */
+    int kind;                   /* the menu that runs above this level */
+    struct cb_scene *scene, *view;
+    cb_obj *held, *pointer_obj;
+    u16 saved_flags;
+    int inv_enabled;
+} cb_park;
 
 struct cb_vm {
     cb_vm_open_fn open;
@@ -302,6 +315,21 @@ struct cb_vm {
     int has_dest;               /* a transition is playing; then load dest */
     char dest[64];
     int dest_scroll;
+    /* the shell */
+    int mazes;                  /* game +0x10: the 3D mazes won, one bit each */
+    cb_park park[MAX_MENUS];
+    int nmenu;                  /* menus up */
+    int menu_stop, menu_keep;   /* op 1F in a menu (+0x54); keep the menu's state across a turn (+0x40) */
+    s64 req;                    /* op 1E 1: game +4, +8 */
+    val req2;
+    cb_list menu_paused;        /* what the options menu paused */
+    cb_obj *typing, *ovw_obj;   /* the save menu: the label being typed in, the one to overwrite */
+    char typed[32];
+    char *typing_old;
+    int type_slot, ovw_slot, save_err, ovw_shown, load_err;
+    cb_vm_slot_read_fn slot_rd;
+    cb_vm_slot_write_fn slot_wr;
+    void *slot_ctx;
 };
 
 /* --- errors, the log --------------------------------------------------------------------------------------- */
@@ -747,6 +775,14 @@ static void collect(cb_vm *vm)
     }
     for (int i = 0; i < vm->carried.n; i++) mark(vm->carried.v[i]);
     mark(vm->held); mark(vm->pointer_obj);
+    for (int k = 0; k < vm->nmenu; k++) {       /* what the menus parked */
+        cb_park *pk = &vm->park[k];
+        if (pk->scene) {
+            if (pk->scene->f) pk->scene->f->mark = 1;
+            for (int i = 0; i < pk->scene->objs.n; i++) mark(pk->scene->objs.v[i]);
+        }
+        mark(pk->held); mark(pk->pointer_obj);
+    }
     if (vm->mgr_kind == MGR_OBJ) mark(vm->mgr_client);
     /* let-go files whose cut sounds have all played (a player prunes them as it mixes; cbtool never does) */
     for (cb_file **pp = &vm->grave; *pp;) {
@@ -798,6 +834,9 @@ static void collect(cb_vm *vm)
         if (ls[k])
             for (int i = 0; i < ls[k]->objs.n; i++)
                 if (ls[k]->objs.v[i]->ov) ls[k]->objs.v[i]->ov->mark = 1;
+    for (int k = 0; k < vm->nmenu; k++)
+        for (int i = 0; vm->park[k].scene && i < vm->park[k].scene->objs.n; i++)
+            if (vm->park[k].scene->objs.v[i]->ov) vm->park[k].scene->objs.v[i]->ov->mark = 1;
     for (int i = 0; i < vm->carried.n; i++) if (vm->carried.v[i]->ov) vm->carried.v[i]->ov->mark = 1;
     if (vm->held && vm->held->ov) vm->held->ov->mark = 1;
     if (vm->mgr_kind == MGR_PLAYER) ((cb_overlay *)vm->mgr_client)->mark = 1;
@@ -2343,6 +2382,11 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
             }
         } else if (is3 && n > 1) {
             vm->f5c = a[1];
+        } else if (vm->nmenu && has_sub && !sub.s && sub.i == 1 && n > 1) {
+            /* 0x40C760: a shell request; +4 = a1 (#1A82A38A counts as 2), +8 = a2 */
+            vm->req = S32(as_int(vm, a[1]));
+            if ((u32)vm->req == 0x1A82A38A) vm->req = 2;
+            vm->req2 = n > 2 ? a[2] : VI(0);
         } else {
             sb b = {0};
             sb_s(&b, "scene op [");
@@ -2354,7 +2398,9 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
         }
         break;
     }
-    case 0x1F: say(vm, "stop"); vm_stop(vm, "('stop',)"); break;
+    case 0x1F:
+        if (vm->nmenu) { vm->menu_stop = 1; break; }    /* a menu's loop ends after this pass */
+        say(vm, "stop"); vm_stop(vm, "('stop',)"); break;
     case 0x20: if (obj) l_remove(&sc->objs, obj); break;
     case 0x21: {
         if (S32(as_int(vm, a[2])) >= 0) pan(vm, a[2]);
@@ -2723,6 +2769,464 @@ int cb_vm_load(cb_vm *vm, const char *name, int scroll)
 
 static void step(cb_vm *vm);
 
+static int type_key(cb_vm *vm, int vk);
+int cb_vm_skip_video(cb_vm *vm);
+
+/* --- the shell: menus, saving, restoring (gb.exe 0x420510 options, 0x41FD50 save, 0x420230 restore, 0x420860
+ *     pages; doc/formats.md "The shell") ------------------------------------------------------------------------- */
+
+/* Each menu is a scene of its own run by a loop of its own: the game's lists are parked (+0x14 held, +0x18
+ * default, +0x20 view, +0x28 scene, +0x58 ...), the menu's .gsf installed and its event 0 raised, then passes
+ * run until op 1F (stop); the request op 1E 1 left in game +4 says what to do.  Only the options menu has a
+ * POINTER of its own; the save, restore and page menus borrow the default pointer.  Ours runs as a state
+ * machine between steps (shell_pass), the same sequence. */
+
+static void menu_loop_start(cb_vm *vm)          /* 0x411930: each turn of a menu's loop */
+{
+    if (vm->held) vm->held->flags &= ~2;
+    vm->menu_stop = 0;
+    if (!vm->menu_keep) raise_event(vm, 0);     /* +0x40 keeps a prompt or typing up across turns */
+    vm->menu_keep = 0;
+    vm->hover = 0;
+}
+
+static void menu_pause(cb_vm *vm, cb_scene *sc, int pause)     /* 0x412000(2) / 0x412090(2): vfunc +0x3C / +0x40 */
+{
+    if (pause) {
+        vm->menu_paused.n = 0;
+        for (int i = 0; sc && i < sc->objs.n; i++) {
+            cb_obj *o = sc->objs.v[i];
+            if ((o->type == CB_T_SOUND || o->type == CB_T_STREAM) && o->snd && o->snd->playing && !o->snd->paused) {
+                sound_pause(vm, o, 1); l_push(&vm->menu_paused, o);
+            } else if (o->type == CB_T_OVERLAY && o->ov && o->playing && !o->ov->is_paused) {
+                o->ov->is_paused = 1; o->ov->paused = vm->t;
+                overlay_sound(vm, o, o->ov, 0, 1);
+                l_push(&vm->menu_paused, o);
+            }
+        }
+    } else {
+        for (int i = 0; i < vm->menu_paused.n; i++) {
+            cb_obj *o = vm->menu_paused.v[i];
+            if (o->type == CB_T_OVERLAY && o->ov && o->ov->is_paused) {
+                o->ov->t0 += vm->t - o->ov->paused; o->ov->is_paused = 0;
+                s64 f = ov_position(o->ov, vm->t);
+                overlay_sound(vm, o, o->ov, f > 0 ? f : 0, 0);
+            } else if (o->type == CB_T_SOUND || o->type == CB_T_STREAM) {
+                sound_pause(vm, o, 0);
+            }
+        }
+        vm->menu_paused.n = 0;
+    }
+}
+
+static void typing_stop(cb_vm *vm)              /* 0x41F1F0(0) */
+{
+    if (vm->typing) { vm->typing->text = vm->typing_old; vm->typing = NULL; }
+}
+
+static void typing_start(cb_vm *vm, cb_obj *o)  /* 0x41F1F0(o): the label shows an empty edit buffer */
+{
+    typing_stop(vm);
+    if (!o) return;
+    vm->typed[0] = 0;
+    vm->typing_old = o->text;
+    o->text = vm->typed;
+    vm->typing = o;
+}
+
+static void show_named(cb_vm *vm, const char *name, int show)  /* 0x41FD20 */
+{
+    cb_obj *o = find(vm->view ? vm->view : vm->scene, cb_hash(name));
+    if (o) o->flags = show ? o->flags & ~2 : o->flags | 2;
+}
+
+static void fill_labels(cb_vm *vm)              /* 0x41FC30: SAVEGAME0-9 into fontGAME0-9 ("" if none) */
+{
+    for (int i = 0; i < 10; i++) {
+        char label[64] = "", nm8[16];
+        if (vm->slot_rd) vm->slot_rd(vm->slot_ctx, i, label, sizeof label, NULL, NULL);
+        snprintf(nm8, sizeof nm8, "fontGAME%d", i);
+        cb_obj *o = find(vm->scene, cb_hash(nm8));
+        if (o) o->text = (char *)vm_strdup(vm, label);
+    }
+}
+
+/* the menu's own list in: the default pointer (borrowed) goes on top, else the menu's POINTER; the purse (and
+ * a borrowed pointer) take the menu's colours (0x40F520, 0x4057F0 / 0x405110) */
+static void menu_install(cb_vm *vm, cb_scene *m, cb_obj *dflt)
+{
+    vm->scene = vm->view = m;
+    cb_obj *p = dflt;
+    if (!p) { p = find(m, H_POINTER); if (p) p->flags |= 0x1000; }
+    if (p) { to_top(m, p); p->flags &= ~2; }
+    vm->pointer_obj = vm->held = p;
+    if (vm->purse && m->pic && m->pic->palette) remap_install(vm, dflt, m->pic->palette, dflt ? 0 : 1);
+    vm->inv_enabled = 0;
+    vm->hover = 0;
+    vm->fade_kind = vm->fade_count = vm->fade_off = vm->fade_shake = 0;
+    collect(vm);
+}
+
+static void menu_enter(cb_vm *vm, int kind, const char *name)
+{
+    if (vm->nmenu >= MAX_MENUS) { say(vm, "menu %s: too deep", name); return; }
+    if (kind == MENU_OPTIONS) {
+        if (vm->purse && vm->view == vm->purse) {       /* the purse closes at once (0x420531) */
+            cb_obj *two[2] = {vm->held, vm->pointer_obj};
+            for (int k = 0; k < 2; k++) if (two[k]) { unlist(vm->purse, two[k]); to_top(vm->scene, two[k]); }
+            vm->view = vm->scene;
+        }
+        menu_pause(vm, vm->scene, 1);
+    }
+    cb_obj *dflt = kind == MENU_OPTIONS ? NULL : vm->pointer_obj;
+    cb_scene *m = scene_new(vm, name, 0);
+    cb_park *pk = &vm->park[vm->nmenu++];
+    pk->kind = kind; pk->scene = vm->scene; pk->view = vm->view; pk->held = vm->held;
+    pk->pointer_obj = vm->pointer_obj; pk->saved_flags = vm->saved_flags; pk->inv_enabled = vm->inv_enabled;
+    if (dflt) { unlist(pk->scene, dflt); if (pk->view != pk->scene) unlist(pk->view, dflt); }
+    say(vm, "menu %s", m->name);
+    menu_install(vm, m, dflt);
+    raise_event(vm, 0);                         /* 0x4108A0(0), then the loop raises it again */
+    if (kind == MENU_SAVE || kind == MENU_RESTORE) fill_labels(vm);
+    vm->save_err = vm->ovw_shown = vm->load_err = 0;
+    menu_loop_start(vm);
+}
+
+/* back out of the top menu; resume = an ordinary leave (else the caller drops the game too) */
+static void menu_leave(cb_vm *vm, int resume)
+{
+    if (!vm->nmenu) return;
+    typing_stop(vm);
+    cb_park *pk = &vm->park[--vm->nmenu];
+    cb_scene *m = vm->scene;
+    cb_obj *dflt = pk->kind != MENU_OPTIONS ? vm->pointer_obj : NULL;
+    if (dflt) unlist(m, dflt);
+    vm->scene = pk->scene; vm->view = pk->view; vm->held = pk->held; vm->pointer_obj = pk->pointer_obj;
+    vm->saved_flags = pk->saved_flags; vm->inv_enabled = pk->inv_enabled;
+    if (dflt) to_top(vm->view ? vm->view : vm->scene, dflt);
+    say(vm, "menu %s closed", m->name);
+    scene_free(m);
+    if (!resume) return;
+    if (vm->pointer_obj && vm->pointer_obj->type == CB_T_ANIM) anim_named(vm->pointer_obj, H_START);
+    if (vm->purse && vm->scene->pic && vm->scene->pic->palette)
+        remap_install(vm, dflt, vm->scene->pic->palette, dflt ? 0 : 1);
+    if (pk->kind == MENU_OPTIONS) menu_pause(vm, vm->scene, 0);
+    vm->hover = 0;
+    collect(vm);
+    if (vm->nmenu) menu_loop_start(vm);         /* the menu below goes round its loop again */
+}
+
+/* every menu gone and the game's scene dropped, its sounds cut (vfunc +0x38(0)): for new game and restore */
+static void shell_drop_game(cb_vm *vm)
+{
+    while (vm->nmenu) menu_leave(vm, 0);
+    vm->menu_paused.n = 0;
+    cb_scene *sc = vm->scene;
+    for (int i = 0; sc && i < sc->objs.n; i++) {
+        cb_obj *o = sc->objs.v[i];
+        cb_sound *ss[2] = {o->snd, o->ovsnd};
+        for (int j = 0; j < 2; j++) if (ss[j] && !ss[j]->dead) { snd_cut(ss[j], vm->t); ss[j]->playing = 0; }
+        if (o->flags & 0x2000) { l_remove_at(&sc->objs, i); i--; }     /* nothing comes along */
+    }
+    if (sc && vm->pointer_obj) unlist(sc, vm->pointer_obj);
+    if (vm->purse && vm->pointer_obj) unlist(vm->purse, vm->pointer_obj);
+    vm->held = vm->pointer_obj = NULL;
+    vm->carried.n = 0;
+    vm->view = vm->scene;
+}
+
+static void purse_reload(cb_vm *vm)             /* purse.gsf again, all hidden, fontCOUNT unclickable */
+{
+    scene_free(vm->purse);
+    vm->purse = NULL; vm->purse_tried = 0;
+    purse_load(vm);
+}
+
+/* --- the save (0x41F370 write, 0x41F6F0 read; tools/gbsave.py) */
+
+typedef struct obuf { u8 *p; size_t n, cap; } obuf;
+static void ob_put(obuf *b, const void *p, size_t n)
+{
+    if (b->n + n > b->cap) { b->cap = (b->n + n) * 2 + 256; b->p = realloc(b->p, b->cap); if (!b->p) abort(); }
+    memcpy(b->p + b->n, p, n); b->n += n;
+}
+static void ob_u32(obuf *b, u32 v) { u8 x[4] = {(u8)v, (u8)(v >> 8), (u8)(v >> 16), (u8)(v >> 24)}; ob_put(b, x, 4); }
+static void ob_u16(obuf *b, u32 v) { u8 x[2] = {(u8)v, (u8)(v >> 8)}; ob_put(b, x, 2); }
+static void ob_obj(obuf *b, const cb_obj *o)
+{
+    ob_u32(b, o->name); ob_u16(b, (u16)(s16)o->x); ob_u16(b, (u16)(s16)o->y); ob_u16(b, (u16)o->flags);
+}
+
+#define SAVE_FLAGS 500                          /* the flag table's size in the game's own saves */
+#define SAVE_NUMBERS 400                        /* the number table's size (0x40F454) */
+
+/* the game's scene, held object and default: the parked ones while a menu is up */
+static u8 *save_blob(cb_vm *vm, size_t *n)
+{
+    cb_scene *sc = vm->nmenu ? vm->park[0].scene : vm->scene;
+    cb_obj *held = vm->nmenu ? vm->park[0].held : vm->held;
+    obuf b = {0};
+    ob_u32(&b, (u32)vm->mazes);
+    char name[0x41];
+    snprintf(name, sizeof name, "%s", sc->name);
+    ob_u32(&b, (u32)strlen(name) + 1); ob_put(&b, name, strlen(name) + 1);
+    ob_u32(&b, (u32)sc->scroll);
+    u32 nb = SAVE_FLAGS, ni = SAVE_NUMBERS;
+    for (u32 i = 0; i < vm->bits.cap; i++)
+        if (vm->bits.used[i] && truthy(vm->bits.vals[i]) && vm->bits.keys[i] + 1 > nb) nb = vm->bits.keys[i] + 1;
+    for (u32 i = 0; i < vm->ints.cap; i++)
+        if (vm->ints.used[i] && !vm->ints.vals[i].s && vm->ints.vals[i].i && vm->ints.keys[i] + 1 > ni) ni = vm->ints.keys[i] + 1;
+    ob_u16(&b, nb);
+    u8 *raw = calloc(nb / 8 + 1, 1);
+    if (!raw) abort();
+    for (u32 i = 0; i < vm->bits.cap; i++)
+        if (vm->bits.used[i] && truthy(vm->bits.vals[i]) && vm->bits.keys[i] < nb)
+            raw[vm->bits.keys[i] >> 3] |= (u8)(1 << (vm->bits.keys[i] & 7));
+    ob_put(&b, raw, nb / 8 + 1);
+    free(raw);
+    ob_u16(&b, ni);
+    for (u32 k = 0; k < ni; k++) {
+        val *v = vmap_slot(&vm->ints, k, 0);
+        ob_u32(&b, v && !v->s ? (u32)v->i : 0);
+    }
+    u32 nc = 0;
+    for (int i = 0; i < sc->objs.n; i++) if ((sc->objs.v[i]->flags & 0x2000) || sc->objs.v[i] == held) nc++;
+    ob_u32(&b, nc);
+    for (int i = 0; i < sc->objs.n; i++) if ((sc->objs.v[i]->flags & 0x2000) || sc->objs.v[i] == held) ob_obj(&b, sc->objs.v[i]);
+    cb_scene *P = vm->purse;
+    ob_u32(&b, P ? (u32)P->objs.n : 0);
+    for (int i = 0; P && i < P->objs.n; i++) ob_obj(&b, P->objs.v[i]);
+    if (held) ob_u32(&b, held->name);
+    *n = b.n;
+    return b.p;
+}
+
+static u32 rd_u32(const u8 *p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+static u16 rd_u16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
+
+/* 0x41F6F0: the save's scene comes in as a goto would, with its variables, the carried objects taken from
+ * keep.gsf, the purse reloaded and filled, then the held one taken.  0 = a bad save (nothing changed). */
+static int restore_game(cb_vm *vm, const u8 *b, size_t n)
+{
+    size_t p = 0;
+#define NEED(k) do { if (p + (k) > n) return 0; } while (0)
+    NEED(8);
+    u32 mazes = rd_u32(b); u32 nl = rd_u32(b + 4); p = 8;
+    if (nl > 0x40 || nl == 0) return 0;
+    NEED(nl + 4);
+    char name[0x41];
+    memcpy(name, b + p, nl); name[nl] = 0; p += nl;
+    s32 scroll = (s32)rd_u32(b + p); p += 4;
+    NEED(2); u32 nb = rd_u16(b + p); p += 2;
+    const u8 *bits = b + p; size_t bl = nb ? nb / 8 + 1 : 0; NEED(bl); p += bl;
+    NEED(2); u32 ni = rd_u16(b + p); p += 2;
+    const u8 *ints = b + p; NEED((size_t)ni * 4); p += (size_t)ni * 4;
+    NEED(4); u32 nc = rd_u32(b + p); p += 4;
+    const u8 *car = b + p; NEED((size_t)nc * 10); p += (size_t)nc * 10;
+    NEED(4); u32 np = rd_u32(b + p); p += 4;
+    const u8 *pur = b + p; NEED((size_t)np * 10); p += (size_t)np * 10;
+    int has_held = p + 4 <= n;
+    u32 held_name = has_held ? rd_u32(b + p) : 0;
+#undef NEED
+    say(vm, "restore %s scroll %d", name, scroll);
+    shell_drop_game(vm);
+    vmap_free(&vm->bits); vmap_free(&vm->ints);
+    for (u32 k = 0; k < nb; k++) if (bits[k >> 3] >> (k & 7) & 1) *vmap_slot(&vm->bits, k, 1) = VI(1);
+    for (u32 k = 0; k < ni; k++) { s32 v = (s32)rd_u32(ints + 4 * k); if (v) *vmap_slot(&vm->ints, k, 1) = VI(v); }
+    vm->mazes = (int)mazes;
+    purse_reload(vm);
+    cb_scene *keep = scene_new(vm, "keep.gsf", 0);
+    u8 table[256];
+    remap_table(keep->pic->palette, vm->purse_pal, table);
+    for (u32 i = 0; i < nc; i++) {
+        const u8 *e = car + 10 * i;
+        cb_obj *o = find(keep, rd_u32(e));
+        if (!o) continue;
+        unlist(keep, o);
+        remap_object(o, table);
+        place(vm, o, (s16)rd_u16(e + 4), (s16)rd_u16(e + 6), 5);
+        o->flags = rd_u16(e + 8) | 0x2000;
+        l_push(&vm->carried, o);
+    }
+    for (u32 i = 0; vm->purse && i < np; i++) {
+        const u8 *e = pur + 10 * i;
+        cb_obj *o = find(vm->purse, rd_u32(e));
+        if (!o && (o = find(keep, rd_u32(e))) != NULL) { unlist(keep, o); remap_object(o, table); to_top(vm->purse, o); }
+        if (!o) continue;
+        place(vm, o, (s16)rd_u16(e + 4), (s16)rd_u16(e + 6), 5);
+        o->flags = rd_u16(e + 8);
+    }
+    scene_free(keep);
+    load(vm, name, scroll);
+    if (has_held && held_name && (!vm->pointer_obj || vm->pointer_obj->name != held_name)) {
+        cb_obj *o = find(vm->scene, held_name);
+        if (o) { take(vm, o); to_top(vm->scene, o); o->flags &= ~2; }
+    }
+    return 1;
+}
+
+static void new_game(cb_vm *vm)                 /* options request 4 (0x42073B) */
+{
+    say(vm, "new game");
+    shell_drop_game(vm);
+    vmap_free(&vm->bits); vmap_free(&vm->ints);
+    vm->mazes = 0;
+    purse_reload(vm);
+    load(vm, "ENTRY.GSF", 0);
+}
+
+static void quit_game(cb_vm *vm)
+{
+    vm->stop.kind = CB_STOP_QUIT;
+    vm_stop(vm, "('quit',)");
+}
+
+static void save_request(cb_vm *vm)             /* 0x41FD50's switch (0x420204 -> 0x4201DC) */
+{
+    s64 r = vm->req;
+    if (r == 17) {                              /* as if Enter were pressed */
+        type_key(vm, 0x0D);
+        if (vm->req != 20) { menu_loop_start(vm); return; }
+        r = 20;
+    }
+    if (r == 0 || r == 1) { menu_leave(vm, 1); return; }
+    if (r >= 10 && r <= 15) {
+        if (vm->save_err || vm->ovw_shown) vm->menu_keep = 1;
+        else {
+            typing_stop(vm);
+            cb_obj *o = find(vm->view, (u32)(u64)as_int(vm, vm->req2));
+            if (o && o->text && o->text[0]) {
+                vm->ovw_slot = (int)(r - 10); vm->ovw_obj = o; vm->ovw_shown = 1; vm->menu_keep = 1;
+                show_named(vm, "OVERWRITE", 1); show_named(vm, "OVERWRITEOK", 1); show_named(vm, "OVERWRITECANCEL", 1);
+            } else if (o) {
+                typing_start(vm, o); vm->type_slot = (int)(r - 10); vm->menu_keep = 1;
+            }
+        }
+    } else if (r == 16) {
+        typing_stop(vm);
+    } else if (r == 20) {
+        size_t n;
+        u8 *blob = save_blob(vm, &n);
+        int ok = vm->slot_wr && vm->type_slot >= 0 && vm->slot_wr(vm->slot_ctx, vm->type_slot, vm->typed, blob, n);
+        free(blob);
+        say(vm, "save slot %d \"%s\" %s", vm->type_slot, vm->typed, ok ? "written" : "failed");
+        typing_stop(vm);
+        if (ok) { menu_leave(vm, 1); return; }
+        show_named(vm, "ERRORSAVINGGAME", 1); show_named(vm, "ERRORSAVINGGAMEOK", 1);
+        vm->menu_keep = 1; vm->save_err = 1;
+    } else if (r == 25) {
+        show_named(vm, "ERRORSAVINGGAME", 0); show_named(vm, "ERRORSAVINGGAMEOK", 0);
+        vm->save_err = 0;
+    } else if (r == 26) {
+        vm->menu_keep = 1; vm->ovw_shown = 0;
+        typing_start(vm, vm->ovw_obj); vm->type_slot = vm->ovw_slot;
+        show_named(vm, "OVERWRITE", 0); show_named(vm, "OVERWRITEOK", 0); show_named(vm, "OVERWRITECANCEL", 0);
+    } else if (r == 27) {
+        vm->ovw_shown = 0;
+        show_named(vm, "OVERWRITE", 0); show_named(vm, "OVERWRITEOK", 0); show_named(vm, "OVERWRITECANCEL", 0);
+    }
+    menu_loop_start(vm);
+}
+
+static void restore_request(cb_vm *vm)          /* 0x420230's switch (0x4204F4 -> 0x4204E0) */
+{
+    s64 r = vm->req;
+    if (r == 0 || r == 1) { menu_leave(vm, 1); return; }
+    if (r >= 10 && r <= 15) {
+        if (vm->load_err) vm->menu_keep = 1;
+        else {
+            cb_obj *o = find(vm->view, (u32)(u64)as_int(vm, vm->req2));
+            if (o && o->text && o->text[0]) {
+                u8 *blob = NULL; size_t n = 0;
+                char label[64];
+                int ok = vm->slot_rd && vm->slot_rd(vm->slot_ctx, (int)(r - 10), label, sizeof label, &blob, &n);
+                cb_vm_stop keep_stop = vm->stop;
+                ok = ok && restore_game(vm, blob, n);
+                free(blob);
+                if (ok) { vm->stop = keep_stop; return; }
+                show_named(vm, "ERRORLOADINGGAME", 1); show_named(vm, "ERRORLOADINGGAMEOK", 1);
+                vm->menu_keep = 1; vm->load_err = 1;
+            } else {
+                show_named(vm, "OUTLINE", 1); show_named(vm, "entry", 0);
+            }
+        }
+    } else if (r == 25) {
+        show_named(vm, "ERRORLOADINGGAME", 0); show_named(vm, "ERRORLOADINGGAMEOK", 0);
+        vm->load_err = 0;
+    }
+    menu_loop_start(vm);
+}
+
+static void shell_pass(cb_vm *vm)               /* after a pass in which a menu's loop was told to stop */
+{
+    if (!vm->nmenu || !vm->menu_stop) return;
+    vm->menu_stop = 0;
+    int kind = vm->park[vm->nmenu - 1].kind;
+    s64 r = vm->req;
+    say(vm, "menu request %lld", (long long)r);
+    if (kind == MENU_SAVE) { save_request(vm); return; }
+    if (kind == MENU_RESTORE) { restore_request(vm); return; }
+    if (kind == MENU_PAGE) {
+        if (r == 0 || r == 1) menu_leave(vm, 1);
+        else if (r == 5 && vm->req2.s) menu_enter(vm, MENU_PAGE, vm->req2.s);
+        else menu_loop_start(vm);
+        return;
+    }
+    switch (r) {                                /* the options menu (0x42083C) */
+    case 0: quit_game(vm); break;
+    case 1: menu_leave(vm, 1); break;
+    case 2: menu_enter(vm, MENU_SAVE, "savegame.gsf"); break;
+    case 3: menu_enter(vm, MENU_RESTORE, "restoregame.gsf"); break;
+    case 4: new_game(vm); break;
+    case 5: if (vm->req2.s) { menu_enter(vm, MENU_PAGE, vm->req2.s); break; } /* fall through */
+    default: menu_loop_start(vm);
+    }
+}
+
+/* the save menu's key handler (0x41F230, via the window's SaveGameInfo); 0 = not taken, the game's handler next */
+static int type_key(cb_vm *vm, int vk)
+{
+    size_t len = vm->typing ? strlen(vm->typed) : 0;
+    if (vk == 0x1B) {
+        vm->req = vm->typing ? 21 : 1; vm->menu_stop = 1;
+        typing_stop(vm);
+        return 1;
+    }
+    if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') || vk == ' ') {
+        if (!vm->typing) return 0;
+        if ((s64)len + 1 <= (s64)(s32)vm->typing->f15c && len + 1 < sizeof vm->typed) {
+            vm->typed[len] = (char)toupper(vk); vm->typed[len + 1] = 0;
+        }
+        return 1;
+    }
+    if (vk == 0x0D && vm->typing) {
+        if (len) { vm->req = 20; vm->menu_stop = 1; }
+        return 1;
+    }
+    if (vk == 8 && vm->typing) {
+        if (len) vm->typed[len - 1] = 0;
+        return 1;
+    }
+    if (vk == 0x23) { vm->req = 0; vm->menu_stop = 1; return 1; }
+    return 0;
+}
+
+/* WM_KEYDOWN (0x410EE0) */
+static void key(cb_vm *vm, int vk)
+{
+    if (vm->nmenu && vm->park[vm->nmenu - 1].kind == MENU_SAVE && type_key(vm, vk)) return;
+    if (vk == 0x1B || vk == 0x23) {
+        if (vm->nmenu) { vm->req = 1; vm->menu_stop = 1; }
+        else if (!vm->player && vm->scene && !vm->scene->has_video) menu_enter(vm, MENU_OPTIONS, "options.gsf");
+        return;
+    }
+    if (vk == 0x0D) return;
+    if (vk == 0x20 && vm->player && !truthy(vm->f5c)) { cb_vm_skip_video(vm); return; }
+    u32 h = vk == 0x20 ? H_KEY_SPACE : vk == 0x25 ? H_KEY_LEFT : vk == 0x26 ? H_KEY_UP : vk == 0x27 ? H_KEY_RIGHT
+          : vk == 0x28 ? H_KEY_DOWN : (H_KEY + 2u * (u32)vk) & 0x7FFFFFFF;
+    post(vm, h);
+}
+
 static void input(cb_vm *vm, const cb_vm_input *e)
 {
     switch (e->kind) {
@@ -2735,6 +3239,7 @@ static void input(cb_vm *vm, const cb_vm_input *e)
     case CB_IN_UP: drop_at(vm, e->x, e->y); break;
     case CB_IN_SCROLL: cb_vm_scroll_by(vm, e->x); break;
     case CB_IN_CLICK: click_at(vm, e->x, e->y); vm->up_pending = 1; vm->upx = e->x; vm->upy = e->y; break;
+    case CB_IN_KEY: key(vm, e->x); break;
     default:
         say(vm, "input %s", event_name(e->name));
         click(vm, e->name != H_BACKGROUND ? e->name : 0);
@@ -2774,6 +3279,7 @@ static void step(cb_vm *vm)
     if (vm->player) video_scene_step(vm);
     else frame(vm, 0, 0);
     if (vm->up_pending) { vm->up_pending = 0; drop_at(vm, vm->upx, vm->upy); }
+    shell_pass(vm);
 }
 
 static int guarded_load(cb_vm *vm, const char *name, int scroll)
@@ -2881,6 +3387,15 @@ int cb_vm_step(cb_vm *vm)
 }
 
 const cb_vm_stop *cb_vm_stop_info(const cb_vm *vm) { return &vm->stop; }
+
+void cb_vm_set_slots(cb_vm *vm, cb_vm_slot_read_fn rd, cb_vm_slot_write_fn wr, void *ctx)
+{
+    vm->slot_rd = rd; vm->slot_wr = wr; vm->slot_ctx = ctx;
+}
+
+int cb_vm_menus(const cb_vm *vm) { return vm->nmenu; }
+
+u8 *cb_vm_save_blob(cb_vm *vm, size_t *n) { return save_blob(vm, n); }
 
 int cb_vm_skip_video(cb_vm *vm)
 {

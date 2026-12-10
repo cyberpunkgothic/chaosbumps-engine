@@ -23,6 +23,71 @@ static int strip_curve(const u8 tab[26], int c)
 }
 
 /* out8: picture rows (640 x h indices); out32: the whole 640 x 480 screen, colours through pal */
+typedef struct blitter {
+    u8 *out8; u32 *out32; const u32 *pal;
+    int dy, shift, row0, row1;
+    u8 *pix, *mask;
+    size_t cap;
+} blitter;
+
+/* One sprite picture with its box's left/top at screen (x + rc.l, y + rc.t); flags: the drawing object's (0x10
+ * shadowed; 0x1001 = screen-fixed or held: cut only by the screen, else by the picture's rows). */
+static void blit(blitter *B, cb_rect rc, cb_blob data, int x, int y, u32 flags)
+{
+    const int W = CB_SCREEN_W;
+    int sw = rc.r - rc.l, sh = rc.b - rc.t;
+    if (sw <= 0 || sh <= 0)
+        return;
+    size_t need = (size_t)sw * sh;
+    if (need > B->cap) {
+        free(B->pix); free(B->mask);
+        B->pix = malloc(need); B->mask = malloc(need);
+        B->cap = need;
+    }
+    if (cb_sprite(data.p, data.n, sw, sh, flags & 0x10, B->pix, B->mask))
+        return;
+    for (int yy = 0; yy < sh; yy++) {
+        int sy = y + B->dy + rc.t + yy - B->shift;
+        /* sprites stay inside the picture's rows; the pointer and whatever is held (flag 0x1000) show over
+         * the black bands too (seen in the original, 10 December 2026); so do other screen-fixed (flag 1) ones */
+        if (B->out32 && (flags & 0x1001) ? sy < 0 || sy >= CB_SCREEN_H : sy < B->row0 || sy >= B->row1)
+            continue;
+        for (int xx = 0; xx < sw; xx++) {
+            int sx = x + rc.l + xx;
+            if (B->mask[yy * sw + xx] == 1 && sx >= 0 && sx < W) {
+                if (B->out8) B->out8[(size_t)sy * W + sx] = B->pix[yy * sw + xx];
+                else B->out32[(size_t)sy * W + sx] = B->pal[B->pix[yy * sw + xx]];
+            }
+        }
+    }
+}
+
+/* Type 0C text (0x41ECC0): from the text's box's left/top, each character draws the font's frame table[c] with
+ * that frame's box's left/top at the pen, and the pen moves to the frame's right; a space moves it 20; a
+ * character with no frame (0xFF) is skipped; a frame past the font's last is frame 0.  The font takes the
+ * text's flags 1 and 0x1000. */
+static void text(blitter *B, const cb_obj *o, int x, int y)
+{
+    const cb_obj *f = o->font;
+    if (!o->text || !f || !f->nframes)
+        return;
+    int pen = x;
+    for (const u8 *c = (const u8 *)o->text; *c; c++) {
+        if (*c == ' ') { pen += 20; continue; }
+        u32 k = o->table && *c < 255 ? o->table[*c] : 0xFF;
+        if (!o->table) {                                /* 0x41EB75: the default table */
+            if (*c >= 'A' && *c <= 'Z') k = *c - 'A';
+            else if (*c >= 'a' && *c <= 'z') k = *c - 'a';
+            else if (*c >= '0' && *c <= '9') k = 26 + *c - '0';
+        }
+        if (k == 0xFF) continue;
+        if (k >= f->nframes) k = 0;
+        cb_rect rc = f->frames[k].rect;
+        blit(B, rc, f->frames[k].pic, pen - rc.l, y - rc.t, (f->flags & ~0x1001u) | (o->flags & 0x1001));
+        pen += rc.r - rc.l;
+    }
+}
+
 static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, int dy, int bg, u8 *out8,
                  u32 *out32, const u32 *pal, int (*hidden)(void *ctx, u32 name),
                  void (*custom)(void *ctx, const cb_obj *o), void *ctx)
@@ -61,8 +126,7 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, i
             }
         }
     }
-    u8 *pix = NULL, *mask = NULL;
-    size_t cap = 0;
+    blitter B = {out8, out32, pal, dy, shift, row0, row1, NULL, NULL, 0};
     for (u32 n = 0; n < nobjs; n++) {
         const cb_obj *o = objs[n];
         if (custom && o->type == CB_T_OVERLAY) {
@@ -71,7 +135,15 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, i
         }
         cb_rect rc;
         cb_blob data;
-        if (!cb_current_picture(o, &rc, &data) || (o->flags & 2) || (hidden && hidden(ctx, o->name)))
+        if ((o->flags & 2) || (hidden && hidden(ctx, o->name)))
+            continue;
+        if (o->type == CB_T_TEXT) {
+            int x = o->x + o->rect.l, y = o->y + o->rect.t;
+            if (!(o->flags & 1)) x -= scroll;
+            text(&B, o, x, y);
+            continue;
+        }
+        if (!cb_current_picture(o, &rc, &data))
             continue;
         int x = o->x, y = o->y;
         if (!(o->flags & 1)) {
@@ -105,34 +177,10 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, i
                 y += (e - k) * 3 * 5 * 32 / (2 * (CB_SCREEN_H / 2 - k)) - e;
             }
         }
-        int sw = rc.r - rc.l, sh = rc.b - rc.t;
-        if (sw <= 0 || sh <= 0)
-            continue;
-        size_t need = (size_t)sw * sh;
-        if (need > cap) {
-            free(pix); free(mask);
-            pix = malloc(need); mask = malloc(need);
-            cap = need;
-        }
-        if (cb_sprite(data.p, data.n, sw, sh, o->flags & 0x10, pix, mask))
-            continue;
-        for (int yy = 0; yy < sh; yy++) {
-            int sy = y + dy + rc.t + yy - shift;
-            /* sprites stay inside the picture's rows; the pointer and whatever is held (flag 0x1000) show over
-             * the black bands too (seen in the original, 10 December 2026); so do other screen-fixed (flag 1) ones */
-            if (out32 && (o->flags & 0x1001) ? sy < 0 || sy >= CB_SCREEN_H : sy < row0 || sy >= row1)
-                continue;
-            for (int xx = 0; xx < sw; xx++) {
-                int sx = x + rc.l + xx;
-                if (mask[yy * sw + xx] == 1 && sx >= 0 && sx < W) {
-                    if (out8) out8[(size_t)sy * W + sx] = pix[yy * sw + xx];
-                    else out32[(size_t)sy * W + sx] = pal[pix[yy * sw + xx]];
-                }
-            }
-        }
+        blit(&B, rc, data, x, y, o->flags);
     }
-    free(pix);
-    free(mask);
+    free(B.pix);
+    free(B.mask);
 }
 
 void cb_view(const cb_obj *sc, int scroll, u8 *out, int (*hidden)(void *ctx, u32 name), void *ctx)

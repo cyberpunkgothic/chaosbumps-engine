@@ -11,6 +11,7 @@
  *                                               (as ffmpeg -f rawvideo -pix_fmt yuv410p -fps_mode passthrough)
  *   cbtool run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--fps N] [--gvd DIR] [--pcm DIR]
  *              [--event NAME|0xHASH@MS] [--click X,Y@MS] [--move X,Y@MS] [--down X,Y@MS] [--up X,Y@MS]
+ *              [--key ESC|ENTER|BS|END|SPACE|C@MS] [--saves DIR/] [--save-blob OUT.bin]
  *                                               run a scene with the script VM; prints the same log as
  *                                               tools/hlvm.py run
  *              [--wav OUT.wav [--headroom DB]] ... the run's sound, as hlvm mixes it (6 dB headroom default)
@@ -23,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #include "cb_fsh2.h"
 #include "cb_gsf.h"
@@ -30,6 +32,7 @@
 #include "cb_gvd.h"
 #include "ffmpeg/cb_indeo3.h"
 #include "cb_vm.h"
+#include "cb_slots.h"
 #include "cb_video.h"
 
 #ifdef _WIN32
@@ -282,6 +285,15 @@ static int write_mix(cb_vm *vm, const char *path, double headroom)
     return 0;
 }
 
+static int tool_slot_read(void *ctx, int slot, char *label, size_t labelsz, u8 **blob, size_t *n)
+{
+    return cb_slot_read((const char *)ctx, slot, label, labelsz, blob, n);
+}
+static int tool_slot_write(void *ctx, int slot, const char *label, const u8 *blob, size_t n)
+{
+    return cb_slot_write((const char *)ctx, slot, label, blob, n);
+}
+
 static int vm_run(int argc, char **argv)
 {
     dirs d;
@@ -290,7 +302,8 @@ static int vm_run(int argc, char **argv)
     sibling(argv[2], "pcm", d.pcm, sizeof d.pcm);
     int scroll = 0, follow = 0;
     double ms = 0, fps = 30, headroom = 6;
-    const char *wav = NULL;
+    const char *wav = NULL, *blob_out = NULL;
+    static char saves[1024];
     cb_vm_input *in = calloc(argc, sizeof *in);
     int nin = 0;
     for (int i = 4; i + 1 < argc + 1; i++) {
@@ -327,6 +340,19 @@ static int vm_run(int argc, char **argv)
                 memset(e, 0, sizeof *e);
                 e->kind = CB_IN_SCROLL; e->x = dx; e->ms = at + k * 1000.0 / fps;
             }
+        } else if (!strcmp(o, "--key")) {          /* a key going down (the game's virtual-key codes) */
+            cb_vm_input *e = &in[nin++];
+            char name[32];
+            const char *at = strchr(v, '@');
+            snprintf(name, sizeof name, "%.*s", at ? (int)(at - v) : (int)strlen(v), v);
+            e->kind = CB_IN_KEY;
+            e->ms = at ? atof(at + 1) : 0;
+            e->x = !strcmp(name, "ESC") ? 0x1B : !strcmp(name, "ENTER") ? 0x0D : !strcmp(name, "BS") ? 8
+                 : !strcmp(name, "END") ? 0x23 : !strcmp(name, "SPACE") ? 0x20 : strlen(name) == 1 ? toupper((unsigned char)name[0]) : 0;
+        } else if (!strcmp(o, "--saves")) {
+            snprintf(saves, sizeof saves, "%s", v);
+        } else if (!strcmp(o, "--save-blob")) {
+            blob_out = v;
         } else if (!strcmp(o, "--move") || !strcmp(o, "--down") || !strcmp(o, "--up")) {
             cb_vm_input *e = &in[nin++];
             e->kind = o[2] == 'm' ? CB_IN_MOVE : o[2] == 'd' ? CB_IN_DOWN : CB_IN_UP;
@@ -334,6 +360,7 @@ static int vm_run(int argc, char **argv)
         } else { fprintf(stderr, "unknown option %s\n", o); return 2; }
     }
     cb_vm *vm = cb_vm_new(open_game_file, &d, fps);
+    if (saves[0]) cb_vm_set_slots(vm, tool_slot_read, tool_slot_write, saves);
     int r;
     if (follow) {
         /* as the player: gotos go through their transitions to the next scene (input is not used) */
@@ -365,6 +392,13 @@ static int vm_run(int argc, char **argv)
         cb_vm_view ve;
         cb_vm_view_info(vm, &ve);
         printf("scroll at end: %d\n", ve.scroll);
+        if (blob_out) {                         /* the save gb.exe would write now */
+            size_t bn;
+            u8 *b = cb_vm_save_blob(vm, &bn);
+            FILE *f = fopen(blob_out, "wb");
+            if (f) { fwrite(b, 1, bn, f); fclose(f); }
+            free(b);
+        }
     }
     cb_vm_free(vm);
     free(in);
