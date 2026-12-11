@@ -158,7 +158,8 @@ sprite walked off one end of the panorama comes back at the other, and getrect (
 scroll 0) sees the normalised x. vk700's mummy fight needs it: the mummy starts at x -1568 and backs away 3 a
 step; only after the wrap (x 1432) can his rect reach the pillar test (1600-1700). Until 11 December 2026 both
 VMs left x alone and he backed round the room for ever. The stamp (op 0E, 0x4021D0) paints at scroll 0 and again one wrap width on when it starts left of 640,
-so the repeated end matches; if `+0x48 != 0` the object is a parallax layer, shifted by `((l + r - 640) / 2) / f48`; if flag 0x20 it
+so the repeated end matches (until 11 December 2026 the C core re-tested "left of 640" after moving on, so it
+never painted that copy: vk700's stamped fire vanished just before the wrap point); if `+0x48 != 0` the object is a parallax layer, shifted by `((l + r - 640) / 2) / f48`; if flag 0x20 it
 follows the curve: column `((r - l) / 2 + l) >> 3`, `e = bottom if bottom > 240 else top`, y += `(e - k) * 480 /
 (2 * (240 - k)) - e` (C division throughout). Checked against DOSBox-X in `wv100` at scroll 1256: outer
 columns match to 0.4-0.6/255 mean difference; the rest is Lizzy's video overlay, the pointer and the lantern
