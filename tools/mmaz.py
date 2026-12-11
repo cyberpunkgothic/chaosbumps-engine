@@ -5,7 +5,7 @@
 
     mmaz.py list FILE.maz            header, then every object of the four lists
     mmaz.py check MAZEDIR            parse every *.maz; report how far each got
-    mmaz.py map FILE.maz OUT.png     a top view: static walls, dynamic walls, locations (needs Pillow)
+    mmaz.py map FILE.maz OUT.png     a top view: static walls, dynamic objects (green rings), locations (needs Pillow)
 
 Layout: "DMAZ", u32 version (1 here: no class tags in the lists), u16 x 4 (world +0x10, +0xC, +0x14, +0x18:
 the bounds), then four lists, each a count (u16; ffff = u32) of records (with version 0 each would start
@@ -146,8 +146,9 @@ def main(argv):
                 print('  ', o)
     elif argv[1] == 'map':
         from PIL import Image, ImageDraw
-        allx = [o[k] for o in m['static'] + m['dynamic'] for k in ('x1', 'x2')]
-        ally = [o[k] for o in m['static'] + m['dynamic'] for k in ('y1', 'y2')]
+        # dynamics are points (their lines are all zero), so the bounds come from the walls and locations
+        allx = [o[k] for o in m['static'] for k in ('x1', 'x2')] + [o['x'] for o in m['location']]
+        ally = [o[k] for o in m['static'] for k in ('y1', 'y2')] + [o['y'] for o in m['location']]
         x0, y0, x1, y1 = min(allx) - 256, min(ally) - 256, max(allx) + 256, max(ally) + 256
         s = 32 / 256
         W, H = int((x1 - x0) * s) + 1, int((y1 - y0) * s) + 1
@@ -160,8 +161,15 @@ def main(argv):
             dr.line([P(x0, gy), P(x1, gy)], fill=(40, 40, 48))
         for o in m['static']:
             dr.line([P(o['x1'], o['y1']), P(o['x2'], o['y2'])], fill=(200, 200, 200), width=2)
-        for o in m['dynamic']:
-            dr.line([P(o['x1'], o['y1']), P(o['x2'], o['y2'])], fill=(255, 160, 0), width=3)
+        for o in m['dynamic']:      # a point at v[3], v[4] with radius v[2] (+0x4E, +0x50, +0x4C); green
+            dx, dy, rad = o['v'][3], o['v'][4], o['v'][2]
+            if not (x0 <= dx <= x1 and y0 <= dy <= y1):
+                print('dynamic %r at %d,%d: off the map, not drawn' % (o['name'], dx, dy))
+                continue
+            (ax, ay), (bx, by) = P(dx - rad, dy - rad), P(dx + rad, dy + rad)
+            dr.ellipse([ax, ay, bx, by], outline=(60, 220, 90), width=2)
+            x, y = P(dx, dy)
+            dr.text((x + 5, y + 2), o['name'].split('_')[-1] or '?', fill=(60, 220, 90))
         for o in m['location']:
             x, y = P(o['x'], o['y'])
             c = (80, 160, 255) if o['name'].startswith('PLAYER') else (255, 215, 0) if o['name'].startswith('TOKEN') else (255, 60, 60)

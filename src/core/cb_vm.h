@@ -61,6 +61,9 @@ int cb_vm_maze_won_before(const cb_vm *vm);
  * Sets the mazes-won bits and the token count, then loads where the exit leads (-1: back to the scene the
  * drop left).  Returns as cb_vm_start. */
 int cb_vm_maze_end(cb_vm *vm, int exitno, int won, int tokens);
+/* Tests: stop as if the running scene's script had dropped into maze NAME at DROP (no drop video).  The maze
+ * ends back in that scene, or wherever its exit leads.  Returns CB_VM_STOP (a CB_STOP_MAZE). */
+int cb_vm_goto_maze(cb_vm *vm, const char *name, int drop);
 
 /* Save slots 0-5 (gb.exe kept them in the registry; the host stores them).  read: the slot's label into label
  * ("" if empty) and, when blob is not NULL, its save (malloc'd); 0 = empty or unreadable.  write: 0 = failed. */

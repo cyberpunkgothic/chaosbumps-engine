@@ -90,14 +90,26 @@ typedef struct {
     int x, y, angle, height;
 } mloc;
 
-enum { A_TOKEN, A_BEAST };
+typedef struct {                    /* a dynamic object (CMerlinDynamic, 0x424960): a point, not a wall */
+    char name[32];
+    int x, y, radius, solid, tex;
+} mdyn;
+
+/* A_BEAST covers the mummy too (its class derives from the beast's; mum = 1).  A_EXIT: a dynamic named EXIT*
+   (maze 10's exits; 0x407E70 wraps each in an actor) */
+enum { A_TOKEN, A_BEAST, A_EXIT };
+#define MAXFRAMES 32
 typedef struct {
-    int kind, alive;
+    int kind, alive, solid;
     char name[32];
     int x, y, z, radius;
     int angle;
-    int tex0, nframes, frame;       /* the token's turning frames; the beast's walk */
+    int tex0, nframes, frame;       /* the beast's walk (tex0 = E_S0_1); tokens and the mummy: frames[] */
+    int frames[MAXFRAMES];          /* by name: TOKEN_00-14 (0x40EB80), the mummy's <prefix>_1-n (0x421DE0) */
+    int mirror;                     /* a token past half a turn (0x40EC50; never happens with 15 frames) */
     int wander, count, trail_i, speed, turnstep, howl;     /* the beast (0x40CDF0) */
+    int reload;                     /* +0x78: the search countdown's restart (beast 50, mummy 1) */
+    int mum, freeze;                /* the mummy (0x40E520): +0xB8 frames left standing after a catch */
     /* the wall follower (0x40DE10): its state +0x5C, the state after a turn +0x60, the wall +0x68 (and the
        one before, +0x6C), a turn still to make or an angle +0x70, the walls the last move slid on (+0x40,
        +0x44, +0x48), the corner it rounds (+0x84) at angle +0x94, the point it heads for (+0x98) */
@@ -116,6 +128,8 @@ struct cb_maze {
     int nwalls;
     mloc *locs;
     int nlocs;
+    mdyn *dyns;
+    int ndyns;
     mactor *actors;
     int nactors;
     s32 sinfx[512];                 /* 16.16 */
@@ -123,6 +137,7 @@ struct cb_maze {
     int px, py, angle, eye, eye0, bob, steps, latch, back;
     double speed;
     int done, exitno, picked, left, all_done, mummy;
+    int start_turn;                 /* engine +0x40F0: the mummy maze opens with the player turning round */
     int recentre;
     cb_maze_sfx sfx[MAXSFX];
     int nsfx;
@@ -237,16 +252,23 @@ static int load_maz(cb_maze *m, const u8 *d, size_t n, char *err, size_t errn)
         if (k > 0) take(&r, (size_t)k);
         if (w->hi <= w->lo) w->hi = w->lo + 256;
     }
-    /* Dynamic objects (0x424960): point sprites, not walls.  Maze 2's only one is an unreachable leftover
-     * (no name, no texture, off the map); maze 10's are its exits (not yet).  See doc/maze.md. */
+    /* Dynamic objects (0x424960): point sprites, not walls.  Only the EXIT* ones do anything (maze 10's
+     * exits); maze 2's only one is an unreachable leftover (no name, no texture, off the map).  doc/maze.md. */
     u32 nd = rcount(&r);
+    m->dyns = calloc(nd ? nd : 1, sizeof *m->dyns);
+    if (!m->dyns) abort();
     for (u32 i = 0; i < nd && !r.bad; i++) {
-        char name[32], t[32];
+        mdyn *o = &m->dyns[m->ndyns++];
+        char t[32];
         mline l;
-        rline(&r, name, sizeof name, &l);
+        rline(&r, o->name, sizeof o->name, &l);
         rstr(&r, t, sizeof t);
-        for (int k = 0; k < 5; k++) r16(&r);
-        r8(&r); r32(&r);
+        o->tex = find_tex(m, t);                            /* maze 10's "EXIT": not in mummy.tex, so unseen */
+        r16(&r); r16(&r);                                   /* +0x48 bottom, +0x4A top */
+        o->radius = rs16(&r);                               /* +0x4C */
+        o->x = r16(&r); o->y = r16(&r);                     /* +0x4E, +0x50 */
+        o->solid = r8(&r);                                  /* +0x54 */
+        r32(&r);
     }
     u32 nl = rcount(&r);
     m->locs = calloc(nl ? nl : 1, sizeof *m->locs);
@@ -421,7 +443,7 @@ static int blocked(const cb_maze *m, int ax, int ay, int bx, int by)
 
 static void wander_start(mactor *a)                          /* 0x40D5C0 */
 {
-    a->wander = 1; a->state = 1; a->turn_left = -1; a->count = 50;
+    a->wander = 1; a->state = 1; a->turn_left = -1; a->count = a->reload;
 }
 
 /* ours: does segment a-b touch line l? (integer, ends included) */
@@ -785,7 +807,7 @@ static void beast_wander(cb_maze *m, mactor *a)
             return;
         }
     }
-    if (a->count == 0) a->count = 50;
+    if (a->count == 0) a->count = a->reload;                /* +0x78 (0x40E274) */
     wall_follow(m, a);
     if (a->away > 0 && a->state != 0) a->away--;
     /* ours: where two walls meet at a sharp angle the follower can swap between them for ever, turning on
@@ -797,8 +819,8 @@ static void beast_wander(cb_maze *m, mactor *a)
     a->lx = a->x; a->ly = a->y;
 }
 
-/* 0x40E2D0: one frame of the beast.  Returns 1 when it has caught the player. */
-static int beast_step(cb_maze *m, mactor *a)
+/* 0x40E210: wander, or follow the trail (and now and then give up on it) */
+static void beast_think(cb_maze *m, mactor *a)
 {
     if (a->wander) beast_wander(m, a);
     else {
@@ -807,6 +829,42 @@ static int beast_step(cb_maze *m, mactor *a)
         if (lag >= (int)(mrand(m) % 100)) { wander_start(a); a->wall = -1; }   /* 0x40E295 */
         else beast_follow(m, a, m->trail[a->trail_i]);
     }
+}
+
+/* 0x40E8B0: one frame of the mummy.  It moves as the beast does (at its own speed and turn), but not while the
+ * player turns round at the start, nor for 30 frames after a catch.  A catch costs 3 tokens (not below 0) and
+ * plays mazehowl4; the maze goes on (the step's 3 means nothing to the engine, 0x408948).  The howl dice are
+ * thrown as the beast's are, but no howl is played. */
+static void mummy_step(cb_maze *m, mactor *a)
+{
+    if (a->freeze > 0) a->freeze--;
+    else if (!m->start_turn) beast_think(m, a);
+    int d = octo(m->px, m->py, a->x, a->y);
+    if (d < 0) d = -d;
+    a->howl++;
+    if ((int)(mrand(m) % (unsigned)(10000 / (d >= 1280 ? 1 : 10))) < a->howl) { mrand(m); a->howl = 0; }
+    if (a->nframes) a->frame = (a->frame + 1) % a->nframes; /* 0x421EC0: one picture a frame */
+    if (d < a->radius + 115 && !blocked(m, a->x, a->y, m->px, m->py) && !a->freeze) {
+        m->picked -= 3;
+        if (m->picked < 0) m->picked = 0;
+        sfx(m, CB_MS_HOWL4, 0);
+        a->freeze = 30;
+    }
+}
+
+/* 0x40EC50: a token turns 32 units a frame; its picture is how far round it is from the player's side */
+static void token_step(cb_maze *m, mactor *a)
+{
+    a->angle = (a->angle + 32) & 511;
+    int k = ((a->angle - angle_to(a->x, a->y, m->px, m->py)) & 511) * 15 / 512;
+    a->mirror = k >= 15;
+    a->frame = k >= 15 ? 29 - k : k;
+}
+
+/* 0x40E2D0: one frame of the beast.  Returns 1 when it has caught the player. */
+static int beast_step(cb_maze *m, mactor *a)
+{
+    beast_think(m, a);
     int d = octo(m->px, m->py, a->x, a->y);
     if (d < 0) d = -d;
     a->howl++;                                              /* the howls: likelier the nearer */
@@ -840,7 +898,7 @@ static void player_move(cb_maze *m)                         /* 0x421550 */
             hit = 1;
             for (int i = m->nactors; i-- > 0;) {
                 mactor *a = &m->actors[i];
-                if (!a->alive) continue;
+                if (!a->alive || !a->solid) continue;          /* 0x426A00: +0x54 */
                 if (a->radius + 100 >= octo(p[0], p[1], a->x, a->y)) {
                     touch(m, a, &hit);
                     if (!hit) tries++;
@@ -924,7 +982,10 @@ int cb_maze_step(cb_maze *m, const cb_maze_input *in, cb_maze_sfx *out, int *nou
         if (--m->shake == 0) { m->eye += 8; m->done = CB_MAZE_CAUGHT; }
     } else if (!m->done) {
         if (in->keys & CB_MK_QUIT) m->done = CB_MAZE_QUIT;
-        else {
+        else if (m->start_turn) {                           /* 0x408823: no control, 8 a frame to face 384 */
+            m->angle = (m->angle - 8) & 511;
+            if (m->angle >= 0x17C && m->angle <= 0x184) m->start_turn = 0;
+        } else {
             int turn = 0;
             double speed = 0;
             if (in->keys & CB_MK_MOUSE) {                       /* 0x421910 */
@@ -954,14 +1015,16 @@ int cb_maze_step(cb_maze *m, const cb_maze_input *in, cb_maze_sfx *out, int *nou
         }
         for (int i = m->nactors; i-- > 0 && !m->done && !m->shake;) {     /* the actors, last first */
             mactor *a = &m->actors[i];
-            if (a->alive && a->kind == A_BEAST && beast_step(m, a)) {
+            if (!a->alive || a->kind != A_BEAST) continue;
+            if (a->mum) mummy_step(m, a);
+            else if (beast_step(m, a)) {
                 sfx(m, CB_MS_MUSIC_STOP, 0);                /* 0x422670: the music stops, red, shake */
                 m->red = 1; m->shake = 8; m->shake_step = 8;
             }
         }
         for (int i = 0; i < m->nactors; i++) {
             mactor *a = &m->actors[i];
-            if (a->alive && a->kind == A_TOKEN && a->nframes) a->frame = (a->frame + 1) % a->nframes;
+            if (a->alive && a->kind == A_TOKEN) token_step(m, a);
         }
     }
     int n = m->nsfx < MAXSFX ? m->nsfx : MAXSFX;
@@ -976,25 +1039,62 @@ static void add_actor(cb_maze *m, const mloc *o, int kind)
 {
     mactor *a = &m->actors[m->nactors++];
     memset(a, 0, sizeof *a);
-    a->kind = kind; a->alive = 1;
+    a->kind = kind; a->alive = 1; a->solid = 1;
     snprintf(a->name, sizeof a->name, "%s", o->name);
     a->x = o->x; a->y = o->y; a->z = o->height; a->angle = o->angle;
-    if (kind == A_TOKEN) {
-        a->tex0 = find_tex(m, "TOKEN_00");
-        a->nframes = 0;
-        while (a->tex0 >= 0 && a->tex0 + a->nframes < m->ntex && a->nframes < 15) {
+    if (kind == A_TOKEN) {                                  /* 0x40EB80: the 15 pictures by name (mummy.tex keeps */
+        a->nframes = 15;                                    /* them out of order) */
+        for (int k = 0; k < 15; k++) {
             char want[16];
-            snprintf(want, sizeof want, "TOKEN_%02d", a->nframes);
-            if (strcmp(m->tex[a->tex0 + a->nframes].name, want)) break;
-            a->nframes++;
+            snprintf(want, sizeof want, "TOKEN_%02d", k);
+            a->frames[k] = find_tex(m, want);
         }
+        a->tex0 = a->frames[0];
         a->radius = a->tex0 >= 0 ? m->tex[a->tex0].h / 2 : 32;
     } else {
         a->tex0 = find_tex(m, "E_S0_1");
         a->radius = a->tex0 >= 0 ? m->tex[a->tex0].h / 2 : 128;
+        a->reload = 50;
         a->wander = 1; a->state = 1; a->turn_left = -1; a->count = 50;   /* 0x40CDF0, 0x40D5C0 (count: see */
         a->speed = 30; a->turnstep = 7; a->wall = -1;                      /* beast_wander) */
+        if (!strncmp(o->name, "MUMMY_", 6)) {
+            /* 0x40E520 / 0x40E610: the name is NAME!PREFIX!FRAMES!SPEED!TURN! (MUMMY_01!MUM!30!60!14!); the
+               pictures PREFIX_1 .. PREFIX_FRAMES; the search count starts at 2 and restarts at 1 (every frame) */
+            char f[5][32] = { "", "MUM", "30", "60", "14" };
+            const char *s = o->name;
+            for (int k = 0; k < 5 && *s; k++) {
+                const char *e = strchr(s, '!');
+                size_t n = e ? (size_t)(e - s) : strlen(s);
+                snprintf(f[k], sizeof f[k], "%.*s", (int)(n < 31 ? n : 31), s);
+                s = e ? e + 1 : s + n;
+            }
+            snprintf(a->name, sizeof a->name, "%s", f[0]);
+            a->mum = 1;
+            a->nframes = 0;
+            int nf = atoi(f[2]);
+            for (int k = 1; k <= nf && a->nframes < MAXFRAMES; k++) {
+                char want[40];
+                snprintf(want, sizeof want, "%s_%d", f[1], k);
+                int t = find_tex(m, want);
+                if (t < 0) break;                           /* gb.exe: the mummy isn't made at all */
+                a->frames[a->nframes++] = t;
+            }
+            a->speed = atoi(f[3]); a->turnstep = atoi(f[4]);
+            a->count = 2; a->reload = 1;
+            if (a->nframes) a->radius = m->tex[a->frames[0]].h / 2;
+            if (!a->nframes) a->alive = 0;
+        }
     }
+}
+
+/* 0x407E70: every dynamic named EXIT* becomes an exit the player walks into (radius + 100, 0x426A00) */
+static void add_exit(cb_maze *m, const mdyn *o)
+{
+    mactor *a = &m->actors[m->nactors++];
+    memset(a, 0, sizeof *a);
+    a->kind = A_EXIT; a->alive = 1; a->solid = o->solid;
+    snprintf(a->name, sizeof a->name, "%s", o->name);
+    a->x = o->x; a->y = o->y; a->radius = o->radius; a->tex0 = o->tex;
 }
 
 static int nearest_colour(const u8 *pal, int r, int g, int b)
@@ -1033,7 +1133,7 @@ cb_maze *cb_maze_new(const u8 *tex, size_t texn, const u8 *maz, size_t mazn, int
     }
     if (getenv("CB_MAZE_SHADE")) shade_div = atof(getenv("CB_MAZE_SHADE"));    /* tests: calibration */
     build_inside(m);
-    m->actors = calloc(m->nlocs ? m->nlocs : 1, sizeof *m->actors);
+    m->actors = calloc((size_t)m->nlocs + m->ndyns + 1, sizeof *m->actors);
     if (!m->actors) abort();
     char want[32];
     snprintf(want, sizeof want, "PLAYER_%d", drop);
@@ -1046,12 +1146,15 @@ cb_maze *cb_maze_new(const u8 *tex, size_t texn, const u8 *maz, size_t mazn, int
         }
         else if (!strncmp(o->name, "BADGUY_", 7) || !strncmp(o->name, "MUMMY_", 6)) add_actor(m, o, A_BEAST);
     }
+    for (int i = 0; i < m->ndyns; i++)
+        if (!strncmp(m->dyns[i].name, "EXIT", 4)) add_exit(m, &m->dyns[i]);
     if (!start)
         for (int i = 0; i < m->nlocs && !start; i++)
             if (!strncmp(m->locs[i].name, "PLAYER_", 7)) start = &m->locs[i];
     if (!start) { snprintf(err, errn, "no %s in the maze", want); cb_maze_free(m); return NULL; }
     m->px = start->x; m->py = start->y; m->angle = start->angle & 511;
     m->eye = m->eye0 = start->height;
+    m->start_turn = mummy;                                  /* 0x422083 */
     for (int i = 0; i < TRAIL; i++) { m->trail[i][0] = m->px; m->trail[i][1] = m->py; }   /* 0x407300 */
     m->trail_head = 0;
     m->seed = 1;                                            /* the host seeds it from the clock (cb_maze_seed) */
@@ -1064,7 +1167,7 @@ void cb_maze_free(cb_maze *m)
 {
     if (!m) return;
     for (int i = 0; i < m->ntex; i++) { free(m->tex[i].pix); free(m->tex[i].opq); }
-    free(m->tex); free(m->walls); free(m->locs); free(m->actors); free(m->inb);
+    free(m->tex); free(m->walls); free(m->locs); free(m->dyns); free(m->actors); free(m->inb);
     free(m);
 }
 
@@ -1214,9 +1317,8 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
         mactor *a = &m->actors[order[j]];
         double rx = a->x - m->px, ry = a->y - m->py, d = depth[j], lat = -rx * sa0 + ry * ca0;
         int ti = a->tex0, mirror = 0;
-        if (ti < 0) continue;
-        if (a->kind == A_TOKEN) ti += a->frame;
-        else {                                              /* the beast: 16 views from 8 pictures */
+        if (a->kind == A_TOKEN || a->mum) { ti = a->frames[a->frame]; mirror = a->mirror; }
+        else if (a->kind == A_BEAST && ti >= 0) {           /* the beast: 16 views from 8 pictures */
             double to = atan2(-ry, -rx) * 256.0 / PI;
             int dir = ((a->angle - (int)floor(to + 0.5)) & 0x1E0) >> 5;
             if (dir >= 8) { mirror = 1; dir = 15 - dir; }
@@ -1225,6 +1327,7 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
             int f = find_tex(m, nm);
             if (f >= 0) ti = f;
         }
+        if (ti < 0) continue;                               /* maze 10's exits: no picture (as gb.exe) */
         const mtex *t = &m->tex[ti];
         if (!t->w || !t->h) continue;
         double sx = CB_MAZE_W / 2 + atan2(lat, d) * COLS_PER_RAD, sw = t->w * COLS_PER_RAD / sqrt(lat * lat + d * d);

@@ -3471,6 +3471,17 @@ int cb_vm_maze_won_before(const cb_vm *vm)
     return (vm->mazes & maze_mask(vm->maze_drop)) != 0;
 }
 
+int cb_vm_goto_maze(cb_vm *vm, const char *name, int drop)
+{
+    if (vm->scene) {
+        snprintf(vm->maze_from, sizeof vm->maze_from, "%s", vm->scene->name);
+        vm->maze_from_scroll = vm->scene->scroll;
+    }
+    vm->maze_drop = drop;
+    vm->has_dest = 0;
+    return maze_stop(vm, name);
+}
+
 int cb_vm_maze_end(cb_vm *vm, int exitno, int won, int tokens)
 {
     int mask = maze_mask(vm->maze_drop);

@@ -280,8 +280,49 @@ the user: a Plaza maze gate that sits slightly out of line with its walls is the
   and are cut afterwards (`cb_vm_mix_once`, `cb_vm_cut_once`), as DirectSound let them; looping ones wait.
   Caught: the red view is held until the scream is over (as 0x4226FF), then ours: half a second's fade
   to black. WASD work as the arrow keys (ours). `--maze-at X,Y,A` (tests) starts somewhere else;
-  `--maze-keys` runs also use seed 1.
-- Not yet: the mummy maze (maze10: mummy.tex has only OLDWOOD and the mummy, its exits are dynamic walls,
-  the mummy's own rules 0x40E8B0, the start turn, the `!MUM!30!60!14!` name parameters, its 26 exit
-  dynamics); the cheat (`fizbin`); the light setup's per-colour limits; the original's own shade
-  rule; its texture detail (the original draws blockier, at lower resolution).
+  `--maze-keys` runs also use seed 1. `--maze FILE.maz,DROP` (tests, `cb_vm_goto_maze`) goes straight
+  into a maze from the scene given, as if its script had dropped you in (no drop video), e.g.
+  `chaosbumps.exe DATA vk600.gsf --maze maze10.maz,19`.
+- Not yet: the cheat (`fizbin`); the light setup's per-colour limits; the original's own shade rule;
+  its texture detail (the original draws blockier, at lower resolution).
+
+## The mummy maze (maze10, drop 19 from vk600) - ported 11 December 2026
+
+- Set-up: `mummy.tex` (OLDWOOD walls, floor and ceiling; the mummy; the tokens) and `mazemummy.pcm`.
+  `PLAYER_19` stands in a long corridor facing away from the mummy (`MUMMY_01`, at its far end).
+- **The start turn** (engine +0x40F0, set by 0x422083; 0x408823): until the player faces 0x17C-0x184 the
+  player has no control and turns 8 units a frame (0x421770(-8)): from 128 that is 32 frames, about 2 s,
+  ending face to face with the mummy down the corridor. The mummy doesn't move until it's over.
+- **The mummy** (class 0x43F370, 0xBC bytes, derives from the beast: constructor 0x40E520 calls the
+  beast's 0x40CDF0; vtable +8 load 0x40E610, +0x10 step 0x40E8B0; its name map entry is the location).
+  - Load: the location's name is split on `!`: `MUMMY_01!MUM!30!60!14!` = name, picture prefix, picture
+    count, speed (+0x38; beasts 30) and turn step (+0x3C; beasts 7). The pictures are an animation
+    object (0x421B70; frames named `%s_%i` by 0x421DE0: `MUM_1` .. `MUM_30`, looked up by name; a missing
+    one makes the load fail and there's no mummy). One picture from every side (no view directions);
+    radius = `MUM_1`'s height / 2. The search count starts at 2 and restarts at 1 (+0x7C / +0x78; beasts
+    50 / 50), so it looks for the trail every frame until it has found it.
+  - Step: frozen while +0xB8 > 0 (counts down); else, unless the start turn is on, it moves exactly as
+    the beast (0x40E210) at its own speed and turn. The howl dice are thrown as the beast's, but no
+    howl plays. One picture a frame (0x421EC0), frozen or not. **Caught** (d < radius + 115, in sight,
+    not frozen): the tokens taken (engine +0x40A8) - 3, not below 0; `mazehowl4` plays (loaded by the
+    load into the howl slot 0x444A28 when it is the only beast, 0x4428E0 = beast count); frozen 30
+    frames. The step returns 3, which the engine ignores (0x408948 acts on 2 only): **the maze goes on**.
+    Standing next to it costs 3 tokens every 30 frames (it re-catches the frame the freeze runs out).
+- **The exits**: the 26 dynamic objects `EXIT_19_00`-`_25` (0x407E70 wraps every EXIT* dynamic in an
+  object, 0x402D90, on the actor list). Their texture `EXIT` isn't in mummy.tex, so they are unseen.
+  Walking within radius (128) + 100 (0x426A00) touches one (0x4211B0): exit atoi("19_nn") = 19, VK700
+  2536. One sits at each of the maze's 25 dead ends, and one (`_25`) just behind the mummy's start, at
+  the corridor's end: map `build/preview/maze10_exits_map.png` (`mmaz.py map` now draws dynamics as
+  green rings).
+- Won = left by an exit (0x422730). Drop 19's mazes-won mask is 0 (0x422900's table has 19 entries on
+  the stack; the slot after them, [ebp-0x18], is cleared first), so the mummy maze is never recorded as
+  won and always has its 95 tokens. The tokens taken (less any the mummy took) are added on leaving.
+- **Tokens, all mazes** (found on the way, 0x40EB80 / 0x40EC50; class 0x43F388): the 15 pictures
+  `TOKEN_00`-`14` are looked up by name (mummy.tex stores them out of order), and the picture isn't a
+  plain cycle: the token turns 32 units a frame and shows picture ((angle - angle to the player) & 511)
+  * 15 / 512, so a turn takes 16 frames and depends on where you look from (gb.exe's mirror branch for
+  pictures 15-29 can't be reached with 15).
+- Checked (11 December 2026, `cbtool maze` and the player with `--maze`): the turn ends at 384 after 32
+  frames; the mummy walks 60 a frame, catches at frame 54, then every 30 frames, with `mazehowl4`; walking
+  into `EXIT_19_25` gives exit 19, won. Mazes 3, 4 and 7, 3000 frames: the beasts' traces identical to
+  before.

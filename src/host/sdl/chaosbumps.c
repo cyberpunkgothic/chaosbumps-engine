@@ -884,6 +884,7 @@ int main(int argc, char **argv)
     int pos = 0;
     const char *first = "entry.gsf";
     int scroll = 0, want_full = -1;
+    const char *maze_now = NULL;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--256")) a.colour256 = 1;
         else if (!strcmp(argv[i], "--windowed")) want_full = 0;     /* this run only, not remembered */
@@ -898,6 +899,7 @@ int main(int argc, char **argv)
             }
         } else if (!strcmp(argv[i], "--maze-keys") && i + 1 < argc) a.maze_keys = argv[++i];
         else if (!strcmp(argv[i], "--maze-at") && i + 1 < argc) a.maze_at = argv[++i];
+        else if (!strcmp(argv[i], "--maze") && i + 1 < argc) maze_now = argv[++i];  /* FILE.maz,DROP (tests) */
         else if (!strcmp(argv[i], "--dump") && i + 1 < argc) {
             static char dir[1024];
             snprintf(dir, sizeof dir, "%s", argv[++i]);
@@ -944,6 +946,14 @@ int main(int argc, char **argv)
     a.shell_t = -1;
     a.real0 = SDL_GetTicksNS();
     result(&a, cb_vm_start(a.vm, first, scroll));
+    if (maze_now) {                             /* --maze FILE.maz,DROP: straight into a maze from SCENE */
+        char mz[64];
+        int drop = 0;
+        const char *c = strchr(maze_now, ',');
+        snprintf(mz, sizeof mz, "%.*s", c ? (int)(c - maze_now) : (int)strlen(maze_now), maze_now);
+        if (c) drop = atoi(c + 1);
+        result(&a, cb_vm_goto_maze(a.vm, mz, drop));
+    }
 
     while (!a.quit) {
         if (a.maze_pending) {
