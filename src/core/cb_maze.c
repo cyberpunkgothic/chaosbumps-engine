@@ -488,7 +488,7 @@ static int beast_step(cb_maze *m, mactor *a)
     }
     a->frame = (a->frame + 1) % 7;
     if (d < a->radius + 115 && !blocked(m, a->x, a->y, m->px, m->py)) {
-        sfx(m, CB_MS_HOWL4, 0);
+        sfx(m, CB_MS_HOWL2, 0);                             /* 0x40E4BC: the scream, 0x444A2C = mazehowl2 */
         return 1;
     }
     return 0;

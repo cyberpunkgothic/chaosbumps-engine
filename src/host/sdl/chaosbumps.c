@@ -765,8 +765,8 @@ static int run_maze(app *a)
         else next = now;
     }
     if (state == CB_MAZE_CAUGHT && !a->quit) {
-        /* 0x4226FF: after the shake gb.exe holds the red view, 34 ms at a time, until the scream (mazehowl4,
-           0x4428E4) has finished.  Then ours: half a second's fade to black, not the original's cut. */
+        /* 0x4226FF: after the shake gb.exe holds the red view, 34 ms at a time, until the scream (mazehowl2,
+           0x4428E4 = 0x444A2C) has finished.  Then ours: half a second's fade to black, not the original's cut. */
         size_t left = 0;
         for (int k = 0; k < nv; k++)
             if (!v[k].loop && v[k].n - v[k].pos > left) left = v[k].n - v[k].pos;

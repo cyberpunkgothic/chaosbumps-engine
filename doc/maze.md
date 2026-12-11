@@ -180,9 +180,10 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   30, or `lag / 30 * 30` when more than 30 behind, but no closer than its radius to the point and radius +
   107 to the player. Within radius + 50 of the point: the next one, or at the trail's head, wander again.
 - Caught: radius + 115 from the player with no wall between (0x40D5F0, a segment test against every
-  solid wall): mazehowl4, the music stops, the palette turns red (a table at game +0x12; not yet read),
-  and the eye height shakes 0, -7, -1, +4, 0, -3, -1, 0 (0x4225D0, one step per 34 ms), then +8 back.
-  Then 0x4226FF holds the red view, sleeping 34 ms at a time, while the scream (mazehowl4, kept in
+  solid wall): the scream, mazehowl2 (0x444A2C: the first beast loads mazehowl1-3 into 0x444A28-30 at
+  0x40D014, names at 0x4428E8; the roaming howls are one of those three; mazehowl4 is the mummy's, named
+  at 0x40E664), the music stops, the palette turns red (a table at game +0x12; not yet read), and the eye height shakes 0, -7, -1, +4, 0, -3, -1, 0 (0x4225D0, one step per 34 ms), then +8 back.
+  Then 0x4226FF holds the red view, sleeping 34 ms at a time, while the scream (mazehowl2, kept in
   0x4428E4 by 0x40E503) is still playing, and only then leaves the maze.
 - Renderer facts read so far: 0x42A580 spreads the columns by equal angles, 85.33 angle units (60
   degrees) over the width, not by tangent; the camera has separate X and Y scales (+0x3C, +0x38; the
