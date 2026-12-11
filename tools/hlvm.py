@@ -451,6 +451,10 @@ class VM:
         # 0x40F2E0 (unload): only a held item (not the pointer) stays held into the next scene
         held = None if first or self.held is self.pointer_obj else self.held
         self.leave_scene()
+        if self.scene is not None:               # the unload's vfunc +0x38(1): overlays stop (0x409580)
+            for o in list(self.scene.objs):
+                if o['type'] == 4:
+                    self.overlay_stop(o)
         self.scene = Scene(self.path(name), scroll)
         self.player = None
         self.say('scene', self.scene.name, 'scroll', self.scene.scroll)
@@ -649,6 +653,17 @@ class VM:
     def unlist(lst, o):
         if lst and o in lst.objs:
             lst.objs.remove(o)
+
+    def overlay_stop(self, obj):
+        """0x409580 (vfunc +0x38): stop an overlay video, its sound and its hold on the sound timer; op 07,
+        and the unload (0x40F2E0) for every overlay of the scene left."""
+        if obj.get('ov'):
+            obj['ov'].running = False; obj['ov'].script = None
+            self.overlay_sound(obj)
+            self.mgr_stop(obj, True)             # 0x41D350: stop and release the sound timer
+        if obj.get('playing'):
+            self.say('overlay video', gsf.name(obj['f24']), 'stop')
+        obj['playing'] = False
 
     def leave_scene(self):
         """0x40F6B0: flag-0x2000 objects other than the held and default ones leave the scene for the next;
@@ -1462,13 +1477,7 @@ class VM:
             if obj: obj['flags'] &= ~2
         elif op == 0x07:
             if obj and obj['type'] == 4:
-                if obj.get('ov'):
-                    obj['ov'].running = False; obj['ov'].script = None
-                    self.overlay_sound(obj)
-                    self.mgr_stop(obj, True)     # 0x41D350: stop and release the sound timer
-                if obj.get('playing'):
-                    self.say('overlay video', gsf.name(obj['f24']), 'stop')
-                obj['playing'] = False
+                self.overlay_stop(obj)
             elif obj and obj['type'] in (0x18, 0x19):
                 self.sound_stop(obj, a[1])
         elif op == 0x08:                           # 0x405DA0: sounding -> stop(0), else play(0)

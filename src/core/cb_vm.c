@@ -1355,6 +1355,18 @@ static void overlay_play(cb_vm *vm, cb_obj *o, s64 a1)
     }
 }
 
+/* 0x409580 (vfunc +0x38): stop the video, its sound and its hold on the sound timer */
+static void overlay_stop(cb_vm *vm, cb_obj *o)
+{
+    if (o->ov) {
+        o->ov->running = 0; o->ov->has_script = 0;
+        overlay_sound(vm, o, NULL, 0, 1);
+        mgr_stop(vm, o, 1);
+    }
+    if (o->playing) say(vm, "overlay video %s stop", nm(o->name));
+    o->playing = 0;
+}
+
 static void run(cb_vm *vm, const cb_script *s, u32 pc, cb_obj *overlay);
 
 static void overlay_pass(cb_vm *vm, cb_obj *o)
@@ -2344,13 +2356,7 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
     case 0x06: if (obj) obj->flags &= ~2; break;
     case 0x07:
         if (obj && obj->type == CB_T_OVERLAY) {
-            if (obj->ov) {
-                obj->ov->running = 0; obj->ov->has_script = 0;
-                overlay_sound(vm, obj, NULL, 0, 1);
-                mgr_stop(vm, obj, 1);
-            }
-            if (obj->playing) say(vm, "overlay video %s stop", nm(obj->name));
-            obj->playing = 0;
+            overlay_stop(vm, obj);
         } else if (obj && (obj->type == CB_T_SOUND || obj->type == CB_T_STREAM)) {
             sound_stop(vm, obj, a[1]);
         }
@@ -2664,6 +2670,12 @@ static void load(cb_vm *vm, const char *name, int scroll)
     leave_scene(vm);
     vm->hold_until = 0;
     cb_scene *old = vm->scene;
+    /* the unload (0x40F2E0) gives every object vfunc +0x38(1): an overlay video stops (0x409580), sound
+     * and timer too.  We only cut its sound when its file was freed, and the timer kept the file: Lizzy
+     * talked on over the next scene (wv100 -> wv102's trash can, 11 December 2026) */
+    if (old)
+        for (int i = 0; i < old->objs.n; i++)
+            if (old->objs.v[i]->type == CB_T_OVERLAY) overlay_stop(vm, old->objs.v[i]);
     vm->scene = has_ext(name, ".gvd") ? scene_video(name) : scene_new(vm, name, scroll);
     if (old == vm->view) vm->view = NULL;
     scene_free(old);

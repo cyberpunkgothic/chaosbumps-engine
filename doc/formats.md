@@ -402,7 +402,10 @@ video player (its +0x18 = the current video's script).
   Stop(1) (0x405D40), which lets a one-shot play to its end and a loop finish its current pass. So a goto
   does not cut a sound just started (wv220's trash can: the 5.4 s fall sound, whose first 1.6 s are silent,
   runs on through the video, which itself is silent: see the format-less video audio under `.gvd`).
-  Ours cut them until 10 December 2026.
+  Ours cut them until 10 December 2026. For an overlay video (type 4) vfunc +0x38 is 0x409580, its stop
+  (op 07's): video, soundtrack and its hold on the sound timer. We cut the soundtrack only when the scene's
+  file was freed, and the timer still pointing at the overlay kept the file: Lizzy (wv100v1) talked on
+  over wv102 after a trash-can click. Both VMs now stop every overlay of the scene left (11 December 2026).
 - **3D mazes:** a goto's scene can be a `mazeN.maz` (the sewers: wv101, wv102, wv220, wv330 trash cans ->
   maze3.maz); that is the separate 3D maze game (doc/maze.md, src/core/cb_maze.c). The goto's scroll is
   the drop number. The VM stops with CB_STOP_MAZE after the video; the player plays the maze and calls
