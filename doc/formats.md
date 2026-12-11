@@ -743,7 +743,12 @@ registry. Importing one with regedit gives the save to the original game on Wind
 such as DOSBox-X, as tested with gbsave.py's files). On modern 64-bit Windows it probably won't: the import
 needs admin rights and lands in the 64-bit view of HKLM, while the 32-bit gb.exe is redirected to
 `WOW6432Node` (and, without admin rights, to its per-user `VirtualStore`). Untested there. The player's save folder is `%APPDATA%\ChaosBumps\HorrorLand\` (SDL's pref path), or `--saves DIR`.
-Restored keep.gsf objects are re-mapped from keep.gsf's palette to the purse's, as they differ.
+Restored keep.gsf objects are re-mapped, as keep.gsf's palette differs: those going into the purse from
+keep.gsf's palette to the purse's; the carried ones (the hand among them) **straight from keep.gsf's palette to
+the restored scene's**, in that scene's install remap (`vm->carried_pal`). Our choice, 11 December 2026: going
+through the purse's palette first (a green bag, no skin tones) turned the hand yellow after every load. What
+gb.exe's 0x41F6F0 does with keep.gsf's colours is not checked. A restored video scene has no install remap, so
+there the carried objects go into the purse's colours as before.
 
 To put saves into a **copy** of the Win95 image without booting Windows, run Win95's real-mode regedit in
 DOSBox-X's own shell: `imgmount c COPY.img -size 512,63,16,520 -t hdd`, `ver set 7 10` (else "Incorrect MS-DOS

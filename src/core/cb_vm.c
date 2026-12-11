@@ -281,6 +281,8 @@ struct cb_vm {
     cb_scene *scene, *purse, *view;
     int purse_tried;
     u8 purse_pal[768];          /* the purse's palette (0x405110 sets it to each installed scene's) */
+    u8 keep_pal[768];           /* keep.gsf's palette, during a restore */
+    const u8 *carried_pal;      /* non-NULL: the carried objects' colours differ from purse_pal (a restore) */
     cb_obj *held, *pointer_obj;
     u16 saved_flags;
     int inv_enabled;
@@ -1604,8 +1606,11 @@ static void remap_object(cb_obj *o, const u8 table[256])
  * the new scene's colours */
 static void remap_install(cb_vm *vm, cb_obj *held, const u8 *pal, int purse_only)
 {
-    u8 table[256];
+    u8 table[256], ctable[256];
     remap_table(vm->purse_pal, pal, table);
+    /* a restore's carried objects are still in keep.gsf's colours: one step straight to the scene's (our
+     * choice; through the purse's palette the hand lost its skin tones and came out yellow) */
+    if (vm->carried_pal) remap_table(vm->carried_pal, pal, ctable);
     cb_obj *done[512];
     int nd = 0;
     cb_list *lists[2] = {&vm->carried, &vm->purse->objs};
@@ -1617,7 +1622,7 @@ static void remap_install(cb_vm *vm, cb_obj *held, const u8 *pal, int purse_only
             int seen = !o;
             for (int k = 0; k < nd && !seen; k++) seen = done[k] == o;
             if (seen) continue;
-            remap_object(o, table);
+            remap_object(o, vm->carried_pal && l < 1 ? ctable : table);
             if (nd < 512) done[nd++] = o;
         }
     }
@@ -3038,12 +3043,13 @@ static int restore_game(cb_vm *vm, const u8 *b, size_t n)
     cb_scene *keep = scene_new(vm, "keep.gsf", 0);
     u8 table[256];
     remap_table(keep->pic->palette, vm->purse_pal, table);
+    memcpy(vm->keep_pal, keep->pic->palette, 768);
+    vm->carried_pal = vm->keep_pal;             /* the carried ones are re-mapped as the scene goes in */
     for (u32 i = 0; i < nc; i++) {
         const u8 *e = car + 10 * i;
         cb_obj *o = find(keep, rd_u32(e));
         if (!o) continue;
         unlist(keep, o);
-        remap_object(o, table);
         place(vm, o, (s16)rd_u16(e + 4), (s16)rd_u16(e + 6), 5);
         o->flags = rd_u16(e + 8) | 0x2000;
         l_push(&vm->carried, o);
@@ -3058,6 +3064,10 @@ static int restore_game(cb_vm *vm, const u8 *b, size_t n)
     }
     scene_free(keep);
     load(vm, name, scroll);
+    if (vm->scene->has_video)                   /* no install remap there: into the purse's colours as before */
+        for (int i = 0; i < vm->scene->objs.n; i++)
+            if (vm->scene->objs.v[i]->flags & 0x2000) remap_object(vm->scene->objs.v[i], table);
+    vm->carried_pal = NULL;
     if (has_held && held_name && (!vm->pointer_obj || vm->pointer_obj->name != held_name)) {
         cb_obj *o = find(vm->scene, held_name);
         if (o) { take(vm, o); to_top(vm->scene, o); o->flags &= ~2; }
