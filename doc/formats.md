@@ -394,8 +394,10 @@ video player (its +0x18 = the current video's script).
   runs on through the video, which itself is silent: see the format-less video audio under `.gvd`).
   Ours cut them until 10 December 2026.
 - **3D mazes:** a goto's scene can be a `mazeN.maz` (the sewers: wv101, wv102, wv220, wv330 trash cans ->
-  maze3.maz); that is the separate 3D maze game, not written yet. The VM stops with CB_STOP_MAZE after the
-  video and the player says so in its title, keeping the sound going (PageUp / PageDown move on).
+  maze3.maz); that is the separate 3D maze game (doc/maze.md, src/core/cb_maze.c). The goto's scroll is
+  the drop number. The VM stops with CB_STOP_MAZE after the video; the player plays the maze and calls
+  cb_vm_maze_end, which sets the mazes-won bits and the tokens and loads where the exit leads (or the scene
+  the drop left).
 - **Maze-drop sound sync (our fix, not the original's; the user's request, 10 December 2026).** All 18 drops
   play the fall sound #33C7BE27 (5.4 s, identical bytes everywhere; 1.6 s of silence, the slide, the grate's
   clank from 4.54 s) and then a video whose last frame, the biggest change, is the grate flying open: frame

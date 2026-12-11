@@ -166,8 +166,37 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   8 HP100 3728, 9 HP300 2012, 10 VK300 329, 11 HP100 2264, 12 VV300 2399, 13 VV100 1238, 14 VK100 904,
   15 VV150 0, 16 BB100 1092, 17 HP500 416, 18 DC900 0, 19 VK700 2536.
 
-## Not yet
+## The footstep trail and the beast, more exactly
 
-The renderer itself (lighting, sprite scaling), switches and doors, the beast's 0x40E210 / 0x40D5F0 /
-trail details, the mummy, how a maze ends on screen, and reference captures from the original in
-DOSBox-X.
+- Trail (engine +0x4094, 0x407300 / 0x407390 / 0x407470): a ring of 1000 points, all set to the start
+  position, head 0. The player's move counter is `+0x40 = (+0x40 + 1) / 3` (a quotient); at 0 it adds the
+  middle of the player's square (`x - (x & 255) + 128`) if that is more than 255 (octagon) from the head,
+  and if it wasn't added sets the counter to 2. Lag of point i = head - i, mod 1000.
+- Beast state (0x40E210): +0x64 set = wandering. Wandering: +0x7C counts down from 50; at 0, if the
+  trail has moved, 0x40D6D0 looks for it and, found, walks to it; otherwise the wander step 0x40DE10 (a
+  seven-state wall follower, +0x5C, round wall ends in arcs: not yet ported). Following: each frame a
+  chance of giving up, `rand() % 100 <= min(lag - 20, 40)` (0x40E190), else 0x40D530: turn (0x40D4D0, 7
+  a frame, never past the target) until within 10 of the point's direction, then move (0x40D400): speed
+  30, or `lag / 30 * 30` when more than 30 behind, but no closer than its radius to the point and radius +
+  107 to the player. Within radius + 50 of the point: the next one, or at the trail's head, wander again.
+- Caught: radius + 115 from the player with no wall between (0x40D5F0, a segment test against every
+  solid wall): mazehowl4, the music stops, the palette turns red (a table at game +0x12; not yet read),
+  and the eye height shakes 0, -7, -1, +4, 0, -3, -1, 0 (0x4225D0, one step per 34 ms), then +8 back.
+
+## Our implementation (src/core/cb_maze.c) and what is still to do
+
+- Ported as gb.exe does it: the player's controls, move, wall slide and actor touches; tokens; switches,
+  doors, locked exit doors, exits; the win rules and the results; the trail; the beast's following,
+  speeds, howls and catch.
+- Ours, to be checked against the original: **the renderer** (a column ray caster: walls by their
+  textures and heights, floors and ceilings from the nearest wall's side, sprites standing on the floor at
+  their texture size in world units; shading one of the 64 steps per 40 units of distance, a guess;
+  rows outside the view left black). **The beast's wandering** (ours: walk on, a quarter turn at a wall;
+  it looks for the newest trail point it can see, within 2048, every 50 frames). **The red palette**
+  (ours: green and blue quartered). **The caught shake** runs one step per 67 ms frame, not 34 ms.
+  **Wall texture sides**: side B (the cross >= 0 side) is mirrored so signs read from both sides.
+  **Door opening** is instant, as gb.exe's (0x406F60), not animated.
+- Not yet: the mummy maze (maze10: mummy.tex has only OLDWOOD and the mummy, its exits are dynamic walls,
+  the mummy's own rules 0x40E8B0, the start turn, the `!MUM!30!60!14!` name parameters); dynamic walls
+  (mazes 2 and 10); the cheat (`fizbin`); the light setup's per-colour limits; reference captures from
+  the original in DOSBox-X to match the view (eye height, shading, wall heights, what's around the view).
