@@ -213,6 +213,18 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   degrees) over the width, not by tangent; the camera has separate X and Y scales (+0x3C, +0x38; the
   renderer takes their log2). The 64 shades are built by 0x42C680(0.9, 1.0) from 0x4085EE.
 
+## The drops into the mazes, and the lock (scene scripts)
+
+Each drop is an op 21 goto to `mazeN.maz` whose scroll is the drop number (0-19): wv101 maze1, wv102
+maze2, wv220 maze3, wv330 maze4, hp102 maze4, hp131 maze6, hp160 maze2, hp330 maze5, hp500 maze9 (via
+slide.gsf), vk170 maze1, vk180 maze7, vk320 maze5, vv140 maze7, vv150 maze8, vv260 maze3, vv340 maze6,
+bb110 maze8, bb311 maze2, dc900 maze9, vk600 maze10 (the mummy). Flag 0x80000045 shuts the drops at hp102,
+hp160, vk170, vv260, and bb311 (and changes wv800 and wack.gsf). wv300 sets it on the first walk into the
+Plaza (with 0xC0000012 = 0x56333087), and hp100 sets it again on the first walk back; no script ever
+clears it, so in the original those five drops shut for good early on. For reference shots,
+`MazeReference.bat`'s disk has the save "PLAZA MAZES" (slot 5): hp100 at scroll 3728, by hp102, with the
+flag clear (built from "MAZE TEST" by `.tmp/plazasave/make.py`, 11 December 2026).
+
 ## Our implementation (src/core/cb_maze.c) and what is still to do
 
 - Ported as gb.exe does it: the player's controls, move, wall slide and actor touches; tokens; switches,
