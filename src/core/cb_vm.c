@@ -1424,7 +1424,8 @@ static void stamp(cb_vm *vm, cb_obj *o)
         int ww = vm->scene->wrap ? vm->scene->range : 0;
         int x0 = o->x + rc.l, y0 = o->y + rc.t - (SCREEN_H - h) / 2;
         if (ww && o->x + rc.r < 0 && x0 + ww < SCREEN_W) x0 += ww;
-        for (int pass = 0; pass < (ww && x0 < SCREEN_W ? 2 : 1); pass++, x0 += ww)
+        int passes = ww && x0 < SCREEN_W ? 2 : 1;   /* fixed before x0 moves (it was re-tested after: no copy) */
+        for (int pass = 0; pass < passes; pass++, x0 += ww)
             for (int yy = 0; yy < sh; yy++) {
                 int y = y0 + yy;
                 if (y < 0 || y >= h) continue;
