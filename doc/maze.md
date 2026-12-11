@@ -173,8 +173,26 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   middle of the player's square (`x - (x & 255) + 128`) if that is more than 255 (octagon) from the head,
   and if it wasn't added sets the counter to 2. Lag of point i = head - i, mod 1000.
 - Beast state (0x40E210): +0x64 set = wandering. Wandering: +0x7C counts down from 50; at 0, if the
-  trail has moved, 0x40D6D0 looks for it and, found, walks to it; otherwise the wander step 0x40DE10 (a
-  seven-state wall follower, +0x5C, round wall ends in arcs: not yet ported). Following: each frame a
+  trail has moved, 0x40D6D0 looks for it (the 10 newest points, newest first; the first with no wall
+  between is followed, at once) and otherwise the wander step 0x40DE10, a wall follower in state +0x5C:
+  - 0 (0x40D770): turn +0x70 units, 7 a frame, then state +0x60.
+  - 1: straight on at speed 30; on hitting walls 0x40DD80 takes the first wall hit that isn't the
+    current one (+0x68) and 0x40D9F0: if it's within 189, run along it (0x40CD90 picks the wall's
+    direction nearer the heading + 10, with the original's 255s, so the reverse is about +257) towards
+    0x40D7A0's point: 126 off the end of the wall nearer to here + the wall's length, at that direction
+    +-127, on this side of the wall; state 2.
+  - 2: face that point, then walk to it (speed 30, no further than it); hitting a wall that isn't the
+    current one (or more than one) takes a new wall; within 10 of the point, 0x40DBC0: from the wall's
+    nearer end, look an eighth of a turn at a time (8 tries) at the beast's distance from the wall for a
+    wall within 126 (0x40DA80), take it (0x40DB40) and go round the end on an arc (state 4); none: 1.
+  - 3: walk up to 10 towards the point, then turn; facing it, state 2 (nothing seen sets 3).
+  - 4: on an arc of 131 round the wall end (+0x84), 5 a frame, until within 5 of +0x70; then 2.
+  - 6: walk (30, 15 or 1 by +0x74 - |+0x70|) and turn (nothing sets it); 5: nothing.
+  Every move (0x40D140) notes the walls it slid on (+0x40, +0x44, +0x48); a move into another beast
+  (closer than their radii together) stays put, turns +0x70 = (angle + 128) & 511 units and wanders on
+  in state 1. After every move: within radius + 50 of trail point +0x58, the next point, or at the head,
+  wandering afresh (0x40D5C0: state 1). Two beasts that end up overlapping (an arc places a beast without
+  that test) stay parked, turning, since every move bumps the other. Following: each frame a
   chance of giving up, `rand() % 100 <= min(lag - 20, 40)` (0x40E190), else 0x40D530: turn (0x40D4D0, 7
   a frame, never past the target) until within 10 of the point's direction, then move (0x40D400): speed
   30, or `lag / 30 * 30` when more than 30 behind, but no closer than its radius to the point and radius +
@@ -182,7 +200,8 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
 - Caught: radius + 115 from the player with no wall between (0x40D5F0, a segment test against every
   solid wall): the scream, mazehowl2 (0x444A2C: the first beast loads mazehowl1-3 into 0x444A28-30 at
   0x40D014, names at 0x4428E8; the roaming howls are one of those three; mazehowl4 is the mummy's, named
-  at 0x40E664), the music stops, the palette turns red (a table at game +0x12; not yet read), and the eye height shakes 0, -7, -1, +4, 0, -3, -1, 0 (0x4225D0, one step per 34 ms), then +8 back.
+  at 0x40E664), the music stops, the palette turns red (a table at game +0x12; not yet read), and the
+  eye height shakes 0, -7, -1, +4, 0, -3, -1, 0 (0x4225D0, one step per 34 ms), then +8 back.
   Then 0x4226FF holds the red view, sleeping 34 ms at a time, while the scream (mazehowl2, kept in
   0x4428E4 by 0x40E503) is still playing, and only then leaves the maze.
 - Renderer facts read so far: 0x42A580 spreads the columns by equal angles, 85.33 angle units (60
@@ -193,7 +212,8 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
 
 - Ported as gb.exe does it: the player's controls, move, wall slide and actor touches; tokens; switches,
   doors, locked exit doors, exits; the win rules and the results; the trail; the beast's following,
-  speeds, howls and catch.
+  wandering, speeds, howls and catch. Tests: `CB_MAZE_DEBUG=1 cbtool maze ...` prints each beast's place,
+  state, wall and target every 30 frames; all of mazes 1-9 ran 3000 frames each without trouble.
 - Ours, to be checked against the original: **the renderer** (a column ray caster: walls by their
   textures and heights, floors and ceilings from the nearest wall's side, sprites standing on the floor at
   their texture size in world units; rows outside the view left black). **Matched on 11 December 2026 to
@@ -201,8 +221,10 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   village trash can): equal-angle columns as gb.exe's; a vertical scale of 470 and the horizon at row 236
   (door frame edges within 3 pixels); shade step = distance^2 / 90000 (fitted on floor, walls and the
   door frame; the original's own rule not found). A per-pixel depth buffer, so tokens and the beast hide
-  behind bars and other see-through walls. **The beast's wandering** (ours: walk on, a quarter turn at a wall;
-  it looks for the newest trail point it can see, within 2048, every 50 frames). **The red palette**
+  behind bars and other see-through walls. **The beast's wandering**: ported 11 December 2026 (above);
+  one change: a new beast's search count starts at 50, where gb.exe leaves it unset (0x40CDF0 calls
+  0x40D5C0 before it sets +0x78), which can stop a beast looking for the trail until it has once
+  followed it. **The red palette**
   (ours: green and blue quartered). **The caught shake** runs one step per 67 ms frame, not 34 ms.
   **Wall texture sides**: side B (the cross >= 0 side) is mirrored so signs read from both sides.
   **Door opening** is instant, as gb.exe's (0x406F60), not animated.

@@ -98,6 +98,11 @@ typedef struct {
     int angle;
     int tex0, nframes, frame;       /* the token's turning frames; the beast's walk */
     int wander, count, trail_i, speed, turnstep, howl;     /* the beast (0x40CDF0) */
+    /* the wall follower (0x40DE10): its state +0x5C, the state after a turn +0x60, the wall +0x68 (and the
+       one before, +0x6C), a turn still to make or an angle +0x70, the walls the last move slid on (+0x40,
+       +0x44, +0x48), the corner it rounds (+0x84) at angle +0x94, the point it heads for (+0x98) */
+    int state, next, wall, prev_wall, turn_left, t74, hit, nhit, hits[4];
+    int cx, cy, arc, tx, ty;
 } mactor;
 
 struct cb_maze {
@@ -404,29 +409,238 @@ static int blocked(const cb_maze *m, int ax, int ay, int bx, int by)
     return 0;
 }
 
-/* 0x40D140: the beast moves v along its angle; walls (126 from it) slide it as they do the player */
-static int beast_move(cb_maze *m, mactor *a, int v)
+static void wander_start(mactor *a)                          /* 0x40D5C0 */
+{
+    a->wander = 1; a->state = 1; a->turn_left = -1; a->count = 50;
+}
+
+/* 0x40D140: the beast moves v along its angle (v < 0: backwards); walls (126 from it) slide it as they do the
+ * player, and are noted for the wall follower.  Bumping into another beast keeps it where it was and turns
+ * it.  After a move: reaching its trail point (radius + 50) takes the next one, or at the trail's head starts
+ * wandering again - while wandering too. */
+static void beast_move(cb_maze *m, mactor *a, int v)
 {
     int o[2] = { a->x, a->y };
     int p[2] = { a->x + ftol(mcos(m, a->angle) * v), a->y + ftol(msin(m, a->angle) * v) };
-    int tries = 0, last = -1, hitwall = 0, ok = 0;
+    int tries = 0, last = -1, ok = 0;
+    a->nhit = 0;
     while (!ok && tries < 3) {
         int idx = -1, wang = 0;
         int d = nearest(m, p[0], p[1], &idx, &wang);
         if (d < 126 && idx != last) {
-            last = idx; hitwall = 1;
+            last = idx;
+            if (a->nhit < 4) a->hits[a->nhit++] = idx;
             slide(m, &m->walls[idx].l, wang, a->angle, o, p, &tries, 0, 126);
         } else ok = 1;
     }
-    if (ok) { a->x = p[0]; a->y = p[1]; }
-    return hitwall || !ok;
+    if (ok)
+        for (int i = m->nactors; i-- > 0;) {                /* 0x40D29C: the other beasts (type 3) */
+            const mactor *b = &m->actors[i];
+            if (b == a || !b->alive || b->kind != A_BEAST) continue;
+            int d = octo(p[0], p[1], b->x, b->y);
+            if ((d < 0 ? -d : d) < a->radius + b->radius) {
+                p[0] = o[0]; p[1] = o[1];
+                a->state = 0; a->turn_left = (a->angle + 128) & 511;   /* a turn of that many units */
+                a->count = 50; a->wander = 1; a->next = 1;
+            }
+        }
+    a->hit = a->nhit != 0;
+    if (!ok) return;
+    a->x = p[0]; a->y = p[1];
+    const int *t = m->trail[a->trail_i];
+    int d = octo(a->x, a->y, t[0], t[1]);
+    if ((d < 0 ? -d : d) <= a->radius + 50) {
+        if (trail_lag(m, a->trail_i)) a->trail_i = (a->trail_i + 1) % TRAIL;
+        else wander_start(a);
+    }
 }
 
-static void beast_turn(mactor *a, int diff)                 /* 0x40D4D0: at most 7 a frame */
+static int beast_turn(mactor *a, int diff)                  /* 0x40D4D0: at most 7 a frame; returns the turn */
 {
     int s = diff < 0 ? -a->turnstep : a->turnstep;
     if ((s < 0 ? -s : s) > (diff < 0 ? -diff : diff)) s = diff;
     a->angle = (a->angle + s) & 511;
+    return s;
+}
+
+/* 0x40CD90: b turned to the nearer direction of a line at angle a (the original's 255s: a or about a + 257) */
+static int line_turn(int a, int b)
+{
+    int d = a - b, c = d;
+    if (d > 255) c = d - 255;
+    else if (d < -255) c = d + 255;
+    if ((c < 0 ? -c : c) <= 128) return c;
+    c = (c & 511) - 255;
+    if (d >= 0) return (int)((u32)c | 0x80000000u);
+    return c < 0 ? -c : c;
+}
+
+static int wrap(int a) { return a & 511; }
+
+static int in_list(int w, const int *list, int n)          /* 0x40DDE0 */
+{
+    for (int i = 0; i < n; i++) if (list[i] == w) return 1;
+    return 0;
+}
+
+/* 0x40D7A0: head for the end of the beast's wall nearer to p + the wall's length along angle a: the point
+ * 126 off it at a + or - 127 (towards b), kept on p's side of the wall; +0x70 = that angle */
+static void aim_past_end(cb_maze *m, mactor *a, int ang, int b, const int *p)
+{
+    const mline *l = &m->walls[a->wall].l;
+    int len = octo(l->x1, l->y1, l->x2, l->y2);
+    int qx = p[0] + ftol(mcos(m, ang) * len), qy = p[1] + ftol(msin(m, ang) * len);
+    int diff = angle_diff(ang, b);
+    int c = wrap((diff > 0 ? 127 : -127) + b + diff), opp = wrap(c + 256);
+    int ex, ey;
+    if (octo(qx, qy, l->x1, l->y1) < octo(qx, qy, l->x2, l->y2)) { ex = l->x1; ey = l->y1; }
+    else { ex = l->x2; ey = l->y2; }
+    a->tx = ex + ftol(mcos(m, c) * 126.0); a->ty = ey + ftol(msin(m, c) * 126.0);
+    a->turn_left = c;
+    int st = (l->y1 - a->ty) * l->dx + (a->tx - l->x1) * l->dy >= 0;
+    int sp = (l->y1 - p[1]) * l->dx + (p[0] - l->x1) * l->dy >= 0;
+    if (st != sp) {
+        a->tx = ex + ftol(mcos(m, opp) * 126.0); a->ty = ey + ftol(msin(m, opp) * 126.0);
+        a->turn_left = opp;
+    }
+}
+
+/* 0x40D9F0: take wall w, if within 189: run along it towards angle b */
+static void take_wall(cb_maze *m, mactor *a, int w, int b, const int *p)
+{
+    a->wall = w;
+    int d = line_dist(&m->walls[w].l, p[0], p[1]);
+    if ((d < 0 ? -d : d) > 189) return;
+    int ang = wrap(line_turn(m->walls[w].l.angle, b) + b);
+    aim_past_end(m, a, ang, b, p);
+    a->state = a->next = 2;
+}
+
+/* 0x40DD80: after hitting walls: the first one that isn't the current wall */
+static void new_wall(cb_maze *m, mactor *a)
+{
+    int b = wrap(a->angle + 10), w = a->hits[0];
+    for (int i = 0; i < a->nhit; i++)
+        if (a->hits[i] != a->wall) { w = a->hits[i]; break; }
+    a->wall = w;
+    int p[2] = { a->x, a->y };
+    if (w >= 0 && w < m->nwalls) take_wall(m, a, w, b, p);
+}
+
+/* 0x40DA80: the walls nearer than 126 to p, nearest last found first (out[0]); not the current wall */
+static int walls_near(const cb_maze *m, const mactor *a, const int *p, int *out, int max)
+{
+    int best = 0x4000, d = 0x4000, n = 0;
+    for (int i = 0; i < m->nwalls; i++) {
+        const mwall *w = &m->walls[i];
+        if (w->solid && !w->open) d = line_dist(&w->l, p[0], p[1]);
+        if (d < 0) d = -d;
+        if (d >= best) continue;
+        best = d;
+        if (d < 126 && a->wall != i) {
+            if (n < max) n++;
+            for (int k = n - 1; k > 0; k--) out[k] = out[k - 1];
+            out[0] = i;
+        }
+    }
+    return n;
+}
+
+/* 0x40DB40: take wall w, met k eighths of a turn round */
+static void next_wall(cb_maze *m, mactor *a, int w, int k, const int *p)
+{
+    a->wall = w;
+    int b = wrap(a->angle - k * 64);
+    int ang = wrap(b + line_turn(m->walls[w].l.angle, b));
+    aim_past_end(m, a, ang, b, p);
+}
+
+/* 0x40DBC0: at the end of a wall: look round the corner, an eighth of a turn at a time, for the next wall
+ * (state 4: go round on an arc of 131), or wander straight on (state 1) */
+static void round_corner(cb_maze *m, mactor *a)
+{
+    const mline *l = &m->walls[a->wall].l;
+    int dl = line_dist(l, a->x, a->y);
+    if (dl < 0) dl = -dl;
+    int ang = wrap(a->angle + line_turn(l->angle, a->angle) + 128);
+    a->arc = ang;
+    int ex, ey;
+    if (octo(a->x, a->y, l->x1, l->y1) < octo(a->x, a->y, l->x2, l->y2)) { ex = l->x1; ey = l->y1; }
+    else { ex = l->x2; ey = l->y2; }
+    for (int k = 0; k < 8; k++) {
+        ang = wrap(ang - 64);
+        int probe[2] = { ex + ftol(mcos(m, ang) * dl), ey + ftol(msin(m, ang) * dl) }, out[3];
+        if (walls_near(m, a, probe, out, 3) > 0) {
+            next_wall(m, a, out[0], k, probe);
+            a->cx = ex; a->cy = ey;
+            a->state = 4;
+            return;
+        }
+    }
+    a->state = 1;
+}
+
+/* 0x40D770: state 0, a turn of turn_left units, then state +0x60 */
+static void turn_queue(mactor *a)
+{
+    int left = a->turn_left;
+    left -= beast_turn(a, left);
+    a->turn_left = left;
+    if (!left && a->next != -1) a->state = a->next;
+}
+
+/* 0x40DE10: one frame of wandering: follow the walls round corners */
+static void wall_follow(cb_maze *m, mactor *a)
+{
+    switch (a->state) {
+    case 0:
+        turn_queue(a);
+        break;
+    case 1:                                                 /* straight on until a wall */
+        beast_move(m, a, a->speed);
+        if (a->hit) new_wall(m, a);
+        break;
+    case 2: {                                               /* along the wall to the point past its end */
+        a->hit = 0;
+        int diff = angle_diff(angle_to(a->x, a->y, a->tx, a->ty), a->angle);
+        int d = octo(a->tx, a->ty, a->x, a->y), v = a->speed;
+        if (v > (d < 0 ? -d : d)) v = d < 0 ? -d : d;
+        if (diff) beast_turn(a, diff);
+        else beast_move(m, a, v);
+        if (a->hit) {
+            int in = in_list(a->wall, a->hits, a->nhit);
+            if (!in || a->nhit > 1) { a->prev_wall = a->wall; new_wall(m, a); }
+        }
+        if (octo(a->tx, a->ty, a->x, a->y) <= 10) round_corner(m, a);
+        break;
+    }
+    case 3: {                                               /* creep up to 10 towards the point, then 2 */
+        int diff = angle_diff(angle_to(a->x, a->y, a->tx, a->ty), a->angle);
+        int d = octo(a->tx, a->ty, a->x, a->y);
+        if (d < 0) d = -d;
+        beast_move(m, a, d < 10 ? d : 10);
+        if (diff) beast_turn(a, diff);
+        else a->state = 2;
+        break;
+    }
+    case 4: {                                               /* round the corner on an arc */
+        int diff = angle_diff(a->turn_left, a->arc);
+        if ((diff < 0 ? -diff : diff) < 5) { a->state = 2; break; }
+        a->angle = wrap(a->angle - 5);
+        a->arc = wrap(a->arc - 5);
+        a->x = a->cx + ftol(mcos(m, a->arc) * 131.0);
+        a->y = a->cy + ftol(msin(m, a->arc) * 131.0);
+        break;
+    }
+    case 6: {                                               /* (nothing sets it) */
+        int k = a->t74 - (a->turn_left < 0 ? -a->turn_left : a->turn_left);
+        beast_move(m, a, k < 28 ? a->speed : k < 64 ? a->speed / 2 : 1);
+        turn_queue(a);
+        break;
+    }
+    default:
+        break;
+    }
 }
 
 /* 0x40D530 / 0x40D400: face trail point t, then walk to it (faster the further behind it is) */
@@ -440,31 +654,37 @@ static void beast_follow(cb_maze *m, mactor *a, const int *t)
     if (v > dp) v = dp;
     if (v > dt) v = dt;
     a->angle = (a->angle + diff) & 511;
-    if (v > 0) beast_move(m, a, v);
-    if (octo(a->x, a->y, t[0], t[1]) <= a->radius + 50) {  /* 0x40D140's end */
-        if (trail_lag(m, a->trail_i)) a->trail_i = (a->trail_i + 1) % TRAIL;    /* on to the next point */
-        else { a->wander = 1; a->count = 50; }              /* the trail's end: wander again (0x40D5C0) */
-    }
+    beast_move(m, a, v);                                    /* always, even v <= 0 (0x40D4BD) */
 }
 
-/* Wandering (0x40DE10's seven states follow the walls; ours: walk on, turn a quarter at a wall) and looking
- * for the trail (0x40D6D0; ours: the newest trail point it can see) */
+/* 0x40D6D0: the 10 newest trail points, newest first: the first one in sight is followed */
+static int find_trail(cb_maze *m, mactor *a)
+{
+    int i = m->trail_head;
+    for (int k = 0; k < 10; k++) {
+        const int *t = m->trail[i];
+        if (!blocked(m, a->x, a->y, t[0], t[1])) { a->trail_i = i; a->wander = 0; return 1; }
+        i = i > 0 ? (i - 1) % TRAIL : TRAIL - 1;
+    }
+    return 0;
+}
+
+/* 0x40E210's wandering half: every 50 frames, if the trail has moved on, look for it (found: follow it at
+ * once), else follow the walls.  The count: 0x40CDF0 calls 0x40D5C0 before it sets +0x78 = 50, so a new
+ * beast's count comes from memory never set (it may never look for the trail until it has once followed
+ * it); ours starts it at 50. */
 static void beast_wander(cb_maze *m, mactor *a)
 {
-    if (--a->count <= 0) {
-        a->count = 50;
+    if (--a->count == 0) {
         if (trail_lag(m, a->trail_i)) {
-            for (int k = 0; k < TRAIL && k < 200; k++) {
-                int i = (m->trail_head - k + TRAIL) % TRAIL;
-                const int *t = m->trail[i];
-                if (octo(a->x, a->y, t[0], t[1]) < 2048 && !blocked(m, a->x, a->y, t[0], t[1])) {
-                    a->trail_i = i; a->wander = 0;
-                    return;
-                }
-            }
+            a->count = 50;
+            if (find_trail(m, a)) { beast_follow(m, a, m->trail[a->trail_i]); return; }
+            wall_follow(m, a);
+            return;
         }
     }
-    if (beast_move(m, a, a->speed)) a->angle = (a->angle + ((mrand(m) & 1) ? 128 : -128)) & 511;
+    if (a->count == 0) a->count = 50;
+    wall_follow(m, a);
 }
 
 /* 0x40E2D0: one frame of the beast.  Returns 1 when it has caught the player. */
@@ -474,7 +694,7 @@ static int beast_step(cb_maze *m, mactor *a)
     else {
         int lag = trail_lag(m, a->trail_i) - 20;            /* 0x40E190: the further behind, the likelier */
         if (lag > 40) lag = 40;
-        if (lag >= (int)(mrand(m) % 100)) { a->wander = 1; a->count = 50; }
+        if (lag >= (int)(mrand(m) % 100)) { wander_start(a); a->wall = -1; }   /* 0x40E295 */
         else beast_follow(m, a, m->trail[a->trail_i]);
     }
     int d = octo(m->px, m->py, a->x, a->y);
@@ -662,7 +882,8 @@ static void add_actor(cb_maze *m, const mloc *o, int kind)
     } else {
         a->tex0 = find_tex(m, "E_S0_1");
         a->radius = a->tex0 >= 0 ? m->tex[a->tex0].h / 2 : 128;
-        a->wander = 1; a->count = 50; a->speed = 30; a->turnstep = 7;   /* 0x40CDF0, 0x40D5C0 */
+        a->wander = 1; a->state = 1; a->turn_left = -1; a->count = 50;   /* 0x40CDF0, 0x40D5C0 (count: see */
+        a->speed = 30; a->turnstep = 7; a->wall = -1;                      /* beast_wander) */
     }
 }
 
@@ -923,8 +1144,9 @@ void cb_maze_debug(const cb_maze *m, char *out, size_t n)  /* tests: where the b
     for (int i = 0; i < m->nactors && k + 1 < n; i++) {
         const mactor *a = &m->actors[i];
         if (a->kind != A_BEAST) continue;
-        int w = snprintf(out + k, n - k, "%s %d,%d a%d %s lag %d; ", a->name, a->x, a->y, a->angle,
-                         a->wander ? "wander" : "follow", trail_lag(m, a->trail_i));
+        int w = snprintf(out + k, n - k, "%s %d,%d a%d %s lag %d s%d w%d t%d,%d; ", a->name, a->x, a->y,
+                         a->angle, a->wander ? "wander" : "follow", trail_lag(m, a->trail_i), a->state, a->wall,
+                         a->tx, a->ty);
         if (w < 0) break;
         k += (size_t)w;
     }
