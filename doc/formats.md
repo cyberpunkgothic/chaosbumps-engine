@@ -871,7 +871,9 @@ the display; its 66 ms wait is a poll timeout, not the clock. The clock stops wh
 (0x41D3F7), but nothing waits for it. A video scene's loop (0x411A2C) ends there, the player is closed
 (0x41D350, no wait), and the goto (0x411C50) loads the next scene with the last frame still on screen,
 so any hold after a transition video is the next scene's load time (vk700.gsf is 2.1 MB); no timed hold was
-found (checked 11 December 2026 for vk710r1, after the user saw the ringless hand held in the original). The approved opening preview (15 fps) is right;
+found (checked 11 December 2026 for vk710r1, after the user saw the ringless hand held in the original;
+3-4 s there and after Lizzy's fire video). **Our fix:** the player holds a transition's last frame 2 s
+(`TRANSITION_HOLD_MS`, cb_vm.c; not when skipped, Space ends it). hlvm stops at the video's end as before. The approved opening preview (15 fps) is right;
 `hlvm` uses 1000/15 ms for 66.
 
 **dc850r1 frame 777** (0-based; Indeo frame number 0xC9 of the clip at frames 576-1193, played by the
