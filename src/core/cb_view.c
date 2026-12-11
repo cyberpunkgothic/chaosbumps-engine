@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 #include "cb_view.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -88,7 +89,62 @@ static void text(blitter *B, const cb_obj *o, int x, int y)
     }
 }
 
-static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, int dy, int bg, u8 *out8,
+/* --- the rope (type 0E's draw, 0x40CB00): GDI on the screen surface, clipped to the rope's box (CreateRectRgn),
+ * origin at its left/top; a solid pen 2 wide, RGB(200, 200, 200), which on the 8-bit surface is the nearest
+ * palette colour.  PolyBezier from the hand: (hx, hy), (hx, m), (ax, m), (ax, 0) with m = hy + (cur - hy -
+ * |hx - ax|) / 2, then MoveTo (ax, 0), LineTo the end.  The 2-wide pen is drawn as 2 x 2 dots on each step
+ * (close to GDI's; not compared pixel for pixel). */
+typedef struct rope_pen { u32 *out; u32 c; int l, t, r, b; } rope_pen;
+
+static void rope_dot(rope_pen *P, int x, int y)
+{
+    for (int j = -1; j <= 0; j++)
+        for (int i = -1; i <= 0; i++) {
+            int sx = x + i, sy = y + j;
+            if (sx >= P->l && sx < P->r && sy >= P->t && sy < P->b) P->out[(size_t)sy * CB_SCREEN_W + sx] = P->c;
+        }
+}
+
+static void rope_line(rope_pen *P, int x0, int y0, int x1, int y1)
+{
+    int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy;
+    for (;;) {
+        rope_dot(P, x0, y0);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * e;
+        if (e2 >= dy) { e += dy; x0 += sx; }
+        if (e2 <= dx) { e += dx; y0 += sy; }
+    }
+}
+
+static void rope(u32 *out, const u32 *pal, const cb_obj *o, int x, int y)
+{
+    u32 c = 0;
+    int best = -1;
+    for (int k = 0; k < 256; k++) {
+        int r = (int)(pal[k] >> 16 & 255) - 200, g = (int)(pal[k] >> 8 & 255) - 200, b = (int)(pal[k] & 255) - 200;
+        int d = r * r + g * g + b * b;
+        if (best < 0 || d < best) { best = d; c = pal[k]; }
+    }
+    rope_pen P = {out, c, x < 0 ? 0 : x, y < 0 ? 0 : y, x + o->bw, y + o->bh};
+    if (P.r > CB_SCREEN_W) P.r = CB_SCREEN_W;
+    if (P.b > CB_SCREEN_H) P.b = CB_SCREEN_H;
+    int hx = o->rope_hx, hy = o->rope_hy, ax = o->rope_ax;
+    int m = hy + (o->rope_cur - hy - abs(hx - ax)) / 2;
+    double px[4] = {hx, hx, ax, ax}, py[4] = {hy, m, m, 0};
+    int steps = 64, lx = hx, ly = hy;
+    for (int i = 1; i <= steps; i++) {
+        double t = (double)i / steps, u = 1 - t;
+        double bx = u * u * u * px[0] + 3 * u * u * t * px[1] + 3 * u * t * t * px[2] + t * t * t * px[3];
+        double by = u * u * u * py[0] + 3 * u * u * t * py[1] + 3 * u * t * t * py[2] + t * t * t * py[3];
+        int nx = (int)floor(bx + 0.5), ny = (int)floor(by + 0.5);
+        rope_line(&P, x + lx, y + ly, x + nx, y + ny);
+        lx = nx; ly = ny;
+    }
+    rope_line(&P, x + ax, y, x + o->rope_tx, y + o->rope_ty);
+}
+
+static void view(const cb_obj *sc,cb_obj *const *objs, u32 nobjs, int scroll, int dy, int bg, u8 *out8,
                  u32 *out32, const u32 *pal, int (*hidden)(void *ctx, u32 name),
                  void (*custom)(void *ctx, const cb_obj *o), void *ctx)
 {
@@ -141,6 +197,11 @@ static void view(const cb_obj *sc, cb_obj *const *objs, u32 nobjs, int scroll, i
             int x = o->x + o->rect.l, y = o->y + o->rect.t;
             if (!(o->flags & 1)) x -= scroll;
             text(&B, o, x, y);
+            continue;
+        }
+        if (o->type == CB_T_BASE_E) {
+            /* run time only: the static views (out8) have no rope state; the box less the scroll (0x41A410) */
+            if (out32) rope(out32, pal, o, (o->flags & 1) ? o->x : o->x - scroll, o->y + dy);
             continue;
         }
         if (!cb_current_picture(o, &rc, &data))

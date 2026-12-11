@@ -179,6 +179,50 @@ def init_object(o):
             start_seq(o, 0)
     elif o['type'] in (3, 5):
         o['cur'] = 0
+    elif o['type'] == 0x0E:                 # the rope's constructor (0x40C860)
+        o['rope'] = {'len': 348, 'cur': 0, 'slack': 0, 'hx': 320, 'hy': 240, 'ax': 320, 'tx': 320, 'ty': 140}
+
+
+def rope_sqrt(v):
+    """fsqrt then _ftol (0x436790: fistp to 64 bits, low half): truncated; a negative gives NaN -> 0."""
+    return 0 if v < 0 else int(math.sqrt(v))
+
+
+def cdiv2(a):
+    return -((-a) // 2) if a < 0 else a // 2
+
+
+def rope_tick(o):
+    """The rope's 66 ms tick (vfunc +0x28, 0x40C9E0); see cb_vm.c rope_tick."""
+    r = o['rope']
+    hx, hy, ax = r['hx'], r['hy'], r['ax']
+    d = rope_sqrt((hx - ax) ** 2 + hy * hy)
+    r['cur'] -= 10
+    if r['cur'] <= d:
+        r['cur'] = d
+    slack = r['slack'] = r['len'] - r['cur']
+    if ax - 40 > hx and ax > 86:
+        r['ax'] = ax - 5
+    elif ax + 40 < hx and ax < 554:
+        r['ax'] = ax + 5
+    if slack < 0:
+        old = r['ax']
+        e = rope_sqrt(r['len'] ** 2 - hy * hy)
+        r['ax'] = hx + e if hx < old else hx - e
+        r['tx'] += cdiv2(r['ax'] - old)
+        r['cur'] = r['len']; r['slack'] = 0
+    ax = r['ax']
+    s2 = r['slack'] ** 2
+    while True:
+        tx = r['tx']
+        if tx - 5 > ax:
+            r['tx'] = tx - 2
+        elif tx + 5 < ax:
+            r['tx'] = tx + 2
+        dx = ax - r['tx']
+        r['ty'] = rope_sqrt(s2 - dx * dx)
+        if r['ty'] + 5 >= abs(dx):
+            break
 
 
 def start_seq(o, i):
@@ -533,6 +577,9 @@ class VM:
                 continue
             if self.hit(o, x, y, scrolled=lst is self.scene):
                 found = o
+                if o['type'] == 0x0E:       # the rope's hit test (0x40C970) keeps the point as its hand
+                    o['rope']['hx'] = x - (self.screen_x(o) if lst is self.scene else o['x'])
+                    o['rope']['hy'] = y - o['y']
         return found
 
     def click_at(self, x, y):
@@ -1515,7 +1562,12 @@ class VM:
                     self.say('pointer moved to', self.pointer)
             elif sub == 3 and len(a) > 1:          # 0x40C7E0: game +0x5C
                 self.f5c = a[1]
-            else:                                  # 1: a shell request (game +4..+0xC); 4: ms210's game
+            elif sub == 4 and len(a) > 2:          # 0x40CD00 (ms210): a2 hangs from rope a1's end (0x41A310)
+                r = sc.find(a[1] & 0xFFFFFFFF)
+                m = sc.find(a[2] & 0xFFFFFFFF) if r and r['type'] == 0x0E else None
+                if m:
+                    self.place(m, r['rope']['tx'] + (0 if m['flags'] & 1 else sc.scroll), r['rope']['ty'], 1)
+            else:                                  # 1: a shell request (game +4..+0xC)
                 self.say('scene op', a)
                 raise Stop(('scene', a))
         elif op == 0x1F:
@@ -1636,6 +1688,9 @@ def tick(vm, o):
     if o['type'] == 6:                          # random trigger: post the name when rand() % (15n + 1) == 1
         if o['f2e'] & 0x20 and vm.rand() % (s32(o.get('f2c', 0)) * 15 + 1) == 1:
             vm.post(o['f24'], 'random'); o['f2e'] |= 0x10
+        return
+    if o['type'] == 0x0E:
+        rope_tick(o)
         return
     if o['type'] != 2 or not o['frames']:
         return

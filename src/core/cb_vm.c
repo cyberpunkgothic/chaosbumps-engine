@@ -566,11 +566,54 @@ static void init_object(cb_obj *o)
         if (o->na) start_seq(o, 0);
     } else if (o->type == CB_T_PLACED || o->type == CB_T_FRAMES) {
         o->cur = 0;
+    } else if (o->type == CB_T_BASE_E) {       /* the rope's constructor (0x40C860) */
+        o->rope_len = 348; o->rope_cur = 0; o->rope_slack = 0;
+        o->rope_hx = 320; o->rope_hy = 240; o->rope_ax = 320; o->rope_tx = 320; o->rope_ty = 140;
+    }
+}
+
+/* fsqrt then _ftol (0x436790: fistp to 64 bits, low half): truncated; a negative gives NaN -> 0 */
+static s32 rope_sqrt(s64 v)
+{
+    return v < 0 ? 0 : (s32)sqrt((double)v);
+}
+
+/* The rope's 66 ms tick (vfunc +0x28, 0x40C9E0).  The part from the hand to the pulley takes up its length at
+ * once but gives it back only 10 a tick; the pulley follows the hand 5 a tick between x 86 and 554, and a taut
+ * rope drags it (the end swings half as far); the end drifts 2 at a time to below the pulley until it hangs
+ * within reach of the slack. */
+static void rope_tick(cb_obj *o)
+{
+    s32 hx = o->rope_hx, hy = o->rope_hy, ax = o->rope_ax;
+    s32 d = rope_sqrt((s64)(hx - ax) * (hx - ax) + (s64)hy * hy);
+    o->rope_cur -= 10;
+    if (o->rope_cur <= d) o->rope_cur = d;
+    s32 slack = o->rope_len - o->rope_cur;
+    o->rope_slack = slack;
+    if (ax - 40 > hx && ax > 86) o->rope_ax = ax - 5;
+    else if (ax + 40 < hx && ax < 554) o->rope_ax = ax + 5;
+    if (slack < 0) {
+        s32 old = o->rope_ax, e = rope_sqrt((s64)o->rope_len * o->rope_len - (s64)hy * hy);
+        o->rope_ax = hx < old ? hx + e : hx - e;
+        o->rope_tx += (o->rope_ax - old) / 2;
+        o->rope_cur = o->rope_len;
+        o->rope_slack = 0;
+    }
+    ax = o->rope_ax;
+    s64 s2 = (s64)o->rope_slack * o->rope_slack;
+    for (;;) {
+        s32 tx = o->rope_tx;
+        if (tx - 5 > ax) o->rope_tx = tx - 2;
+        else if (tx + 5 < ax) o->rope_tx = tx + 2;
+        s32 dx = ax - o->rope_tx;
+        o->rope_ty = rope_sqrt(s2 - (s64)dx * dx);
+        if (o->rope_ty + 5 >= (dx < 0 ? -dx : dx)) break;
     }
 }
 
 static void tick(cb_vm *vm, cb_obj *o)
 {
+    if (o->type == CB_T_BASE_E) { rope_tick(o); return; }
     if (o->type == CB_T_TRIGGER) {
         if ((o->f2e & 0x20) && msrand(vm) % ((s32)o->f2c * 15 + 1) == 1) {
             post(vm, o->name); o->f2e |= 0x10;
@@ -1481,7 +1524,13 @@ static cb_obj *hit_scene(cb_vm *vm, int x, int y, cb_scene *lst)
     for (int i = 0; i < lst->objs.n; i++) {
         cb_obj *o = lst->objs.v[i];
         if (o == vm->held || (o->flags & 0x4002) || (edge && !(o->flags & 0x1000))) continue;
-        if (hit(vm, o, x, y, lst == vm->scene)) found = o;
+        if (hit(vm, o, x, y, lst == vm->scene)) {
+            found = o;
+            if (o->type == CB_T_BASE_E) {       /* the rope's hit test (0x40C970) keeps the point as its hand */
+                o->rope_hx = x - (lst == vm->scene ? screen_x(vm, o) : o->x);
+                o->rope_hy = y - o->y;
+            }
+        }
     }
     return found;
 }
@@ -2387,6 +2436,12 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
             }
         } else if (is3 && n > 1) {
             vm->f5c = a[1];
+        } else if (has_sub && !sub.s && sub.i == 4 && n > 2) {
+            /* 0x40CD00 (ms210, every pass): a2 hangs from rope a1's end: 0x41A310 = x plus the scroll unless
+             * screen-fixed, centred on x, top at y (+ the list's y offset, 0 here as for moveto) */
+            cb_obj *r = find(sc, (u32)(u64)as_int(vm, a[1]));
+            cb_obj *m = r && r->type == CB_T_BASE_E ? find(sc, (u32)(u64)as_int(vm, a[2])) : NULL;
+            if (m) place(vm, m, r->rope_tx + ((m->flags & 1) ? 0 : sc->scroll), r->rope_ty, 1);
         } else if (vm->nmenu && has_sub && !sub.s && sub.i == 1 && n > 1) {
             /* 0x40C760: a shell request; +4 = a1 (#1A82A38A counts as 2), +8 = a2 */
             vm->req = S32(as_int(vm, a[1]));

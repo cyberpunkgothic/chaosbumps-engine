@@ -77,7 +77,7 @@ start-up; vtable slot 1 is the class's load routine, slot 2 returns the type.
 | 0B | 41EF40 | 43F750 | 41F100 | 45 | link table: u32 pairs (a, b), a uses b's data (see Sounds at run time) |
 | 0C | 41E930 | 43F6F8 | 41EAE0 | 28 | text (op27 sprintf target) + font child |
 | 0D | 412790 | 43F528 | 41A4B0 | 1 | base only |
-| 0E | 40C860 | 43F528 | 41A4B0 | 1 | base only |
+| 0E | 40C860 | 43F528 | 41A4B0 | 1 | base only: ms210's fishing rope (run-time class vtable 0x43F2F8; "The rope", under op 1E) |
 | 11 | 4030E0 | 43F070 | 4033E0 | 1027 | hot spot: base + polygon (in scenes and in video object blocks) |
 | 15 | 409C40 | 43F218 | 409E20 | 257 | script |
 | 16 | 40BAB0 | 43F2E8 | 40BE60 | 0 | variable table (sizes only) |
@@ -259,9 +259,41 @@ as used by `gsf.py dis`:
 - 2 (0x40C7A0): move the mouse (SetCursorPos(a1, a2)) and put the held object's left/top there (wr100).
 - 3 (0x40C7E0): game +0x5C = a1 (dc850, wrstart; install sets it to 1 after a video scene). While it is set,
   Space cannot skip a video (key handler 0x410F5E).
-- 4 (0x40CD00): ms210's magnet-fishing game, `4, #488F979A, #6A171018` (not decoded).
-- `hlvm` models 0, 2 and 3 (so dc850 and wrstart now go on into their video scenes, and the riddle wall
-  plays its video); 1 and 4 end the run as `('scene', args)`.
+- 4 (0x40CD00): ms210's magnet fishing, `4, #488F979A, #6A171018` on every ONFRAME: if a1 is a type 0E
+  **rope** (below), a2 (the magnet) is put at the rope's end with 0x41A310(scroll, end x, list +0x4C + end
+  y, 1): x plus the scroll unless flag 1, centred on x, top at y. The script then moves it 15 lower. See
+  "The rope" below.
+- `hlvm` models 0, 2, 3 and 4 (so dc850 and wrstart now go on into their video scenes, the riddle wall
+  plays its video, and ms210's fishing runs); 1 ends the run as `('scene', args)` (outside a menu).
+
+**The rope** (type 0E, ms210's `#488F979A`; decoded 11 December 2026; class 0x40C860, vtable 0x43F2F8, 0x58
+bytes). Only the base part is read (flag 0x80 added). Its own coordinates are relative to its box's left/top
+(ms210: (0, 63), 640 x 348). Constructor: length +0x2C = 348, +0x30 (the part from the hand to the pulley)
+= 0, hand (+0x3C, +0x40) = (320, 240), pulley x +0x44 = 320 (y +0x48 = 0, the box's top), end (+0x4C,
++0x50) = (320, 140). Its setrect (vfunc +0x20) does nothing, so the script's `setrect` leaves it alone.
+- *Hit test* (+0x2C, 0x40C970): unless hidden, the box (position + rect, PtInRect); on a hit the point, less
+  the box's left/top (0x41A410 with 0), becomes the hand. The scene sweep (0x4051D0) asks every object
+  front to back and keeps the last hit, so each hover pass (and each click) moves the hand.
+- *Tick* (+0x28, 0x40C9E0, every 66 ms, hidden or not): d = trunc(sqrt((hx - ax)^2 + hy^2)); +0x30 =
+  max(+0x30 - 10, d); slack = 348 - +0x30. The pulley follows the hand: ax - 40 > hx and ax > 86: ax -= 5;
+  else ax + 40 < hx and ax < 554: ax += 5. If slack < 0 (taut): ax = hx +- trunc(sqrt(348^2 - hy^2)) (on the
+  side it was), the end's x moves by half that change (C division), +0x30 = 348, slack = 0. Then the end
+  steps 2 towards ax while more than 5 away, its y = trunc(sqrt(slack^2 - (ax - ex)^2)), repeating until
+  ey + 5 >= |ax - ex|. A negative square root is NaN, which `_ftol` (0x436790, fistp to 64 bits) turns into
+  0 in the low half, so the loop always ends. So the line pays out 10 a tick (the magnet sinks) but is
+  taken up at once when the hand moves away.
+- *Draw* (+0x30, 0x40CB00; its +0x24 does nothing), in list order: GDI on the surface's DC, clip region =
+  the box, window origin at the box's left/top; a solid pen 2 wide, RGB(200, 200, 200) (on the 8-bit
+  surface, the nearest palette colour); PolyBezier (hx, hy), (hx, m), (ax, m), (ax, 0) with m = hy + (+0x30
+  - hy - |hx - ax|) / 2; MoveToEx (ax, 0), LineTo the end.
+- ms210's script: MAGNETSTRING used on the pool (`#7513434F`) shows the rope and the magnet; on ONFRAME, op
+  4 hangs the magnet, and while the KEY (`#4B4559`, shown when the overlay posts `#019394B0`) is not caught,
+  the magnet's and the key's rectangles overlapping catches it ($80000000, the magnet's "stop" animation);
+  once caught the key follows the magnet (+40, +50) and the magnet's top above y 70 wins: MAGNETSTRING back
+  in the purse, `#764BAEC7` (the key) taken in hand, rope, magnet and KEY hidden, sound `#320C0FFA`.
+- `cb_vm` / `hlvm` model the hit, tick and op 4 identically (logs match, including the moment of the catch,
+  on 15 test runs); the player draws the curve (`cb_view.c`, 64 straight steps, the 2-wide pen as 2 x 2 dots;
+  not compared pixel for pixel with the original). The static views (`cbtool view`, `gsf.py`) leave it out.
 - The string forms in keep.gsf and at the end of wv130 are never reached: they only list files (videos,
   maze data, sounds) so that the makers' tools ship them.
 
@@ -642,9 +674,9 @@ objects' sounds and soundtracks stop at that moment (assumed: gb.exe's DirectSou
 their objects, not yet checked in the disassembly; `hlvm.py` keeps them, but in a single-scene run nothing is let go, so the diffs are unaffected); the file is
 freed at the next load. Videos nothing refers to, and sound buffers (stream files, what the rings played),
 are freed once no sound segment still plays from them; a player calls `cb_vm_mixed` as it mixes so that
-played segments can go. The player is told before a video is freed (it drops the decoder). Until the shell is written, a shell
-request asked again with no time passing (ms210 asks for its mini-game, `scene op [4, ...]`, every frame)
-halts the player and ends a `cbtool run --follow`, instead of looping at 0 ms.
+played segments can go. The player is told before a video is freed (it drops the decoder). A shell request
+outside a menu, asked again with no time passing, halts the player and ends a `cbtool run --follow`
+instead of looping at 0 ms (ms210's `scene op [4, ...]` used to, until the fishing was written).
 
 Screen size globals (static start-up 0x40EDE0, never written again): 0x444AC4/0x444AC8 = 640 x 480 (screen,
 used by triggers and overlay clipping), 0x444ACC/0x444AD0 = 640 x 348 (scene view).
