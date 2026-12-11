@@ -518,6 +518,9 @@ static int maze_cmd(int argc, char **argv)
         }
     }
     int st = CB_MAZE_PLAYING, f = 0;
+    const char *dbg_env = getenv("CB_MAZE_DEBUG");        /* the beasts every N frames (1 = every 30) */
+    int dbg_every = dbg_env ? atoi(dbg_env) : 0;
+    if (dbg_env && dbg_every <= 1) dbg_every = 30;
     for (const char *k = keys; *k && st == CB_MAZE_PLAYING; k++, f++) {
         cb_maze_input in = { 320, 240, 0 };
         switch (*k) {
@@ -532,7 +535,7 @@ static int maze_cmd(int argc, char **argv)
         cb_maze_sfx s[8];
         int ns = 0;
         st = cb_maze_step(m, &in, s, &ns);
-        if (getenv("CB_MAZE_DEBUG") && (f % 30 == 0 || !k[1])) { char dbg[1024]; cb_maze_debug(m, dbg, sizeof dbg); printf("frame %d: %s\n", f, dbg); }
+        if (dbg_every && (f % dbg_every == 0 || !k[1])) { char dbg[1024]; cb_maze_debug(m, dbg, sizeof dbg); printf("frame %d: %s\n", f, dbg); }
         for (int i = 0; i < ns; i++)
             printf("frame %d: %s %d\n", f, s[i].sound < CB_MS_COUNT ? cb_maze_sound_names[s[i].sound] : "music stop", s[i].volume);
     }

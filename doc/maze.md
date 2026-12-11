@@ -192,7 +192,12 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   (closer than their radii together) stays put, turns +0x70 = (angle + 128) & 511 units and wanders on
   in state 1. After every move: within radius + 50 of trail point +0x58, the next point, or at the head,
   wandering afresh (0x40D5C0: state 1). Two beasts that end up overlapping (an arc places a beast without
-  that test) stay parked, turning, since every move bumps the other. Following: each frame a
+  that test) stay parked, turning, since every move bumps the other. Seen in maze 4 (map:
+  `build/preview/maze4_beasts_map.png`, 3000 frames, 11 December 2026): BADGUY_01 and 03 parked from
+  frame 310; state 4's arcs (always the same way round, no wall test) took BADGUY_02 through the corner
+  of walls 9 and 10 four times and BADGUY_00 through wall 53 once; and a gap in the level data (no wall
+  at x 5120, y 2048-2304) let BADGUY_00 out of the maze and round its outside. Checked against gb.exe
+  line by line; not yet seen in the original itself. Following: each frame a
   chance of giving up, `rand() % 100 <= min(lag - 20, 40)` (0x40E190), else 0x40D530: turn (0x40D4D0, 7
   a frame, never past the target) until within 10 of the point's direction, then move (0x40D400): speed
   30, or `lag / 30 * 30` when more than 30 behind, but no closer than its radius to the point and radius +
