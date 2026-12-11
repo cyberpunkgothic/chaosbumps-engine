@@ -950,6 +950,8 @@ class VM:
             for o in list(self.scene.objs):
                 tick(self, o)
         for o in list(self.scene.objs):        # draw pass (0x4048E0 -> vfunc 0x24 of each object)
+            if o['type'] in (1, 2, 3, 4, 5, 0x0C):
+                self.wrap_x(o)
             if o['type'] == 6:
                 self.view_trigger(o)
             elif o['type'] == 4:
@@ -962,6 +964,25 @@ class VM:
         self.t += self.frame_ms if dt is None else dt
         if self.on_frame:
             self.on_frame(self)
+
+    def wrap_x(self, o):
+        """0x4014F0 (vfunc 0x24 of types 1, 2, 5, 0C; types 3 and 4 call it first), every pass: in a wrapping
+        scene the object's x stays on the circle: x + box width < 0 -> + the wrap width, >= it -> - it (no flag
+        test).  So a sprite walking round vk700's room comes back into getrect's 0 .. 3000 (the mummy's pillar
+        test, x 1600 - 1700).  Parallax and curve offsets (+0x40 / +0x44) are ours at draw time, not in x."""
+        sc = self.scene
+        ww = sc.range if sc.wrap else 0
+        if not ww:
+            return
+        w = gsf.pos(o)[2]
+        x = o['x']
+        if x + w < 0:
+            x += ww
+        if x + w >= ww:
+            x -= ww
+        if x != o['x']:
+            o['x'] = x
+            sync_pos(o)
 
     def edge_scroll(self):
         """0x4111F0, after each pass: the pointer near a side edge scrolls the panorama, 16 / 8 / 4 px scaled by

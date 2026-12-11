@@ -151,7 +151,13 @@ and never scrolled the 10 wide flat pictures (the credits, which wrap). Without 
 wv500, wv600, vv500, dc850. An object's wrap width +0x2A is +0x30 if the picture wraps, else 0 (0x405300).
 Sprites (0x4014F0): screen rect = position + frame rect - scroll (unless flag 1), wrapped: when the right edge
 is off the left of the screen and left + wrap width < 640, on by the wrap width (0x41A410; never the other
-way). The stamp (op 0E, 0x4021D0) paints at scroll 0 and again one wrap width on when it starts left of 640,
+way). Every pass (0x4048E0, called from the loop at 0x4114A5) also runs vfunc +0x24 on each object (0x4014F0 for
+types 1, 2, 5 and 0C; types 3 and 4 reach it through 0x40AD80 and 0x409080), which keeps x on the circle in a
+wrapping scene: if x + box width < 0, x += wrap width; if x + box width >= wrap width, x -= wrap width. So a
+sprite walked off one end of the panorama comes back at the other, and getrect (op 2B, 0x4106F3 -> 0x41A410 at
+scroll 0) sees the normalised x. vk700's mummy fight needs it: the mummy starts at x -1568 and backs away 3 a
+step; only after the wrap (x 1432) can his rect reach the pillar test (1600-1700). Until 11 December 2026 both
+VMs left x alone and he backed round the room for ever. The stamp (op 0E, 0x4021D0) paints at scroll 0 and again one wrap width on when it starts left of 640,
 so the repeated end matches; if `+0x48 != 0` the object is a parallax layer, shifted by `((l + r - 640) / 2) / f48`; if flag 0x20 it
 follows the curve: column `((r - l) / 2 + l) >> 3`, `e = bottom if bottom > 240 else top`, y += `(e - k) * 480 /
 (2 * (240 - k)) - e` (C division throughout). Checked against DOSBox-X in `wv100` at scroll 1256: outer
@@ -244,7 +250,7 @@ as used by `gsf.py dis`:
 | 27 | sprintf | variadic: text object a0, format a1, values a2...; wvsprintfA into it (object types 0x0C / 0x19), e.g. `"%i OF", tokens` |
 | 28 / 29 | setflags / clrflags | obj flags \|= a1 / &= ~a1 |
 | 2A | setrect | obj->vfunc[0x20](a1, a2, a3, a4): clip rectangle, flag 0x40 (0x4016C0) |
-| 2B | getrect | (obj or held) rectangle in panorama coordinates -> vars a1..a4 |
+| 2B | getrect | (obj or held) rectangle in panorama coordinates -> vars a1..a4 (0x4106F3; x already kept on the circle each pass, see the wrap under the panorama notes) |
 | 2C | play | a0 = 0 and a video is open: video resume/pause (a1); else obj->vfunc[0x3C] / [0x40] (type 4: pause / resume; sounds: see Sounds at run time - pausing a type 18 sound ends it) |
 
 **Op 1E** sub-functions (a0; the rest are a1...):

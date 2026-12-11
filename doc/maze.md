@@ -326,3 +326,14 @@ the user: a Plaza maze gate that sits slightly out of line with its walls is the
   frames; the mummy walks 60 a frame, catches at frame 54, then every 30 frames, with `mazehowl4`; walking
   into `EXIT_19_25` gives exit 19, won. Mazes 3, 4 and 7, 3000 frames: the beasts' traces identical to
   before.
+- **After it: the fight in VK700** (a scene script, not the maze engine). The mummy `#554D4DA6` walks round
+  the wrapping room (range 3000); clicking him (BACKGROUND `#12A0D7D7`) with the torch plays the back-away
+  sequence (dx -3 a step), and if his getrect x is in 1600-1700 (the broken pillar) the pillar sequence and
+  the roof fall follow. He starts at x -1568, so he only reaches the pillar's x after the per-pass wrap
+  (0x4014F0, see formats.md) puts him at 1432. Our VMs had no such wrap until 11 December 2026, and he backed
+  round the circle for ever (user play-test). Fixed in both (`wrap_x` in cb_vm.c and hlvm.py); the Python
+  run of the fight then plays the pillar and counts the hits 1, 2.
+- Reference saves for the original (`MazeReference.bat`, built by `.tmp/mummysave/make.py` from MAZE TEST):
+  slot 3 "MUMMY MAZE" (vk600 at 1179, the maze open: the hot spot is the lower half of the dark doorway left
+  of the sarcophagus) and slot 4 "MUMMY FIGHT" (vk700 at 2536), 30 tokens each. They replaced slot 3's old
+  "RIDDLE TEST".

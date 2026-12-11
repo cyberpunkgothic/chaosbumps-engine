@@ -1479,6 +1479,21 @@ static int screen_x(cb_vm *vm, const cb_obj *o)
     return x;
 }
 
+/* 0x4014F0 (vfunc 0x24 of types 1, 2, 5, 0C; types 3 and 4 call it first), every pass: in a wrapping scene the
+ * object's x stays on the circle: x + box width < 0 -> + the wrap width, >= it -> - it (no flag test).  So a
+ * sprite walking round vk700's room comes back into getrect's 0 .. 3000 (the mummy's pillar test, x 1600 -
+ * 1700).  Parallax and curve offsets (+0x40 / +0x44) are ours at draw time, not in x. */
+static void wrap_x(cb_vm *vm, cb_obj *o)
+{
+    cb_scene *sc = vm->scene;
+    int ww = sc->wrap ? sc->range : 0;
+    if (!ww) return;
+    int x = o->x;
+    if (x + o->bw < 0) x += ww;
+    if (x + o->bw >= ww) x -= ww;
+    if (x != o->x) { o->x = x; sync_pos(vm, o); }
+}
+
 static int point_in_poly(const u32 *pts, u32 n, s64 px, s64 py)
 {
     int inside = 0;
@@ -1982,6 +1997,9 @@ static void frame(cb_vm *vm, int has_dt, double dt)
     memcpy(snap, vm->scene->objs.v, n * sizeof *snap);
     for (int i = 0; i < n; i++) {
         cb_obj *o = snap[i];
+        if (o->type == CB_T_IMAGE || o->type == CB_T_ANIM || o->type == CB_T_PLACED || o->type == CB_T_OVERLAY ||
+            o->type == CB_T_FRAMES || o->type == CB_T_TEXT)
+            wrap_x(vm, o);
         if (o->type == CB_T_TRIGGER) view_trigger(vm, o);
         else if (o->type == CB_T_OVERLAY) overlay_pass(vm, o);
         else if (o->type == CB_T_SOUND || o->type == CB_T_STREAM) sound_pass(vm, o);
