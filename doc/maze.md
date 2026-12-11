@@ -67,8 +67,107 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   (0x423C3B-0x42414B), CMerlinTexture (0x42688A). A sine table at about 0x442E80.
 - 0x422150: a typed cheat, "fizbin" (0x442D68), checked letter by letter (0x421F70 = key down?).
 
+## Units and maths
+
+- 256 world units = one grid square; angles are 0-511 (`& 0x1ff`, 512 = a full turn). Positions are ints.
+- Trig: a 512-entry table at 0x487BA8, 64 bytes per angle, built at 0x42CA80; its first dword is
+  sin(angle) as 16.16 fixed point (u16 fraction, s16 whole; 0x42C820 turns it into a double). cos(a) is
+  read as sin(a + 128). 0x42C8A0 multiplies a 16.16 by an s16 (32-bit product, keep the high s16 =
+  arithmetic >> 16).
+- Distance (0x426950 and the point case of 0x42D2D0) is the octagon approximation: with dx = |dx|,
+  dy = |dy|, `dx + dy - min(dx, dy) / 2` (the halving is `sar`).
+- A *line* (wall, 0x42CFD0 after reading): p1 (+0xC, +0x10), p2 (+0x14, +0x18), flags +0x1C (2: x differs,
+  4: y differs, 1: a point), bounds +0x20-+0x2C, d = p2 - p1 (+0x30, +0x34), |d|^2 (+0x38), angle +0x3C
+  (0-511, from d). Signed distance of p to it (0x42D2D0): t = (p - p1) . d; t < 0: octagon distance to p1;
+  t > |d|^2: to p2; else cross / trunc(sqrt(|d|^2)) as s16, where cross = (px - x1) dy + (y1 - py) dx;
+  the end-point cases take cross's sign.
+
+## The game loop (0x422730) and the step (0x4087E0)
+
+- 15 frames a second: each frame a cheat check, the step, the 3D render (0x408A30: camera 0x4281E0 with
+  the player's position, eye height and angle; renderer 0x42A580), a 10 x 10 box at (10, 10) (0x4089E0:
+  filled 0xFF when engine +0x4034 is set; a debug light?), flip, PeekMessage, then sleep out the 67 ms.
+- Step: the player's vfunc +0x10 (below) returns -1 (quit), 0, or 1 (left by an exit; player +0x58 = the
+  exit's number). Then (if not done) every actor's vfunc +0x10 in turn (list at +0x406C, count +0x4070); a
+  2 from one (the beast caught you) ends the maze lost unless +0x4034 (the cheat) is on. Then all
+  animations tick (0x421EC0 on +0x4090's list).
+- The mummy maze starts with the player turning in place (`0x421770(-8)` a frame) until facing 380-388.
+
+## Camera (0x427EB0 object, 0xA0 bytes; setup 0x427FA0, 0x428B10, 0x428220)
+
+- 3D view 640 x 348 at screen rows 66-414 (per-column clip tables), horizontal field of view 60 degrees
+  (half angle 0x43F8A0 = pi / 6). Camera mode 3 = textured walls, floors and ceilings (0x428370 picks the
+  span routines).
+- 0x428B10(0x80, 0x3C): per column i of n = 640, `trunc((2 - cos((i - n/2) * 60 / n degrees)) * H * 0x80
+  / 128)`, H = view height (camera +0x80). 0x428220: 2025 entries, `|(i - 1024) * 2 * (n / 2)| / cos(30)`.
+
+## The player (vtable 0x43F780; step 0x421910, move 0x421550)
+
+- Keys (0x421F70 = key down): Esc or End quits (step returns -1).
+- Mouse: GetCursorPos against (320, 240). Turn = dx^2 / 9800 when |dx| >= 30, signed like dx. Speed = 75
+  when |dy| > 200, dy^2 / 533 when |dy| >= 30, signed (up = forward).
+- Left / Right arrows: turn -13 / +13; Up / Down: speed +75 / -75 (each also re-centres the cursor,
+  0x4218F0).
+- Action (0x421790), on Space or the primary mouse button (swap-aware: GetSystemMetrics(SM_SWAPBUTTON)),
+  once per press: the point 100 units ahead; for each static wall with a switch object (+8), if the octagon
+  distance from that point to the wall's midpoint is under 40, the switch's vfunc +4(1); a 2 back means it
+  is an exit switch: done, player +0x58 = 0x407270 (its number).
+- Move (+0x14): new = pos + (trunc(cos(a) * v), trunc(sin(a) * v)). Up to 3 tries: nearest wall
+  (0x426980: smallest |signed distance| over the walls with +0x88 set, also its index and angle); if
+  under 100 and not the wall just handled, slide (0x426B10, below); otherwise test the actors (0x426A00:
+  octagon distance < their radius +0x4C + 100) and handle a touch (0x4211B0). +0x50 = moving backwards.
+- Once moved: eye height +0x24 bobs +4 for three frames then -4 for three; every third move the position
+  is added to the footstep trail (0x407390 on engine +0x4094).
+- Touching an actor (0x4211B0): `TOKEN*`: the token goes (actor, location list), the beep plays, tokens
+  left (+0x40A4) - 1, picked (+0x40A8) + 1. `EXIT*`: done, +0x58 = atoi of the name after its `_`
+  (`EXIT00_6` -> 6). `BADGUY*` / `MUMMY*` with player +0x18 set: solid, slide round them (radius + 100).
+- Slide (0x426B10(wall, wall angle, move angle, old, new, ..., &tries, backwards, 100)): picks the wall's
+  normal facing the mover, pushes `new` out to 100 + 1 from the wall, and if that crossed the wall's line,
+  back by twice the push. To port line for line.
+
+## The beast (BADGUY_*, 0xB8 bytes, vtable 0x43F340; the mummy MUMMY_*, 0xBC, 0x43F370, derives from it)
+
+- Init (0x40CFD0): the howls `mazehowl1-3` shared by all beasts (0x444A28, three), 8 animations of 7
+  frames (name format at 0x442918, the `E_S<dir>_<frame>` textures), radius from the frame (+0x4C).
+  Start: +0x14 = 256, +0x38 = 30, +0x3C = 7, +0x78 = 50.
+- Step (0x40E2D0): walk towards the current trail point (0x40E210 -> move 0x40D140, the same slide as
+  the player with 126 as the wall distance); within radius + 50 of the trail point, go on to the next
+  (0x407470 / +0x58 mod the trail length). Howl: a counter + 1 each frame; when `rand() % (10000 / (d >=
+  1280 ? 1 : 10)) < counter`, a random howl at volume -d/2 (0 under 1280, floor -1000), counter = 0.
+  Picture: 16 directions from (beast angle - angle to player) & 0x1E0 >> 5; 8-15 mirror 7-0. Caught: d <
+  radius + 115 and 0x40D5F0(player) -> the catch sound, step returns 2.
+
+## Walls with objects (0x407FD0), switches and doors
+
+- Static walls are lines with: textures (+0x40 ... +0x54: ceiling A/B, wall A/B, floor A/B), heights +0x70
+  (floor, 0) and +0x72 (ceiling, 256), and three flag bytes: +0x7C / +0x80 side A / B see-through (masked
+  texture; set from the texture's sprite flag, then from the file), +0x88 solid.
+- By the name's start: `SWITCH*` -> a switch (0x406AD0, vtable 0x43F180), `DOOR*` -> a door (0x406E40,
+  0x43F190), `EXIT*` -> an exit (0x407150, 0x43F1A0), `ENDEXITDOOR*` -> a door, also on the locked-exit
+  list (+0x40C0 count, +0x40C4). Each object's key is the name after its **first** `_` (0x406A50); a
+  switch works the door with the same key (`SWITCH_DOOR_3` -> `DOOR_DOOR_3`, `SWITCH_2` -> `ENDEXITDOOR_2`).
+- Switch (0x406BF0, any argument): MAZESWITCH.PCM; toggles its door, then itself (+0x20), showing
+  `SWITCH_1` when on, `SWITCH_0` when off. So a second press shuts the door again.
+- Door (0x406F60): with argument 0 only: MAZEDOOR.PCM, toggles +0x18; open = the wall drops its own height
+  below the floor (+0x72 = floor - height, +0x70 = that - height) and stops being solid; shut = back.
+- Exit (0x407230): returns 2; its number is atoi(key) (`EXIT00_6` -> 6, `EXIT_19_3` -> 19).
+- The action button calls vfunc +4(1) on every object wall in reach, so doors ignore it.
+- The last token (0x4087E0 / 0x408730): MAZEWIN.PCM, and every locked exit door still shut opens. A maze
+  already won starts that way (0x408730 at set-up) and makes no tokens (0x407AD0 is skipped).
+
+## How a maze ends (0x422730, 0x422900, the goto 0x411E7B)
+
+- The goto's scroll is the drop number. The step's results: quit (Esc / End) or caught (0x422670 first:
+  the caught scene) give -1; an exit gives its number.
+- Won = every token taken (tokens left 0), whichever way you leave; maze10 (the mummy): left by an exit.
+  Won: mazes |= mask, `$C000000F` += tokens taken. Not won: mazes &= ~mask and the tokens don't count.
+- -1: back to the scene the goto came from, at its scroll. 0-19: the table at 0x442A08 (scene, scroll):
+  0 WV100 224, 1 VK100 2417, 2 WV100 1000, 3 BB300 416, 4 HP100 1960, 5 WV200 224, 6 VV200 2836, 7 WV330 0,
+  8 HP100 3728, 9 HP300 2012, 10 VK300 329, 11 HP100 2264, 12 VV300 2399, 13 VV100 1238, 14 VK100 904,
+  15 VV150 0, 16 BB100 1092, 17 HP500 416, 18 DC900 0, 19 VK700 2536.
+
 ## Not yet
 
-The .maz and .tex layouts, the renderer (resolution, texture mapping, lighting), movement and collision,
-the beast's and the mummy's behaviour, switches, doors, tokens, exits, how a maze ends, and reference
-captures from the original in DOSBox-X.
+The renderer itself (lighting, sprite scaling), switches and doors, the beast's 0x40E210 / 0x40D5F0 /
+trail details, the mummy, how a maze ends on screen, and reference captures from the original in
+DOSBox-X.

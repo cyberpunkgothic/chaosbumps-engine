@@ -20,6 +20,9 @@
  *   cbtool smoke GSFDIR [FILE...] [--list]      start every scene and run 10 s (as hlvm.py smoke)
  *   cbtool vrgb FILE.gvd OUT.rgb [FIRST [LAST]] every frame's picture as raw rgb24 in the video's frame size
  *                                               (RRAG frames drawn on black), seeking to each in turn
+ *   cbtool maze FILE.tex FILE.maz DROP OUT.bmp [--at X,Y,ANGLE] [--keys KEYS]
+ *                                               the 3D maze from PLAYER_DROP: one frame per key (u d l r =
+ *                                               arrows, a = action, q = quit, . = none), then the view
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +35,7 @@
 #include "cb_gvd.h"
 #include "ffmpeg/cb_indeo3.h"
 #include "cb_vm.h"
+#include "cb_maze.h"
 #include "cb_slots.h"
 #include "cb_video.h"
 
@@ -493,10 +497,62 @@ static int vrgb(int argc, char **argv)
     return 0;
 }
 
+/* cbtool maze: run the 3D maze with scripted keys and write the last view */
+static int maze_cmd(int argc, char **argv)
+{
+    size_t tn, mn;
+    u8 *tex = cb_read_file(argv[2], &tn), *maz = cb_read_file(argv[3], &mn);
+    if (!tex || !maz) { fprintf(stderr, "can't read %s or %s\n", argv[2], argv[3]); return 1; }
+    char err[256];
+    int won = 0;
+    for (int i = 6; i < argc; i++) if (!strcmp(argv[i], "--won")) won = 1;
+    cb_maze *m = cb_maze_new(tex, tn, maz, mn, atoi(argv[4]), strstr(argv[3], "maze10") != NULL, won, err,
+                             sizeof err);
+    if (!m) { fprintf(stderr, "maze: %s\n", err); return 1; }
+    const char *keys = "";
+    for (int i = 6; i < argc; i++) {
+        if (!strcmp(argv[i], "--keys") && i + 1 < argc) keys = argv[++i];
+        else if (!strcmp(argv[i], "--at") && i + 1 < argc) {
+            int x, y, a;
+            if (sscanf(argv[++i], "%d,%d,%d", &x, &y, &a) == 3) cb_maze_place(m, x, y, a);
+        }
+    }
+    int st = CB_MAZE_PLAYING, f = 0;
+    for (const char *k = keys; *k && st == CB_MAZE_PLAYING; k++, f++) {
+        cb_maze_input in = { 320, 240, 0 };
+        switch (*k) {
+        case 'u': in.keys = CB_MK_UP; break;
+        case 'd': in.keys = CB_MK_DOWN; break;
+        case 'l': in.keys = CB_MK_LEFT; break;
+        case 'r': in.keys = CB_MK_RIGHT; break;
+        case 'a': in.keys = CB_MK_ACTION; break;
+        case 'q': in.keys = CB_MK_QUIT; break;
+        default: break;
+        }
+        cb_maze_sfx s[8];
+        int ns = 0;
+        st = cb_maze_step(m, &in, s, &ns);
+        for (int i = 0; i < ns; i++) printf("frame %d: sound %s\n", f, cb_maze_sound_names[s[i].sound]);
+    }
+    int x, y, a;
+    cb_maze_where(m, &x, &y, &a);
+    printf("after %d frames: at %d,%d angle %d, tokens %d, won %d, state %d, exit %d\n", f, x, y, a, cb_maze_tokens(m), cb_maze_won(m),
+           st, cb_maze_exit(m));
+    static u8 pix[CB_MAZE_W * CB_MAZE_H];
+    u8 pal[768];
+    memset(pix, 0, sizeof pix);
+    cb_maze_render(m, pix, pal);
+    int rc = write_bmp(argv[5], CB_MAZE_W, CB_MAZE_H, pix, pal);
+    cb_maze_free(m); free(tex); free(maz);
+    return rc;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 4 && !strcmp(argv[1], "vrgb"))
         return vrgb(argc, argv);
+    if (argc >= 6 && !strcmp(argv[1], "maze"))
+        return maze_cmd(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "run"))
         return vm_run(argc, argv);
     if (argc >= 3 && !strcmp(argv[1], "smoke"))

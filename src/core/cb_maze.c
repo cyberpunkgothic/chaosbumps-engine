@@ -1,0 +1,735 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE.
+ *
+ * The 3D mazes.  File formats, rules and gb.exe addresses: doc/maze.md.  Movement and collision are
+ * gb.exe's integer and 16.16 maths line for line (quirks included); the renderer is our own. */
+#include "cb_maze.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const char *const cb_maze_sound_names[CB_MS_COUNT] = {
+    "", "mazebeep.pcm", "MAZEDOOR.PCM", "mazehowl1.pcm", "mazehowl2.pcm", "mazehowl3.pcm", "mazehowl4.pcm",
+    "mazeswitch.pcm", "MAZEWIN.PCM"
+};
+
+#define PI 3.14159265358979323846
+#define MAXSFX 8
+
+/* --- reading ---------------------------------------------------------------------------------------------- */
+
+typedef struct { const u8 *d; size_t n, p; int bad; } rd;
+
+static const u8 *take(rd *r, size_t k)
+{
+    if (r->bad || r->n - r->p < k) { r->bad = 1; return NULL; }
+    const u8 *q = r->d + r->p;
+    r->p += k;
+    return q;
+}
+static unsigned r8(rd *r) { const u8 *q = take(r, 1); return q ? q[0] : 0; }
+static unsigned r16(rd *r) { const u8 *q = take(r, 2); return q ? cb_u16(q) : 0; }
+static int rs16(rd *r) { return (s16)r16(r); }
+static u32 r32(rd *r) { const u8 *q = take(r, 4); return q ? cb_u32(q) : 0; }
+static u32 rcount(rd *r) { u32 n = r16(r); return n == 0xFFFF ? r32(r) : n; }
+static void rstr(rd *r, char *out, size_t outn)            /* MFC CString */
+{
+    unsigned n = r8(r);
+    if (n == 0xFF) n = r16(r);
+    const u8 *q = take(r, n);
+    size_t k = q ? (n < outn - 1 ? n : outn - 1) : 0;
+    if (k) memcpy(out, q, k);
+    out[k] = 0;
+}
+static void rskip16(rd *r) { int m = rs16(r); if (m > 0) take(r, (size_t)m); }
+static void rname(rd *r, char *out, size_t outn)            /* 0x42D500 */
+{
+    rstr(r, out, outn);
+    int n = rs16(r);
+    for (int i = 0; i < n && !r->bad; i++) r16(r);
+}
+
+/* --- the world ---------------------------------------------------------------------------------------------- */
+
+typedef struct {
+    char name[24];
+    int w, h;                       /* columns, rows */
+    int sprite;                     /* flags & 1: only its opaque runs are stored */
+    u8 *pix, *opq;                  /* column-major: [x * h + y] */
+} mtex;
+
+typedef struct {                    /* a line (0x42CFD0) */
+    int x1, y1, x2, y2, flags, dx, dy, len2, angle;
+} mline;
+
+typedef struct {
+    char name[32];
+    mline l;
+    int tex[6];                     /* ceiling A/B, wall A/B, floor A/B (-1: none) */
+    int lo, hi;                     /* floor and ceiling heights (0, 256) */
+    int trans[2], solid;
+    int kind;                       /* W_* (0x407FD0: by the name's start) */
+    const char *key;                /* after the name's first '_': pairs a switch with its door */
+    int on;                         /* a switch: showing SWITCH_1 */
+    int open;                       /* a door that has opened: sunk below the floor, not solid */
+} mwall;
+
+enum { W_PLAIN, W_SWITCH, W_DOOR, W_ENDDOOR, W_EXIT };
+
+typedef struct {
+    char name[32];
+    int x, y, angle, height;
+} mloc;
+
+enum { A_TOKEN, A_BEAST };
+typedef struct {
+    int kind, alive;
+    char name[32];
+    int x, y, z, radius;
+    int angle;
+    int tex0, nframes, frame;       /* the token's turning frames */
+} mactor;
+
+struct cb_maze {
+    u8 pal[768];
+    u8 shade[64][256];
+    mtex *tex;
+    int ntex;
+    mwall *walls;
+    int nwalls;
+    mloc *locs;
+    int nlocs;
+    mactor *actors;
+    int nactors;
+    s32 sinfx[512];                 /* 16.16 */
+    /* the player (0x43F780) */
+    int px, py, angle, eye, eye0, bob, steps, latch, back;
+    double speed;
+    int done, exitno, picked, left, all_done, mummy;
+    int recentre;
+    cb_maze_sfx sfx[MAXSFX];
+    int nsfx;
+    float zbuf[CB_MAZE_W];
+};
+
+static int find_tex(const cb_maze *m, const char *name)
+{
+    if (!name[0]) return -1;
+    for (int i = 0; i < m->ntex; i++)
+        if (!strcmp(m->tex[i].name, name)) return i;
+    return -1;
+}
+
+static int load_tex(cb_maze *m, const u8 *d, size_t n, char *err, size_t errn)
+{
+    if (n < 1024) { snprintf(err, errn, "texture file too short"); return -1; }
+    for (int i = 0; i < 256; i++) memcpy(m->pal + 3 * i, d + 4 * i, 3);
+    rd r = { d, n, 1024, 0 };
+    u32 cnt = rcount(&r);
+    m->tex = calloc(cnt ? cnt : 1, sizeof *m->tex);
+    if (!m->tex) abort();
+    for (u32 i = 0; i < cnt && !r.bad; i++) {
+        mtex *t = &m->tex[m->ntex++];
+        if (r16(&r) == 0xFFFF) { r16(&r); unsigned k = r16(&r); take(&r, k); }
+        rname(&r, t->name, sizeof t->name);
+        t->sprite = r16(&r) & 1;
+        unsigned levels = r16(&r);
+        for (unsigned lv = 0; lv < levels && !r.bad; lv++) {
+            int a = rs16(&r); rs16(&r);
+            int c = rs16(&r); rs16(&r); rs16(&r);
+            u32 size = r32(&r);
+            const u8 *px = take(&r, size);
+            r32(&r);
+            int w = a > 0 ? a : 0, h = c > 0 ? c : w;
+            u8 *pix = NULL, *opq = NULL;
+            if (lv == 0) {
+                pix = calloc((size_t)w * h + 1, 1); opq = calloc((size_t)w * h + 1, 1);
+                if (!pix || !opq) abort();
+            }
+            u32 p = 0;
+            for (int x = 0; x < w && !r.bad; x++) {
+                int k = rs16(&r);
+                for (int s = 0; s < k && !r.bad; s++) {
+                    int y0 = rs16(&r), y1 = rs16(&r);
+                    for (int y = y0; y <= y1; y++, p++)
+                        if (pix && y >= 0 && y < h && px && p < size) {
+                            pix[x * h + y] = px[p]; opq[x * h + y] = 1;
+                        }
+                }
+            }
+            if (lv == 0) { t->w = w; t->h = h; t->pix = pix; t->opq = opq; }
+        }
+        rskip16(&r);
+    }
+    if (r.bad) { snprintf(err, errn, "texture file: short read"); return -1; }
+    return 0;
+}
+
+static void line_setup(mline *l)                            /* 0x42CFD0 */
+{
+    l->flags = 0;
+    if (l->x2 != l->x1) l->flags |= 2;
+    if (l->y2 != l->y1) l->flags |= 4;
+    if (!(l->flags & 6)) l->flags |= 1;
+    l->dx = l->x2 - l->x1; l->dy = l->y2 - l->y1;
+    l->len2 = l->dx * l->dx + l->dy * l->dy;
+    double a = atan2((double)l->dy, (double)l->dx) * 256.0 / PI;
+    l->angle = ((int)floor(a + 0.5)) & 511;
+}
+
+static void rline(rd *r, char *name, size_t nn, mline *l)    /* 0x42CED0 */
+{
+    rname(r, name, nn);
+    l->x1 = r16(r); l->y1 = r16(r); l->x2 = r16(r); l->y2 = r16(r);
+    rskip16(r);
+    line_setup(l);
+}
+
+static int load_maz(cb_maze *m, const u8 *d, size_t n, char *err, size_t errn)
+{
+    rd r = { d, n, 0, 0 };
+    const u8 *magic = take(&r, 4);
+    if (!magic || memcmp(magic, "DMAZ", 4)) { snprintf(err, errn, "not a DMAZ file"); return -1; }
+    u32 ver = r32(&r);
+    if (ver != 1) { snprintf(err, errn, "DMAZ version %u not handled", (unsigned)ver); return -1; }
+    for (int i = 0; i < 4; i++) r16(&r);
+    u32 ns = rcount(&r);
+    m->walls = calloc(ns ? ns : 1, sizeof *m->walls);
+    if (!m->walls) abort();
+    for (u32 i = 0; i < ns && !r.bad; i++) {                /* static walls, 0x427A40 */
+        mwall *w = &m->walls[m->nwalls++];
+        rline(&r, w->name, sizeof w->name, &w->l);
+        for (int k = 0; k < 6; k++) {
+            char t[32];
+            rstr(&r, t, sizeof t);
+            w->tex[k] = find_tex(m, t);
+        }
+        w->lo = r16(&r); w->hi = r16(&r); r16(&r); r16(&r);
+        w->trans[0] = r8(&r); w->trans[1] = r8(&r); w->solid = r8(&r);
+        int k = rs16(&r);
+        if (k >= 5) { r8(&r); r16(&r); r16(&r); k -= 5; }
+        if (k > 0) take(&r, (size_t)k);
+        if (w->hi <= w->lo) w->hi = w->lo + 256;
+    }
+    u32 nd = rcount(&r);                                    /* dynamic walls (mazes 2 and 10): not yet */
+    for (u32 i = 0; i < nd && !r.bad; i++) {
+        char name[32], t[32];
+        mline l;
+        rline(&r, name, sizeof name, &l);
+        rstr(&r, t, sizeof t);
+        for (int k = 0; k < 5; k++) r16(&r);
+        r8(&r); r32(&r);
+    }
+    u32 nl = rcount(&r);
+    m->locs = calloc(nl ? nl : 1, sizeof *m->locs);
+    if (!m->locs) abort();
+    for (u32 i = 0; i < nl && !r.bad; i++) {                /* 0x427640 */
+        mloc *o = &m->locs[m->nlocs++];
+        rname(&r, o->name, sizeof o->name);
+        o->x = r16(&r); o->y = r16(&r); o->angle = r16(&r) & 511; o->height = rs16(&r);
+        rskip16(&r);
+    }
+    if (r.bad) { snprintf(err, errn, "maze file: short read"); return -1; }
+    return 0;
+}
+
+/* --- maths (gb.exe's) ------------------------------------------------------------------------------------ */
+
+static int ftol(double v) { return (int)v; }                /* _ftol truncates */
+static double fx2d(s32 f) { return (double)(u16)f / 65536.0 + (s16)(f >> 16); }   /* 0x42C820 */
+static double msin(const cb_maze *m, int a) { return fx2d(m->sinfx[a & 511]); }
+static double mcos(const cb_maze *m, int a) { return fx2d(m->sinfx[(a + 128) & 511]); }
+static int fxhi(s32 f) { return (s16)((u32)f >> 16); }      /* 0x42C850 */
+static s32 fxmul(s32 f, int k)                              /* 0x42C8A0 */
+{
+    return (s32)((u32)f * (u32)(s32)(s16)k);
+}
+
+static int octo(int ax, int ay, int bx, int by)            /* 0x426950 */
+{
+    int dx = bx - ax, dy = by - ay;
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    int mn = dy < dx ? dy : dx;
+    return dy - (mn >> 1) + dx;
+}
+
+static int line_dist(const mline *l, int px, int py)        /* 0x42D2D0 */
+{
+    if (l->flags & 1) return octo(l->x1, l->y1, px, py);
+    int ex = px - l->x1, ey = py - l->y1;
+    int t = ex * l->dx + ey * l->dy;
+    int cross = ex * l->dy + (l->y1 - py) * l->dx;
+    int d;
+    if (t < 0) d = octo(0, 0, ex, ey);
+    else if (t > l->len2) d = octo(l->x2, l->y2, px, py);
+    else {
+        int s = (int)sqrt((double)l->len2);
+        return s ? (s16)(cross / s) : 0;
+    }
+    return cross < 0 ? -d : d;
+}
+
+static int side(const mline *l, int px, int py)             /* 1: on the cross >= 0 side */
+{
+    return (l->y1 - py) * l->dx + (px - l->x1) * l->dy >= 0;
+}
+
+/* 0x426980: the nearest solid wall to p.  The distance kept for a wall that isn't solid is the one before
+ * it (the original's register reuse), starting at the wall count - 1. */
+static int nearest(const cb_maze *m, int px, int py, int *idx, int *ang)
+{
+    int best = 0x4000, d = m->nwalls - 1;
+    for (int i = 0; i < m->nwalls; i++) {
+        const mwall *w = &m->walls[i];
+        if (w->solid && !w->open) d = line_dist(&w->l, px, py);
+        if (d < 0) d = -d;
+        if (d < best) { best = d; *idx = i; *ang = w->l.angle; }
+    }
+    return best;
+}
+
+/* 0x426B10: push p (moving at angle ang, from o) out to r + 1 from line l */
+static void slide(const cb_maze *m, const mline *l, int wang, int ang, const int *o, int *p, int *tries,
+                  int back, int r)
+{
+    int diff = wang - ang, c = diff;
+    if (diff > 255) c = diff - 255;
+    else if (diff < -255) c = diff + 255;
+    if ((c < 0 ? -c : c) > 127) {
+        c = (c & 511) - 255;
+        if (diff < 0) c = c < 0 ? -c : c;
+        else c = (int)((u32)c | 0x80000000u);
+    }
+    ++*tries;
+    int dir = ((c > 0 ? 128 : -128) + ang + c) & 511;
+    if (back) dir = (dir + 255) & 511;
+    int so = side(l, o[0], o[1]), sn = side(l, p[0], p[1]);
+    if (so != sn) return;
+    int d = line_dist(l, p[0], p[1]);
+    if (d < 0) d = -d;
+    int push = r - d + 1;
+    s32 vy = fxmul(m->sinfx[dir & 511], push);
+    s32 vx = fxmul(m->sinfx[(dir + 128) & 511], push);
+    p[0] += fxhi(vx); p[1] += fxhi(vy);
+    if (side(l, o[0], o[1]) != side(l, p[0], p[1])) {
+        p[0] -= 2 * fxhi(vx); p[1] -= 2 * fxhi(vy);
+    }
+}
+
+static void sfx(cb_maze *m, int s, int vol)
+{
+    if (m->nsfx < MAXSFX) { m->sfx[m->nsfx].sound = s; m->sfx[m->nsfx].volume = vol; m->nsfx++; }
+}
+
+/* 0x4211B0: the player at p touches actor a */
+static void touch(cb_maze *m, mactor *a, int *hit)
+{
+    (void)hit;
+    if (!strncmp(a->name, "TOKEN", 5)) {
+        a->alive = 0;
+        sfx(m, CB_MS_BEEP, 0);
+        m->left--; m->picked++;
+    } else if (!strncmp(a->name, "EXIT", 4)) {
+        const char *u = strchr(a->name, '_');
+        if (u) { m->done = CB_MAZE_EXIT; m->exitno = atoi(u + 1); }
+    }
+    /* BADGUY / MUMMY are solid only with player +0x18 set (not yet seen set) */
+}
+
+static void player_move(cb_maze *m)                         /* 0x421550 */
+{
+    m->back = m->speed < 0;
+    int o[2] = { m->px, m->py };
+    int p[2] = { m->px + ftol(mcos(m, m->angle) * m->speed), m->py + ftol(msin(m, m->angle) * m->speed) };
+    int hit = 0, tries = 0, last = -1;
+    while (!hit && tries < 3) {
+        int idx = -1, wang = 0;
+        int d = nearest(m, p[0], p[1], &idx, &wang);
+        if (d < 100 && idx != last) {
+            last = idx;
+            slide(m, &m->walls[idx].l, wang, m->angle, o, p, &tries, m->back, 100);
+        } else {
+            hit = 1;
+            for (int i = m->nactors; i-- > 0;) {
+                mactor *a = &m->actors[i];
+                if (!a->alive) continue;
+                if (a->radius + 100 >= octo(p[0], p[1], a->x, a->y)) {
+                    touch(m, a, &hit);
+                    if (!hit) tries++;
+                }
+            }
+        }
+    }
+    if (!hit) return;
+    if (m->bob < 3) m->eye += 4; else m->eye -= 4;
+    m->bob = (m->bob + 1) % 6;
+    m->px = p[0]; m->py = p[1];
+    if (m->speed != 0) m->steps = (m->steps + 1) % 3;   /* every third: the footstep trail (the beast) */
+}
+
+/* 0x406F60: a door (DOOR*, ENDEXITDOOR*) opens or shuts: open, it drops its own height below the floor */
+static void door_toggle(cb_maze *m, mwall *d)
+{
+    sfx(m, CB_MS_DOOR, 0);
+    d->open = !d->open;
+}
+
+/* 0x406A10: the door a switch works (the last one registered with its key) */
+static mwall *door_for(cb_maze *m, const char *key)
+{
+    mwall *found = NULL;
+    for (int k = 0; k < m->nwalls; k++) {
+        mwall *d = &m->walls[k];
+        if ((d->kind == W_DOOR || d->kind == W_ENDDOOR) && d->key && key && !strcmp(d->key, key)) found = d;
+    }
+    return found;
+}
+
+/* 0x421790: the action button.  Every wall with an object (switch, door, exit) whose midpoint is within 40 of
+ * the point 100 ahead: its vfunc +4(1).  A switch (0x406BF0) toggles itself and its door; a door ignores it;
+ * an exit (0x407230) ends the maze. */
+static void action(cb_maze *m)
+{
+    int ax = ftol(mcos(m, m->angle) * 100.0) + m->px, ay = ftol(msin(m, m->angle) * 100.0) + m->py;
+    for (int i = 0; i < m->nwalls; i++) {
+        mwall *w = &m->walls[i];
+        if (w->kind == W_PLAIN) continue;
+        const mline *l = &w->l;
+        int mx = l->x2 > l->x1 ? l->x1 + (l->x2 - l->x1) / 2 : l->x2 + (l->x1 - l->x2) / 2;
+        int my = l->y2 > l->y1 ? l->y1 + (l->y2 - l->y1) / 2 : l->y2 + (l->y1 - l->y2) / 2;
+        if (octo(mx, my, ax, ay) >= 40) continue;
+        if (w->kind == W_EXIT) {
+            m->done = CB_MAZE_EXIT;
+            m->exitno = w->key ? atoi(w->key) : 0;
+        } else if (w->kind == W_SWITCH) {
+            sfx(m, CB_MS_SWITCH, 0);
+            mwall *d = door_for(m, w->key);
+            if (d) {
+                door_toggle(m, d);
+                w->on = !w->on;
+                int t = find_tex(m, w->on ? "SWITCH_1" : "SWITCH_0");
+                w->tex[2] = w->tex[3] = t;
+            }
+        }
+    }
+}
+
+/* 0x408730: every token taken (or the maze won before): the locked exit doors that are shut open */
+static void all_tokens(cb_maze *m)
+{
+    m->all_done = 1;
+    for (int i = 0; i < m->nwalls; i++)
+        if (m->walls[i].kind == W_ENDDOOR && !m->walls[i].open) door_toggle(m, &m->walls[i]);
+}
+
+int cb_maze_step(cb_maze *m, const cb_maze_input *in, cb_maze_sfx *out, int *nout)
+{
+    m->nsfx = 0;
+    m->recentre = 0;
+    if (!m->done) {
+        if (in->keys & CB_MK_QUIT) m->done = CB_MAZE_QUIT;
+        else {
+            int turn = 0;
+            double speed = 0;
+            if (in->keys & CB_MK_MOUSE) {                       /* 0x421910 */
+                int dx = in->mx - 320, dy = 240 - in->my;
+                if ((dx < 0 ? -dx : dx) >= 30) turn = dx * dx / 9800 * (dx < 0 ? -1 : 1);
+                int ady = dy < 0 ? -dy : dy;
+                if (ady >= 30) speed = ady > 200 ? 75.0 : (double)(dy * dy / 533);
+                if (dy < 0) speed = -speed;
+            }
+            if (in->keys & CB_MK_LEFT) { turn = -13; m->recentre = 1; }
+            if (in->keys & CB_MK_RIGHT) { turn = 13; m->recentre = 1; }
+            if (in->keys & CB_MK_UP) { speed = 75.0; m->recentre = 1; }
+            if (in->keys & CB_MK_DOWN) { speed = -75.0; m->recentre = 1; }
+            if (in->keys & CB_MK_ACTION) {
+                if (!m->latch) { action(m); m->latch = 1; }
+            } else m->latch = 0;
+            if (turn || speed != 0) {
+                m->speed = speed;
+                m->angle = (m->angle + turn) & 511;
+                player_move(m);
+            }
+            if (m->eye < -1024 || m->eye > 1000) m->eye = m->eye0;
+        }
+        if (!m->left && !m->all_done) {                     /* 0x4087E0: the last token */
+            sfx(m, CB_MS_WIN, 0);
+            all_tokens(m);
+        }
+        for (int i = 0; i < m->nactors; i++) {
+            mactor *a = &m->actors[i];
+            if (a->alive && a->kind == A_TOKEN && a->nframes) a->frame = (a->frame + 1) % a->nframes;
+        }
+    }
+    int n = m->nsfx < MAXSFX ? m->nsfx : MAXSFX;
+    if (out) memcpy(out, m->sfx, n * sizeof *out);
+    if (nout) *nout = n;
+    return m->done;
+}
+
+/* --- set-up ------------------------------------------------------------------------------------------------ */
+
+static void add_actor(cb_maze *m, const mloc *o, int kind)
+{
+    mactor *a = &m->actors[m->nactors++];
+    memset(a, 0, sizeof *a);
+    a->kind = kind; a->alive = 1;
+    snprintf(a->name, sizeof a->name, "%s", o->name);
+    a->x = o->x; a->y = o->y; a->z = o->height; a->angle = o->angle;
+    if (kind == A_TOKEN) {
+        a->tex0 = find_tex(m, "TOKEN_00");
+        a->nframes = 0;
+        while (a->tex0 >= 0 && a->tex0 + a->nframes < m->ntex && a->nframes < 15) {
+            char want[16];
+            snprintf(want, sizeof want, "TOKEN_%02d", a->nframes);
+            if (strcmp(m->tex[a->tex0 + a->nframes].name, want)) break;
+            a->nframes++;
+        }
+        a->radius = a->tex0 >= 0 ? m->tex[a->tex0].h / 2 : 32;
+    } else {
+        a->tex0 = find_tex(m, "E_S0_1");
+        a->radius = 128;
+    }
+}
+
+static int nearest_colour(const u8 *pal, int r, int g, int b)
+{
+    int best = 0, bd = 1 << 30;
+    for (int i = 0; i < 256; i++) {
+        int dr = pal[3 * i] - r, dg = pal[3 * i + 1] - g, db = pal[3 * i + 2] - b;
+        int d = dr * dr + dg * dg + db * db;
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
+cb_maze *cb_maze_new(const u8 *tex, size_t texn, const u8 *maz, size_t mazn, int drop, int mummy, int won,
+                     char *err, size_t errn)
+{
+    cb_maze *m = calloc(1, sizeof *m);
+    if (!m) abort();
+    m->mummy = mummy;
+    if (load_tex(m, tex, texn, err, errn) || load_maz(m, maz, mazn, err, errn)) { cb_maze_free(m); return NULL; }
+    for (int i = 0; i < m->nwalls; i++) {                   /* 0x407FD0: the walls' objects */
+        mwall *w = &m->walls[i];
+        const char *n = w->name;
+        w->kind = !strncmp(n, "SWITCH", 6) ? W_SWITCH : !strncmp(n, "DOOR", 4) ? W_DOOR
+                : !strncmp(n, "EXIT", 4) ? W_EXIT : !strncmp(n, "ENDEXITDOOR", 11) ? W_ENDDOOR : W_PLAIN;
+        const char *u = strchr(n, '_');
+        w->key = u ? u + 1 : NULL;
+    }
+    for (int a = 0; a < 512; a++) m->sinfx[a] = (s32)floor(sin(a * PI / 256.0) * 65536.0 + 0.5);
+    double f = 1.0;                                         /* 0x42C680(0.9, 1.0): 64 shades */
+    for (int k = 0; k < 64; k++) {
+        f *= 0.9;
+        for (int c = 0; c < 256; c++)
+            m->shade[k][c] = (u8)nearest_colour(m->pal, (int)(m->pal[3 * c] * f), (int)(m->pal[3 * c + 1] * f),
+                                                (int)(m->pal[3 * c + 2] * f));
+    }
+    m->actors = calloc(m->nlocs ? m->nlocs : 1, sizeof *m->actors);
+    if (!m->actors) abort();
+    char want[32];
+    snprintf(want, sizeof want, "PLAYER_%d", drop);
+    const mloc *start = NULL;
+    for (int i = 0; i < m->nlocs; i++) {
+        const mloc *o = &m->locs[i];
+        if (!strcmp(o->name, want)) start = o;
+        else if (!strncmp(o->name, "TOKEN", 5)) {           /* 0x407AD0: only in a maze not yet won */
+            if (!won) { add_actor(m, o, A_TOKEN); m->left++; }
+        }
+        else if (!strncmp(o->name, "BADGUY_", 7) || !strncmp(o->name, "MUMMY_", 6)) add_actor(m, o, A_BEAST);
+    }
+    if (!start)
+        for (int i = 0; i < m->nlocs && !start; i++)
+            if (!strncmp(m->locs[i].name, "PLAYER_", 7)) start = &m->locs[i];
+    if (!start) { snprintf(err, errn, "no %s in the maze", want); cb_maze_free(m); return NULL; }
+    m->px = start->x; m->py = start->y; m->angle = start->angle & 511;
+    m->eye = m->eye0 = start->height;
+    if (won) all_tokens(m);
+    m->nsfx = 0;
+    return m;
+}
+
+void cb_maze_free(cb_maze *m)
+{
+    if (!m) return;
+    for (int i = 0; i < m->ntex; i++) { free(m->tex[i].pix); free(m->tex[i].opq); }
+    free(m->tex); free(m->walls); free(m->locs); free(m->actors);
+    free(m);
+}
+
+int cb_maze_tokens(const cb_maze *m) { return m->picked; }
+int cb_maze_exit(const cb_maze *m) { return m->exitno; }
+int cb_maze_won(const cb_maze *m)                           /* 0x422730's end */
+{
+    if (m->mummy) return m->done == CB_MAZE_EXIT;
+    return m->left == 0;
+}
+int cb_maze_recentre(const cb_maze *m) { return m->recentre; }
+void cb_maze_place(cb_maze *m, int x, int y, int angle) { m->px = x; m->py = y; m->angle = angle & 511; }
+void cb_maze_where(const cb_maze *m, int *x, int *y, int *angle) { *x = m->px; *y = m->py; *angle = m->angle; }
+
+/* --- the renderer (ours) ---------------------------------------------------------------------------------- */
+
+#define FOCAL 554.2562584220407     /* 320 / tan(30 degrees) */
+#define HORIZON (CB_MAZE_TOP + CB_MAZE_ROWS / 2)
+#define SHADE_STEP 40.0             /* world units per shade step: to be matched to the original */
+
+static int shade_of(double dist)
+{
+    int k = (int)(dist / SHADE_STEP);
+    return k < 0 ? 0 : k > 63 ? 63 : k;
+}
+
+typedef struct { double dist, u; int wall, back; } hit;
+
+static void flat(cb_maze *m, u8 *pix, int c, int y0, int y1, double ca, double sa, double rel, int ceiling,
+                 int texi)
+{
+    if (texi < 0) return;
+    const mtex *t = &m->tex[texi];
+    if (!t->w || !t->h) return;
+    double h = ceiling ? 256.0 - m->eye : (double)m->eye;
+    for (int y = y0; y <= y1; y++) {
+        double dy = ceiling ? HORIZON - y - 0.5 : y + 0.5 - HORIZON;
+        if (dy <= 0) continue;
+        double perp = h * FOCAL / dy, d = perp / rel;
+        double wx = m->px + ca * d, wy = m->py + sa * d;
+        int u = ((int)floor(wx)) & 255, v = ((int)floor(wy)) & 255;
+        u = u * t->w / 256; v = v * t->h / 256;
+        pix[y * CB_MAZE_W + c] = m->shade[shade_of(perp)][t->pix[u * t->h + v]];
+    }
+}
+
+static void wall_column(cb_maze *m, u8 *pix, int c, const hit *h, int transparent)
+{
+    const mwall *w = &m->walls[h->wall];
+    int ti = w->tex[2 + h->back];
+    if (ti < 0) return;
+    const mtex *t = &m->tex[ti];
+    if (!t->w || !t->h) return;
+    double top = HORIZON - (w->hi - m->eye) * FOCAL / h->dist, bot = HORIZON + (m->eye - w->lo) * FOCAL / h->dist;
+    int y0 = (int)ceil(top - 0.5), y1 = (int)ceil(bot - 0.5) - 1;
+    int vy0 = y0 < CB_MAZE_TOP ? CB_MAZE_TOP : y0, vy1 = y1 >= CB_MAZE_TOP + CB_MAZE_ROWS ? CB_MAZE_TOP + CB_MAZE_ROWS - 1 : y1;
+    int u = ((int)floor(h->u)) & 255;
+    if (h->back) u = 255 - u;
+    u = u * t->w / 256;
+    const u8 *sh = m->shade[shade_of(h->dist)];
+    for (int y = vy0; y <= vy1; y++) {
+        int v = (int)((y + 0.5 - top) * t->h / (bot - top));
+        if (v < 0) v = 0;
+        if (v >= t->h) v = t->h - 1;
+        int k = u * t->h + v;
+        if (transparent && !t->opq[k]) continue;
+        pix[y * CB_MAZE_W + c] = sh[t->pix[k]];
+    }
+}
+
+static int hit_cmp(const void *a, const void *b)
+{
+    double x = ((const hit *)a)->dist, y = ((const hit *)b)->dist;
+    return x < y ? 1 : x > y ? -1 : 0;                      /* far first */
+}
+
+void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
+{
+    if (pal) memcpy(pal, m->pal, 768);
+    double a0 = m->angle * PI / 256.0, ca0 = cos(a0), sa0 = sin(a0);
+    hit *hits = malloc(sizeof *hits * (m->nwalls + 1));
+    if (!hits) abort();
+    for (int c = 0; c < CB_MAZE_W; c++) {
+        double off = (c + 0.5 - CB_MAZE_W / 2) / FOCAL, rel = 1.0 / sqrt(1.0 + off * off);
+        double ca = (ca0 - sa0 * off) * rel, sa = (sa0 + ca0 * off) * rel;   /* the ray's unit direction */
+        int n = 0;
+        for (int i = 0; i < m->nwalls; i++) {
+            const mwall *w = &m->walls[i];
+            if (w->open) continue;
+            const mline *l = &w->l;
+            double ex = l->dx, ey = l->dy, den = ca * ey - sa * ex;
+            if (fabs(den) < 1e-9) continue;
+            double qx = l->x1 - m->px, qy = l->y1 - m->py;
+            double t = (qx * ey - qy * ex) / den, s = (qx * sa - qy * ca) / den;
+            if (t <= 1.0 || s < 0 || s > 1) continue;
+            hit *h = &hits[n++];
+            h->dist = t * rel;                              /* perpendicular distance */
+            h->u = s * sqrt((double)l->len2);
+            h->wall = i;
+            h->back = side(l, m->px, m->py);       /* the cross >= 0 side: textures 1, 3, 5, mirrored */
+        }
+        qsort(hits, n, sizeof *hits, hit_cmp);
+        int near = -1;                                      /* the nearest opaque one */
+        for (int i = n; i-- > 0;)
+            if (!m->walls[hits[i].wall].trans[hits[i].back]) { near = i; break; }
+        int ctex = -1, ftex = -1, top = CB_MAZE_TOP + CB_MAZE_ROWS / 2, bot = top;
+        double zd = 1e9;
+        if (near >= 0) {
+            const hit *h = &hits[near];
+            const mwall *w = &m->walls[h->wall];
+            ctex = w->tex[0 + h->back]; ftex = w->tex[4 + h->back];
+            top = (int)ceil(HORIZON - (w->hi - m->eye) * FOCAL / h->dist - 0.5);
+            bot = (int)ceil(HORIZON + (m->eye - w->lo) * FOCAL / h->dist - 0.5);
+            zd = h->dist;
+        }
+        if (ctex < 0) ctex = find_tex(m, "CEILING");
+        if (ftex < 0) ftex = find_tex(m, "FLOOR");
+        int last = CB_MAZE_TOP + CB_MAZE_ROWS - 1;
+        flat(m, pix, c, CB_MAZE_TOP, top - 1 > last ? last : top - 1, ca, sa, rel, 1, ctex);
+        flat(m, pix, c, bot < CB_MAZE_TOP ? CB_MAZE_TOP : bot, last, ca, sa, rel, 0, ftex);
+        if (near >= 0) wall_column(m, pix, c, &hits[near], 0);
+        for (int i = near + 1; i < n; i++) wall_column(m, pix, c, &hits[i], 1);
+        m->zbuf[c] = (float)zd;
+    }
+    free(hits);
+    /* the actors, far to near */
+    int order[256], no = 0;
+    double depth[256];
+    for (int i = 0; i < m->nactors && no < 256; i++) {
+        mactor *a = &m->actors[i];
+        if (!a->alive) continue;
+        double rx = a->x - m->px, ry = a->y - m->py, d = rx * ca0 + ry * sa0;
+        if (d < 16) continue;
+        int k = no++;
+        while (k > 0 && depth[k - 1] < d) { depth[k] = depth[k - 1]; order[k] = order[k - 1]; k--; }
+        depth[k] = d; order[k] = i;
+    }
+    for (int j = 0; j < no; j++) {
+        mactor *a = &m->actors[order[j]];
+        double rx = a->x - m->px, ry = a->y - m->py, d = depth[j], lat = -rx * sa0 + ry * ca0;
+        int ti = a->tex0, mirror = 0;
+        if (ti < 0) continue;
+        if (a->kind == A_TOKEN) ti += a->frame;
+        else {                                              /* the beast: 16 views from 8 pictures */
+            double to = atan2(-ry, -rx) * 256.0 / PI;
+            int dir = ((a->angle - (int)floor(to + 0.5)) & 0x1E0) >> 5;
+            if (dir >= 8) { mirror = 1; dir = 15 - dir; }
+            char nm[16];
+            snprintf(nm, sizeof nm, "E_S%d_1", dir);
+            int f = find_tex(m, nm);
+            if (f >= 0) ti = f;
+        }
+        const mtex *t = &m->tex[ti];
+        if (!t->w || !t->h) continue;
+        double sx = CB_MAZE_W / 2 + lat * FOCAL / d, sw = t->w * FOCAL / d;
+        double ztop = a->z + t->h, top = HORIZON - (ztop - m->eye) * FOCAL / d, sh = t->h * FOCAL / d;
+        int x0 = (int)ceil(sx - sw / 2 - 0.5), x1 = (int)ceil(sx + sw / 2 - 0.5) - 1;
+        int y0 = (int)ceil(top - 0.5), y1 = (int)ceil(top + sh - 0.5) - 1;
+        const u8 *shd = m->shade[shade_of(d)];
+        for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < CB_MAZE_W; x++) {
+            if (m->zbuf[x] < d) continue;
+            int u = (int)((x + 0.5 - (sx - sw / 2)) * t->w / sw);
+            if (u < 0) u = 0;
+            if (u >= t->w) u = t->w - 1;
+            if (mirror) u = t->w - 1 - u;
+            for (int y = y0 < CB_MAZE_TOP ? CB_MAZE_TOP : y0; y <= y1 && y < CB_MAZE_TOP + CB_MAZE_ROWS; y++) {
+                int v = (int)((y + 0.5 - top) * t->h / sh);
+                if (v < 0) v = 0;
+                if (v >= t->h) v = t->h - 1;
+                int k = u * t->h + v;
+                if (t->opq[k]) pix[y * CB_MAZE_W + x] = shd[t->pix[k]];
+            }
+        }
+    }
+}
