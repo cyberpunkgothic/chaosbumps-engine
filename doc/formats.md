@@ -373,7 +373,10 @@ video player (its +0x18 = the current video's script).
   vfunc +0x34 (0x41B1B0) starts the animation named a1 from table b, and with no such name and a1 = 0
   starts sequence 0: so the hand drops its "exit" look. Without the showing, the hand stayed hidden after a
   transition video (carried objects are hidden in video scenes, 0x40F730) into a scene with no POINTER of its
-  own (wv100 -> wv1_2LZY.GVD -> wv200). Both VMs now do all of it (LEAVING aside); the default pointer is
+  own (wv100 -> wv1_2LZY.GVD -> wv200). After the start-up event, a video scene (+0x80 set) with no default
+  pointer (+0x18 = 0) hides the held object again (0x4119E6), so an item taken just before a goto video isn't
+  drawn over it (vk710: the ring, `grab` then vk710r1.gvd; until 11 December 2026 both VMs drew it there, black,
+  as video scenes get no colour remap). The next scene's start shows it. Both VMs now do all of it (LEAVING aside); the default pointer is
   shown only when it is what's held (with an item held the original would show both; not checked). The
   player moves the real mouse too (cb_vm_take_warp).
 - **Sprites and the black bands:** scene sprites stay inside the picture's rows, but the hand shows over

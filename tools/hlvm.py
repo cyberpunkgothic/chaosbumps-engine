@@ -506,6 +506,8 @@ class VM:
         self.fade_kind = self.fade_count = self.fade_off = self.fade_shake = 0   # a new list, its own palette
         self.scene_change()
         self.raise_event(0)                      # start-up code (gb.exe 0x4119B0)
+        if self.player and self.pointer_obj is None and self.held is not None:
+            self.held['flags'] |= 2              # 0x4119E6: a video scene without a default hides the held item
         if self.player:                          # 0x411A21: play from frame 0, the game as the clock's client
             self.player.start(self.t, 0); self.mgr_start(self.player, 2)
             self.player_obj = {'ov': self.player}

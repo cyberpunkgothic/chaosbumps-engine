@@ -2690,6 +2690,9 @@ static void load(cb_vm *vm, const char *name, int scroll)
     vm->fade_kind = vm->fade_count = vm->fade_off = vm->fade_shake = 0;     /* a new list, its own palette */
     scene_change(vm);
     raise_event(vm, 0);
+    /* 0x4119E6: a video scene (game +0x80) without a default pointer (+0x18) hides the held object (+0x14), so
+     * an item just taken isn't drawn over the video (vk710's ring under the mummy's lunge, vk710r1) */
+    if (vm->player && !vm->pointer_obj && vm->held) vm->held->flags |= 2;
     if (vm->player) {
         ov_start(vm->player, vm->t, 0);
         mgr_start(vm, MGR_PLAYER, vm->player, 2);
