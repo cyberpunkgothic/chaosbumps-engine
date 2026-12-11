@@ -9,7 +9,8 @@ CD's `DATA` folder with `disk1.cfs` / `disk2.cfs`): from `entry.gsf` (the intro)
 the scenes' scripts, animations, overlay videos, full-screen videos, transitions and sound. Space skips a video,
 the hand follows the mouse (clicks, hover, the edge scroll, and the purse at the bottom edge as in the
 original), Left / Right pan, PageUp / PageDown change scene, F9 switches videos between full colour and the
-original's 256-colour look, F11 full screen, Escape (or End) the options menu: save, load (six slots, typed
+original's 256-colour look, F11 (or Alt+Enter) full screen, remembered for the next start in
+`settings.ini` beside the saves (`--windowed` / `--fullscreen` override it for one run), Escape (or End) the options menu: save, load (six slots, typed
 names), continue, restart, score, about and its credits, and quit (through the score page, as the original).
 Saves are `GAME0.reg`-`GAME5.reg` in `%APPDATA%\ChaosBumps\HorrorLand\` (or `--saves DIR`): the original's
 own save bytes in a REGEDIT4 file. The player uses only these files, never the registry; on Windows 95/98 or in

@@ -404,6 +404,34 @@ static void render(app *a)
     SDL_SetWindowTitle(a->win, t);
 }
 
+/* --- settings: settings.ini beside the saves (the user's folder, or --saves), so far only fullscreen=0/1 */
+
+static char save_dir[1024];
+
+static int setting_fullscreen(void)
+{
+    char path[1100];
+    snprintf(path, sizeof path, "%ssettings.ini", save_dir);
+    FILE *f = fopen(path, "r");
+    int on = 0;
+    if (!f) return 0;
+    char line[128];
+    while (fgets(line, sizeof line, f))
+        if (!SDL_strncasecmp(line, "fullscreen=", 11)) on = atoi(line + 11) != 0;
+    fclose(f);
+    return on;
+}
+
+static void toggle_fullscreen(app *a)                       /* F11, Alt+Enter: switched and remembered */
+{
+    int on = !(SDL_GetWindowFlags(a->win) & SDL_WINDOW_FULLSCREEN);
+    SDL_SetWindowFullscreen(a->win, on);
+    char path[1100];
+    snprintf(path, sizeof path, "%ssettings.ini", save_dir);
+    FILE *f = fopen(path, "w");
+    if (f) { fprintf(f, "fullscreen=%d\n", on); fclose(f); }
+}
+
 static void present(app *a)
 {
     SDL_UpdateTexture(a->tex, NULL, a->screen, W * 4);
@@ -475,7 +503,7 @@ static void events(app *a)
                 a->cur = (a->cur + (k == SDLK_PAGEDOWN ? 1 : a->nscenes - 1)) % a->nscenes;
                 a->want_scene = a->cur; a->want_scroll = 0;
             } else if (k == SDLK_F11 || (k == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
-                SDL_SetWindowFullscreen(a->win, !(SDL_GetWindowFlags(a->win) & SDL_WINDOW_FULLSCREEN));
+                toggle_fullscreen(a);
             } else if (vk) queue_input(a, CB_IN_KEY, vk, 0);        /* the game's keys (0x410EE0) */
         }
     }
@@ -708,7 +736,7 @@ static int run_maze(app *a)
             if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
             else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
                      (ev.key.key == SDLK_F11 || (ev.key.key == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))))
-                SDL_SetWindowFullscreen(a->win, !(SDL_GetWindowFlags(a->win) & SDL_WINDOW_FULLSCREEN));
+                toggle_fullscreen(a);
         }
         cb_maze_input in = {320, 240, 0};
         if (keys) {
@@ -804,7 +832,6 @@ static int run_maze(app *a)
 
 /* --- save slots (src/core/cb_slots.c) */
 
-static char save_dir[1024];
 static int slot_write(void *ctx, int slot, const char *label, const u8 *blob, size_t n)
 {
     (void)ctx;
@@ -856,9 +883,11 @@ int main(int argc, char **argv)
     cb_vm_set_follow(a.vm, 1);
     int pos = 0;
     const char *first = "entry.gsf";
-    int scroll = 0;
+    int scroll = 0, want_full = -1;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--256")) a.colour256 = 1;
+        else if (!strcmp(argv[i], "--windowed")) want_full = 0;     /* this run only, not remembered */
+        else if (!strcmp(argv[i], "--fullscreen")) want_full = 1;
         else if (!strcmp(argv[i], "--sharp")) a.sharp = 1;
         else if (!strcmp(argv[i], "--raw") && i + 1 < argc) a.raw = fopen(argv[++i], "wb");
         else if (!strcmp(argv[i], "--pan") && i + 1 < argc && a.npans < 16) {
@@ -906,6 +935,8 @@ int main(int argc, char **argv)
         char *pref = SDL_GetPrefPath("ChaosBumps", "HorrorLand");
         if (pref) { snprintf(save_dir, sizeof save_dir, "%s", pref); SDL_free(pref); }
     }
+    if (want_full < 0) want_full = setting_fullscreen();    /* as it was left last time */
+    if (want_full) SDL_SetWindowFullscreen(a.win, true);
     cb_vm_set_slots(a.vm, slot_read, slot_write, NULL);
     for (int s = 0; s < a.nscenes; s++)
         if (!SDL_strcasecmp(a.scenes[s], first)) a.cur = s;
