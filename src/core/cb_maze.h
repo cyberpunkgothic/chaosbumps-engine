@@ -37,7 +37,8 @@ typedef struct {
 } cb_maze_sfx;
 
 enum { CB_MS_NONE, CB_MS_BEEP, CB_MS_DOOR, CB_MS_HOWL1, CB_MS_HOWL2, CB_MS_HOWL3, CB_MS_HOWL4,
-       CB_MS_SWITCH, CB_MS_WIN, CB_MS_COUNT };
+       CB_MS_SWITCH, CB_MS_WIN, CB_MS_COUNT,
+       CB_MS_MUSIC_STOP = 100 /* not a sound: stop the music */ };
 extern const char *const cb_maze_sound_names[CB_MS_COUNT];
 
 /* tex / maz: the files' bytes (kept by the caller while the maze lives).  drop: the start point
@@ -61,5 +62,7 @@ int cb_maze_recentre(const cb_maze *m);     /* the last step asked for the point
 /* testing: put the player somewhere */
 void cb_maze_place(cb_maze *m, int x, int y, int angle);
 void cb_maze_where(const cb_maze *m, int *x, int *y, int *angle);
+void cb_maze_debug(const cb_maze *m, char *out, size_t n);
+void cb_maze_seed(cb_maze *m, u32 seed);  /* the beasts' dice (rand()); 1 unless set */
 
 #endif

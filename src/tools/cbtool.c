@@ -532,7 +532,9 @@ static int maze_cmd(int argc, char **argv)
         cb_maze_sfx s[8];
         int ns = 0;
         st = cb_maze_step(m, &in, s, &ns);
-        for (int i = 0; i < ns; i++) printf("frame %d: sound %s\n", f, cb_maze_sound_names[s[i].sound]);
+        if (getenv("CB_MAZE_DEBUG") && (f % 30 == 0 || !k[1])) { char dbg[512]; cb_maze_debug(m, dbg, sizeof dbg); printf("frame %d: %s\n", f, dbg); }
+        for (int i = 0; i < ns; i++)
+            printf("frame %d: %s %d\n", f, s[i].sound < CB_MS_COUNT ? cb_maze_sound_names[s[i].sound] : "music stop", s[i].volume);
     }
     int x, y, a;
     cb_maze_where(m, &x, &y, &a);

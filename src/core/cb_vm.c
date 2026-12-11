@@ -317,6 +317,8 @@ struct cb_vm {
     int has_dest;               /* a transition is playing; then load dest */
     char dest[64];
     int dest_scroll;
+    char maze_from[64];         /* the scene a drop into a maze left, and its scroll: where quitting returns */
+    int maze_from_scroll, maze_drop;
     /* the shell */
     int mazes;                  /* game +0x10: the 3D mazes won, one bit each */
     cb_park park[MAX_MENUS];
@@ -3393,17 +3395,79 @@ static void maze_sync(cb_vm *vm)
     }
 }
 
+static int maze_stop(cb_vm *vm, const char *name)
+{
+    vm->stop.kind = CB_STOP_MAZE;
+    snprintf(vm->stop.scene, sizeof vm->stop.scene, "%s", name);
+    vm->stop.scroll = vm->maze_drop;
+    snprintf(vm->msg, sizeof vm->msg, "('maze', '%s', %d)", name, vm->maze_drop);
+    return CB_VM_STOP;
+}
+
+static int follow(cb_vm *vm, int r);
+
+/* --- the 3D mazes (maze_run 0x422900; the game itself is cb_maze.c) --- */
+
+/* The mazes-won bits for each drop (0x422900's table) */
+static const int maze_masks[19] = {
+    0x3, 0x3, 0x1C, 0x1C, 0x1C, 0x60, 0x60, 0x180, 0x180, 0x600, 0x600, 0x1800, 0x1800, 0x6000, 0x6000,
+    0x18000, 0x18000, 0x60000, 0x60000
+};
+/* Where each exit leads (0x442A08) */
+static const struct { const char *scene; int scroll; } maze_exits[20] = {
+    {"WV100.gsf", 224}, {"VK100.gsf", 2417}, {"WV100.gsf", 1000}, {"BB300.gsf", 416}, {"HP100.gsf", 1960},
+    {"WV200.gsf", 224}, {"VV200.gsf", 2836}, {"WV330.gsf", 0}, {"HP100.gsf", 3728}, {"HP300.gsf", 2012},
+    {"VK300.gsf", 329}, {"HP100.gsf", 2264}, {"VV300.gsf", 2399}, {"VV100.gsf", 1238}, {"VK100.gsf", 904},
+    {"VV150.gsf", 0}, {"BB100.gsf", 1092}, {"HP500.gsf", 416}, {"DC900.gsf", 0}, {"VK700.gsf", 2536}
+};
+
+static int maze_mask(int drop) { return drop >= 0 && drop < 19 ? maze_masks[drop] : 0; }
+
+int cb_vm_maze_won_before(const cb_vm *vm)
+{
+    return (vm->mazes & maze_mask(vm->maze_drop)) != 0;
+}
+
+int cb_vm_maze_end(cb_vm *vm, int exitno, int won, int tokens)
+{
+    int mask = maze_mask(vm->maze_drop);
+    if (won) {
+        vm->mazes |= mask;
+        if (tokens) {
+            s64 n = S32(as_int(vm, var_read(vm, TOKENS_VAR)));
+            var_write_i(vm, VI(TOKENS_VAR), n + tokens);
+        }
+    } else vm->mazes &= ~mask;
+    say(vm, "maze %s drop %d: %s, exit %d, %d tokens", vm->stop.scene, vm->maze_drop, won ? "won" : "not won",
+        exitno, tokens);
+    const char *to = vm->maze_from;
+    int scroll = vm->maze_from_scroll;
+    if (exitno >= 0 && exitno < 20) { to = maze_exits[exitno].scene; scroll = maze_exits[exitno].scroll; }
+    char d[64];
+    snprintf(d, sizeof d, "%s", to);
+    vm->has_dest = 0;
+    int r = guarded_load(vm, d, scroll);
+    return vm->follow ? follow(vm, r) : r;
+}
+
 static int follow(cb_vm *vm, int r)
 {
     for (int guard = 0; r == CB_VM_STOP && guard < 16; guard++) {
         if (vm->stop.kind == CB_STOP_GOTO) {
             cb_vm_stop s = vm->stop;
+            if (has_ext(s.scene, ".maz") && vm->scene) {    /* 0x411E7B: the goto's scroll is the drop */
+                snprintf(vm->maze_from, sizeof vm->maze_from, "%s", vm->scene->name);
+                vm->maze_from_scroll = vm->scene->scroll;
+                vm->maze_drop = s.scroll;
+            }
             if (s.video[0]) {
                 vm->has_dest = 1;
                 snprintf(vm->dest, sizeof vm->dest, "%s", s.scene);
                 vm->dest_scroll = s.scroll;
                 r = guarded_load(vm, s.video, 0);
                 if (has_ext(s.scene, ".maz")) maze_sync(vm);
+            } else if (has_ext(s.scene, ".maz")) {
+                return maze_stop(vm, s.scene);
             } else {
                 vm->has_dest = 0;
                 r = guarded_load(vm, s.scene, s.scroll);
@@ -3412,12 +3476,7 @@ static int follow(cb_vm *vm, int r)
             char d[64];
             snprintf(d, sizeof d, "%s", vm->dest);
             vm->has_dest = 0;
-            if (has_ext(d, ".maz")) {           /* the 3D maze game (sewers): not written yet */
-                vm->stop.kind = CB_STOP_MAZE;
-                snprintf(vm->stop.scene, sizeof vm->stop.scene, "%s", d);
-                snprintf(vm->msg, sizeof vm->msg, "('maze', '%s')", d);
-                return CB_VM_STOP;
-            }
+            if (has_ext(d, ".maz")) return maze_stop(vm, d);   /* the host runs the maze (cb_maze.c) */
             r = guarded_load(vm, d, vm->dest_scroll);
         } else {
             break;

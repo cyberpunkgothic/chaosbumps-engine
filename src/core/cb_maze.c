@@ -17,6 +17,7 @@ const char *const cb_maze_sound_names[CB_MS_COUNT] = {
 
 #define PI 3.14159265358979323846
 #define MAXSFX 8
+#define TRAIL 1000
 
 /* --- reading ---------------------------------------------------------------------------------------------- */
 
@@ -89,7 +90,8 @@ typedef struct {
     char name[32];
     int x, y, z, radius;
     int angle;
-    int tex0, nframes, frame;       /* the token's turning frames */
+    int tex0, nframes, frame;       /* the token's turning frames; the beast's walk */
+    int wander, count, trail_i, speed, turnstep, howl;     /* the beast (0x40CDF0) */
 } mactor;
 
 struct cb_maze {
@@ -112,6 +114,9 @@ struct cb_maze {
     cb_maze_sfx sfx[MAXSFX];
     int nsfx;
     float zbuf[CB_MAZE_W];
+    int trail[TRAIL][2], trail_head;
+    u32 seed;
+    int shake, shake_step, red;     /* caught: 0x422580 / 0x4225D0 */
 };
 
 static int find_tex(const cb_maze *m, const char *name)
@@ -339,6 +344,150 @@ static void touch(cb_maze *m, mactor *a, int *hit)
     /* BADGUY / MUMMY are solid only with player +0x18 set (not yet seen set) */
 }
 
+/* --- the footstep trail (engine +0x4094: 1000 points in a ring, 0x407300 / 0x407390) --- */
+
+static int trail_add(cb_maze *m, int x, int y)              /* 0x407390: the middle of the square, if new */
+{
+    int nh = (m->trail_head + 1) % TRAIL;
+    int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    int cx = x - (x < 0 ? -(ax & 0xFF) : (ax & 0xFF)) + 0x80, cy = y - (y < 0 ? -(ay & 0xFF) : (ay & 0xFF)) + 0x80;
+    const int *h = m->trail[m->trail_head];
+    if (octo(cx, cy, h[0], h[1]) <= 0xFF) return 0;
+    m->trail[nh][0] = cx; m->trail[nh][1] = cy;
+    m->trail_head = nh;
+    return 1;
+}
+
+static int trail_lag(const cb_maze *m, int i)               /* 0x407470: how far point i is behind the head */
+{
+    return m->trail_head >= i ? m->trail_head - i : m->trail_head - i + TRAIL;
+}
+
+static unsigned mrand(cb_maze *m)                           /* the MSVC rand() */
+{
+    m->seed = m->seed * 214013u + 2531011u;
+    return (m->seed >> 16) & 0x7FFF;
+}
+
+static int angle_to(int fx, int fy, int tx, int ty)         /* 0x40E1E0 */
+{
+    return ((int)floor(atan2((double)(ty - fy), (double)(tx - fx)) * 256.0 / PI + 0.5)) & 511;
+}
+
+static int angle_diff(int a, int b)                         /* 0x40CD60: a - b in -256 .. 256 */
+{
+    int d = a - b;
+    if (d > 256) d -= 512;
+    else if (d < -256) d += 512;
+    return d;
+}
+
+/* does the segment a-b cross a solid wall? (0x40D5F0, 0x42D0B0) */
+static int blocked(const cb_maze *m, int ax, int ay, int bx, int by)
+{
+    for (int i = 0; i < m->nwalls; i++) {
+        const mwall *w = &m->walls[i];
+        if (!w->solid || w->open) continue;
+        const mline *l = &w->l;
+        double rx = bx - ax, ry = by - ay, den = rx * l->dy - ry * l->dx;
+        if (den == 0) continue;
+        double qx = l->x1 - ax, qy = l->y1 - ay;
+        double t = (qx * l->dy - qy * l->dx) / den, s = (qx * ry - qy * rx) / den;
+        if (t > 0 && t < 1 && s >= 0 && s <= 1) return 1;
+    }
+    return 0;
+}
+
+/* 0x40D140: the beast moves v along its angle; walls (126 from it) slide it as they do the player */
+static int beast_move(cb_maze *m, mactor *a, int v)
+{
+    int o[2] = { a->x, a->y };
+    int p[2] = { a->x + ftol(mcos(m, a->angle) * v), a->y + ftol(msin(m, a->angle) * v) };
+    int tries = 0, last = -1, hitwall = 0, ok = 0;
+    while (!ok && tries < 3) {
+        int idx = -1, wang = 0;
+        int d = nearest(m, p[0], p[1], &idx, &wang);
+        if (d < 126 && idx != last) {
+            last = idx; hitwall = 1;
+            slide(m, &m->walls[idx].l, wang, a->angle, o, p, &tries, 0, 126);
+        } else ok = 1;
+    }
+    if (ok) { a->x = p[0]; a->y = p[1]; }
+    return hitwall || !ok;
+}
+
+static void beast_turn(mactor *a, int diff)                 /* 0x40D4D0: at most 7 a frame */
+{
+    int s = diff < 0 ? -a->turnstep : a->turnstep;
+    if ((s < 0 ? -s : s) > (diff < 0 ? -diff : diff)) s = diff;
+    a->angle = (a->angle + s) & 511;
+}
+
+/* 0x40D530 / 0x40D400: face trail point t, then walk to it (faster the further behind it is) */
+static void beast_follow(cb_maze *m, mactor *a, const int *t)
+{
+    int diff = angle_diff(angle_to(a->x, a->y, t[0], t[1]), a->angle);
+    if ((diff < 0 ? -diff : diff) > 10) { beast_turn(a, diff); return; }
+    int v = a->speed, lag = trail_lag(m, a->trail_i);
+    if (lag > 30) v = lag / 30 * a->speed;
+    int dt = octo(t[0], t[1], a->x, a->y) - a->radius, dp = octo(m->px, m->py, a->x, a->y) - a->radius - 107;
+    if (v > dp) v = dp;
+    if (v > dt) v = dt;
+    a->angle = (a->angle + diff) & 511;
+    if (v > 0) beast_move(m, a, v);
+    if (octo(a->x, a->y, t[0], t[1]) <= a->radius + 50) {  /* 0x40D140's end */
+        if (trail_lag(m, a->trail_i)) a->trail_i = (a->trail_i + 1) % TRAIL;    /* on to the next point */
+        else { a->wander = 1; a->count = 50; }              /* the trail's end: wander again (0x40D5C0) */
+    }
+}
+
+/* Wandering (0x40DE10's seven states follow the walls; ours: walk on, turn a quarter at a wall) and looking
+ * for the trail (0x40D6D0; ours: the newest trail point it can see) */
+static void beast_wander(cb_maze *m, mactor *a)
+{
+    if (--a->count <= 0) {
+        a->count = 50;
+        if (trail_lag(m, a->trail_i)) {
+            for (int k = 0; k < TRAIL && k < 200; k++) {
+                int i = (m->trail_head - k + TRAIL) % TRAIL;
+                const int *t = m->trail[i];
+                if (octo(a->x, a->y, t[0], t[1]) < 2048 && !blocked(m, a->x, a->y, t[0], t[1])) {
+                    a->trail_i = i; a->wander = 0;
+                    return;
+                }
+            }
+        }
+    }
+    if (beast_move(m, a, a->speed)) a->angle = (a->angle + ((mrand(m) & 1) ? 128 : -128)) & 511;
+}
+
+/* 0x40E2D0: one frame of the beast.  Returns 1 when it has caught the player. */
+static int beast_step(cb_maze *m, mactor *a)
+{
+    if (a->wander) beast_wander(m, a);
+    else {
+        int lag = trail_lag(m, a->trail_i) - 20;            /* 0x40E190: the further behind, the likelier */
+        if (lag > 40) lag = 40;
+        if (lag >= (int)(mrand(m) % 100)) { a->wander = 1; a->count = 50; }
+        else beast_follow(m, a, m->trail[a->trail_i]);
+    }
+    int d = octo(m->px, m->py, a->x, a->y);
+    if (d < 0) d = -d;
+    a->howl++;                                              /* the howls: likelier the nearer */
+    if ((int)(mrand(m) % (unsigned)(10000 / (d >= 1280 ? 1 : 10))) < a->howl) {
+        int vol = d >= 1280 ? -(d / 2) : 0;
+        if (vol < -1000) vol = -1000;
+        sfx(m, CB_MS_HOWL1 + (int)(mrand(m) % 3), vol);
+        a->howl = 0;
+    }
+    a->frame = (a->frame + 1) % 7;
+    if (d < a->radius + 115 && !blocked(m, a->x, a->y, m->px, m->py)) {
+        sfx(m, CB_MS_HOWL4, 0);
+        return 1;
+    }
+    return 0;
+}
+
 static void player_move(cb_maze *m)                         /* 0x421550 */
 {
     m->back = m->speed < 0;
@@ -367,7 +516,10 @@ static void player_move(cb_maze *m)                         /* 0x421550 */
     if (m->bob < 3) m->eye += 4; else m->eye -= 4;
     m->bob = (m->bob + 1) % 6;
     m->px = p[0]; m->py = p[1];
-    if (m->speed != 0) m->steps = (m->steps + 1) % 3;   /* every third: the footstep trail (the beast) */
+    if (m->speed != 0) {                                    /* the footstep trail the beast follows */
+        m->steps = (m->steps + 1) / 3;
+        if (m->steps == 0 && !trail_add(m, m->px, m->py)) m->steps = 2;
+    }
 }
 
 /* 0x406F60: a door (DOOR*, ENDEXITDOOR*) opens or shuts: open, it drops its own height below the floor */
@@ -429,7 +581,12 @@ int cb_maze_step(cb_maze *m, const cb_maze_input *in, cb_maze_sfx *out, int *nou
 {
     m->nsfx = 0;
     m->recentre = 0;
-    if (!m->done) {
+    if (m->shake > 0) {                                     /* caught: 0x4225D0, the view shakes, then out */
+        if (m->shake_step < 0) m->shake_step += m->shake;
+        else m->shake_step -= m->shake;
+        m->eye += m->shake_step;
+        if (--m->shake == 0) { m->eye += 8; m->done = CB_MAZE_CAUGHT; }
+    } else if (!m->done) {
         if (in->keys & CB_MK_QUIT) m->done = CB_MAZE_QUIT;
         else {
             int turn = 0;
@@ -458,6 +615,13 @@ int cb_maze_step(cb_maze *m, const cb_maze_input *in, cb_maze_sfx *out, int *nou
         if (!m->left && !m->all_done) {                     /* 0x4087E0: the last token */
             sfx(m, CB_MS_WIN, 0);
             all_tokens(m);
+        }
+        for (int i = m->nactors; i-- > 0 && !m->done && !m->shake;) {     /* the actors, last first */
+            mactor *a = &m->actors[i];
+            if (a->alive && a->kind == A_BEAST && beast_step(m, a)) {
+                sfx(m, CB_MS_MUSIC_STOP, 0);                /* 0x422670: the music stops, red, shake */
+                m->red = 1; m->shake = 8; m->shake_step = 8;
+            }
         }
         for (int i = 0; i < m->nactors; i++) {
             mactor *a = &m->actors[i];
@@ -491,7 +655,8 @@ static void add_actor(cb_maze *m, const mloc *o, int kind)
         a->radius = a->tex0 >= 0 ? m->tex[a->tex0].h / 2 : 32;
     } else {
         a->tex0 = find_tex(m, "E_S0_1");
-        a->radius = 128;
+        a->radius = a->tex0 >= 0 ? m->tex[a->tex0].h / 2 : 128;
+        a->wander = 1; a->count = 50; a->speed = 30; a->turnstep = 7;   /* 0x40CDF0, 0x40D5C0 */
     }
 }
 
@@ -548,6 +713,9 @@ cb_maze *cb_maze_new(const u8 *tex, size_t texn, const u8 *maz, size_t mazn, int
     if (!start) { snprintf(err, errn, "no %s in the maze", want); cb_maze_free(m); return NULL; }
     m->px = start->x; m->py = start->y; m->angle = start->angle & 511;
     m->eye = m->eye0 = start->height;
+    for (int i = 0; i < TRAIL; i++) { m->trail[i][0] = m->px; m->trail[i][1] = m->py; }   /* 0x407300 */
+    m->trail_head = 0;
+    m->seed = 1;                                            /* the host seeds it from the clock (cb_maze_seed) */
     if (won) all_tokens(m);
     m->nsfx = 0;
     return m;
@@ -636,7 +804,11 @@ static int hit_cmp(const void *a, const void *b)
 
 void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
 {
-    if (pal) memcpy(pal, m->pal, 768);
+    if (pal) {
+        memcpy(pal, m->pal, 768);
+        if (m->red)                                         /* caught: the red palette (ours: gb.exe's table, +0x12, not yet read) */
+            for (int i = 0; i < 255; i++) { pal[3 * i + 1] /= 4; pal[3 * i + 2] /= 4; }
+    }
     double a0 = m->angle * PI / 256.0, ca0 = cos(a0), sa0 = sin(a0);
     hit *hits = malloc(sizeof *hits * (m->nwalls + 1));
     if (!hits) abort();
@@ -706,7 +878,7 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
             int dir = ((a->angle - (int)floor(to + 0.5)) & 0x1E0) >> 5;
             if (dir >= 8) { mirror = 1; dir = 15 - dir; }
             char nm[16];
-            snprintf(nm, sizeof nm, "E_S%d_1", dir);
+            snprintf(nm, sizeof nm, "E_S%d_%d", dir, a->frame + 1);
             int f = find_tex(m, nm);
             if (f >= 0) ti = f;
         }
@@ -733,3 +905,19 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
         }
     }
 }
+
+void cb_maze_debug(const cb_maze *m, char *out, size_t n)  /* tests: where the beasts are */
+{
+    size_t k = 0;
+    out[0] = 0;
+    for (int i = 0; i < m->nactors && k + 1 < n; i++) {
+        const mactor *a = &m->actors[i];
+        if (a->kind != A_BEAST) continue;
+        int w = snprintf(out + k, n - k, "%s %d,%d a%d %s lag %d; ", a->name, a->x, a->y, a->angle,
+                         a->wander ? "wander" : "follow", trail_lag(m, a->trail_i));
+        if (w < 0) break;
+        k += (size_t)w;
+    }
+}
+
+void cb_maze_seed(cb_maze *m, u32 seed) { m->seed = seed; }   /* gb.exe: srand(time()) (0x407490) */

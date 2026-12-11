@@ -45,7 +45,8 @@ int cb_vm_run_for(cb_vm *vm, double ms, const cb_vm_input *in, int nin);
 
 const char *cb_vm_stop_text(const cb_vm *vm);  /* e.g. ('goto', 0, 'wv100.gsf', 1256) */
 enum { CB_STOP_NONE, CB_STOP_GOTO, CB_STOP_VIDEO_END, CB_STOP_SHELL, CB_STOP_STOP,
-       CB_STOP_MAZE /* follow: the next scene is a 3D maze (.maz), not written yet; stop.scene = it */,
+       CB_STOP_MAZE /* follow: the next scene is a 3D maze (.maz): stop.scene = it, stop.scroll = the drop;
+                       the host plays it (cb_maze.h) and then calls cb_vm_maze_end */,
        CB_STOP_QUIT /* QUIT in the options menu */ };
 typedef struct cb_vm_stop {
     int kind;
@@ -53,6 +54,13 @@ typedef struct cb_vm_stop {
     int scroll;
 } cb_vm_stop;
 const cb_vm_stop *cb_vm_stop_info(const cb_vm *vm);
+
+/* The maze stopped at: won before (it then has no tokens and its locked exit doors are open)? */
+int cb_vm_maze_won_before(const cb_vm *vm);
+/* The maze is over (0x422900): exitno = the exit taken, -1 = quit or caught; won = cb_maze_won; tokens = taken.
+ * Sets the mazes-won bits and the token count, then loads where the exit leads (-1: back to the scene the
+ * drop left).  Returns as cb_vm_start. */
+int cb_vm_maze_end(cb_vm *vm, int exitno, int won, int tokens);
 
 /* Save slots 0-5 (gb.exe kept them in the registry; the host stores them).  read: the slot's label into label
  * ("" if empty) and, when blob is not NULL, its save (malloc'd); 0 = empty or unreadable.  write: 0 = failed. */
