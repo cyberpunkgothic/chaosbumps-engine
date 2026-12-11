@@ -223,7 +223,9 @@ hp160, vk170, vv260, and bb311 (and changes wv800 and wack.gsf). wv300 sets it o
 Plaza (with 0xC0000012 = 0x56333087), and hp100 sets it again on the first walk back; no script ever
 clears it, so in the original those five drops shut for good early on. For reference shots,
 `MazeReference.bat`'s disk has the save "PLAZA MAZES" (slot 5): hp100 at scroll 3728, by hp102, with the
-flag clear (built from "MAZE TEST" by `.tmp/plazasave/make.py`, 11 December 2026).
+flag clear (built from "MAZE TEST" by `.tmp/plazasave/make.py`, 11 December 2026). Checked with it by
+the user: a Plaza maze gate that sits slightly out of line with its walls is the same in the original
+(level data, not our renderer): leave it.
 
 ## Our implementation (src/core/cb_maze.c) and what is still to do
 
