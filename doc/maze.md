@@ -12,8 +12,19 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   - *Static* walls (0x427A40, 0x90-byte objects): line, 6 CString texture names (in pairs, one per side:
     ceiling, wall, floor; empty = none, e.g. a door's), u16 x 4 (`0, 256, 0, 0` throughout), u8 x 3, u16 k
     (k >= 5: u8, u16, u16, k -= 5) + k bytes.
-  - *Dynamic* walls (0x424960, 0x60 bytes): line, CString texture, u16 x 5, u8, u32 (version 1). Only
-    maze2 (1) and maze10 (26) have any.
+  - *Dynamic* objects (CMerlinDynamic, 0x424960, 0x60 bytes): line, CString texture, u16 x 5, u8, u32
+    (version 1). Only maze2 (1) and maze10 (26) have any. **Not walls** (checked 11 December 2026): a
+    dynamic is a point object, the same class the game makes at run time for every token, beast and mummy
+    sprite (0x402E90 -> 0x424820, added to world +0x30 by 0x424670). The line is unused (all zero); the
+    u16s are +0x48 bottom, +0x4A top, +0x4C radius, +0x4E x, +0x50 y (constructor defaults 0, 0x100,
+    0x80); +0x44 the texture (looked up only if the name isn't empty); the u8 is +0x54 = solid
+    (0x426A00: hit when the octagon distance <= radius + r). Named ones join the name map 0x4452E8,
+    like the switch/door walls, so the EXIT pass (0x407E70) and the ANIMSEQ pass (0x408320) see them.
+    **Maze 2's one** is all defaults: no name, no texture, at 1792, 44032, outside the 23040 map. Nothing
+    can reach, draw or trigger it: an editor leftover, ignored on purpose. **Maze 10's 26** are
+    `EXIT_19_00`-`_25` (texture `EXIT`, not in mummy.tex; `_25` has none), radius 128, solid: the mummy
+    maze's exits.
+    Worlds keep the lists at +0x1C statics, +0x30 dynamics, +0x44 locations, +0x58 BSP.
   - *Locations* (0x427640, 0x14 bytes): name, u16 x, u16 y, u16, u16 (players: 255 or 256, then 64 or
     65: facing?), u16 m + m bytes.
   - *BSP* nodes (0x42D680, 0x60 bytes): line, u16 x 4, u16, double x 2, u16 m + m bytes. As many as
@@ -271,6 +282,6 @@ the user: a Plaza maze gate that sits slightly out of line with its walls is the
   to black. WASD work as the arrow keys (ours). `--maze-at X,Y,A` (tests) starts somewhere else;
   `--maze-keys` runs also use seed 1.
 - Not yet: the mummy maze (maze10: mummy.tex has only OLDWOOD and the mummy, its exits are dynamic walls,
-  the mummy's own rules 0x40E8B0, the start turn, the `!MUM!30!60!14!` name parameters); dynamic walls
-  (mazes 2 and 10); the cheat (`fizbin`); the light setup's per-colour limits; the original's own shade
+  the mummy's own rules 0x40E8B0, the start turn, the `!MUM!30!60!14!` name parameters, its 26 exit
+  dynamics); the cheat (`fizbin`); the light setup's per-colour limits; the original's own shade
   rule; its texture detail (the original draws blockier, at lower resolution).

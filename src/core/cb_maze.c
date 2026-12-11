@@ -237,7 +237,9 @@ static int load_maz(cb_maze *m, const u8 *d, size_t n, char *err, size_t errn)
         if (k > 0) take(&r, (size_t)k);
         if (w->hi <= w->lo) w->hi = w->lo + 256;
     }
-    u32 nd = rcount(&r);                                    /* dynamic walls (mazes 2 and 10): not yet */
+    /* Dynamic objects (0x424960): point sprites, not walls.  Maze 2's only one is an unreachable leftover
+     * (no name, no texture, off the map); maze 10's are its exits (not yet).  See doc/maze.md. */
+    u32 nd = rcount(&r);
     for (u32 i = 0; i < nd && !r.bad; i++) {
         char name[32], t[32];
         mline l;
