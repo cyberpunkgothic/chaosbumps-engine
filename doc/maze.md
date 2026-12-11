@@ -5,9 +5,27 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
 
 ## Files (disk1.cfs / disk2.cfs)
 
-- `maze1.maz`-`maze10.maz` (5-39 KB): "DMAZ" files. Wall segments in grid coordinates with texture names
-  per side (CEILING / WALL / FLOOR pairs: a Doom-like sector and wall layout), then what looks like a BSP
-  tree (partition line x1, y1, x2, y2, children, ffff = none, a double 1.0). Placed things by name:
+- `maze1.maz`-`maze10.maz` (5-39 KB): "DMAZ" files. **Decoded 11 December 2026** (`tools/mmaz.py
+  list|check|map`; world reader 0x424240): "DMAZ", u32 version (1: the lists carry no class tags; a file
+  without "DMAZ" would be version 0 with MFC class tags), u16 x 4 bounds (0, 0, 23040, 23040: 90 x 90
+  squares of 256 units), then four lists, each a count (u16, ffff = u32) of records:
+  - *Static* walls (0x427A40, 0x90-byte objects): line, 6 CString texture names (in pairs, one per side:
+    ceiling, wall, floor; empty = none, e.g. a door's), u16 x 4 (`0, 256, 0, 0` throughout), u8 x 3, u16 k
+    (k >= 5: u8, u16, u16, k -= 5) + k bytes.
+  - *Dynamic* walls (0x424960, 0x60 bytes): line, CString texture, u16 x 5, u8, u32 (version 1). Only
+    maze2 (1) and maze10 (26) have any.
+  - *Locations* (0x427640, 0x14 bytes): name, u16 x, u16 y, u16, u16 (players: 255 or 256, then 64 or
+    65: facing?), u16 m + m bytes.
+  - *BSP* nodes (0x42D680, 0x60 bytes): line, u16 x 4, u16, double x 2, u16 m + m bytes. As many as
+    statics in every maze.
+  Here *name* (0x42D500) = CString + u16 n + n x u16 and *line* (0x42CED0) = name, u16 x1, y1, x2, y2, u16 m
+  + m bytes. All ten parse; mazes 1, 3 and 6 end exactly at the file's end, the others leave 2-10,881
+  bytes that the game never reads: fragments of older saves of the same maze (maze4's tail is a bigger
+  STONE51 version), left by an editor that didn't truncate.
+  Maze 3 (the sewers under the village trash cans): 92 walls, drops `PLAYER_5` / `PLAYER_6`, two beasts,
+  32 tokens, `SWITCH0_1` / `SWITCH_2` opening `ENDEXITDOOR_1` / `_2` in front of the exits `EXIT00_6`
+  (EXIT_VV) and `EXIT02_5` (EXIT_WV). Named walls and switches pair up by suffix (`SWITCH_SECRETDOOR_2`
+  opens `DOOR_SECRETDOOR_2`). Placed things by name:
   `PLAYER_n` (start points, one per drop), `TOKEN00`-`TOKEN94`, `BADGUY_nn` (the beast in the sewers,
   mazes 1-9), `MUMMY_01` (maze 10 only), `SWITCH_*`, `DOOR_*`, `SECRET_DOOR`, `EXIT_<area>` (EXIT_WV,
   EXIT_HP, EXIT_BB, EXIT_VV, EXIT_VK, EXIT_DC: the way out to each part of the park), `ENDEXITDOOR_n`.
