@@ -229,7 +229,23 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   behind bars and other see-through walls. **The beast's wandering**: ported 11 December 2026 (above);
   one change: a new beast's search count starts at 50, where gb.exe leaves it unset (0x40CDF0 calls
   0x40D5C0 before it sets +0x78), which can stop a beast looking for the trail until it has once
-  followed it. **The red palette**
+  followed it. **Beast fixes (ours, 11 December 2026)**, against the maze 4 findings above and because a
+  parked beast can block the player's way:
+  - *Inside the maze*: `build_inside` flood-fills a grid of 64-unit cells from every location, blocked by
+    solid walls (doors and exit doors count as open), so the outside, and maze 4's gap, are out of
+    bounds. A move or arc step out of bounds is refused, and a wandering beast turns round.
+  - *Arcs*: a state 4 step stops (state 1) if it would cross a wall, leave the maze or end within 120 of
+    a wall, and a first step of more than 40 (the arc starting round the far side) walks on in state 2.
+  - *Bumps*: beasts that already overlap may move apart (a move only counts as a bump when it ends
+    closer than the radii and no further apart than before). A bump that would turn 0 units turns 256.
+    After a bump the beast walks away for 30 frames: state 1 keeps sliding along the walls instead of
+    taking a new wall, as in a one-beast-wide corridor every step touches a wall, and the follower could
+    send it straight back (in maze 4 that locked BADGUY_01 and 03 in a dead end).
+  - *Stuck*: a wanderer that has not moved for 60 frames outside state 0 (in maze 6 BADGUY_02 swapped
+    between two walls meeting at a sharp angle, turning on the spot) turns round and walks on.
+  Check (scratch, `.tmp/maze4map/check.py`): mazes 1-9, 3000 frames, no wall crossings and no beast
+  out of the maze or parked, except maze 7's BADGUY_01 and 02, which start shut in behind DOOR_7 and
+  DOOR_5 (the maze's design). Map: `build/preview/maze4_beasts_map_fixed.png`. **The red palette**
   (ours: green and blue quartered). **The caught shake** runs one step per 67 ms frame, not 34 ms.
   **Wall texture sides**: side B (the cross >= 0 side) is mirrored so signs read from both sides.
   **Door opening** is instant, as gb.exe's (0x406F60), not animated.

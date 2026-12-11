@@ -103,6 +103,8 @@ typedef struct {
        +0x44, +0x48), the corner it rounds (+0x84) at angle +0x94, the point it heads for (+0x98) */
     int state, next, wall, prev_wall, turn_left, t74, hit, nhit, hits[4];
     int cx, cy, arc, tx, ty;
+    int lx, ly, still;              /* ours: frames the wanderer has not moved (see beast_wander) */
+    int away;                       /* ours: frames left walking away from a beast it bumped */
 } mactor;
 
 struct cb_maze {
@@ -128,7 +130,13 @@ struct cb_maze {
     int trail[TRAIL][2], trail_head;
     u32 seed;
     int shake, shake_step, red;     /* caught: 0x422580 / 0x4225D0 */
+    /* ours: the maze's inside, 64-unit cells reachable from its start points without crossing a solid wall
+       (doors count as open); beasts never move outside it (see in_bounds) */
+    u8 *inb;
+    int gx0, gy0, gw, gh;
 };
+
+#define CELL 64
 
 static int find_tex(const cb_maze *m, const char *name)
 {
@@ -414,6 +422,71 @@ static void wander_start(mactor *a)                          /* 0x40D5C0 */
     a->wander = 1; a->state = 1; a->turn_left = -1; a->count = 50;
 }
 
+/* ours: does segment a-b touch line l? (integer, ends included) */
+static int seg_touch(long long ax, long long ay, long long bx, long long by, const mline *l)
+{
+    long long x1 = l->x1, y1 = l->y1, x2 = l->x2, y2 = l->y2;
+    long long d1 = (x2 - x1) * (ay - y1) - (y2 - y1) * (ax - x1), d2 = (x2 - x1) * (by - y1) - (y2 - y1) * (bx - x1);
+    long long d3 = (bx - ax) * (y1 - ay) - (by - ay) * (x1 - ax), d4 = (bx - ax) * (y2 - ay) - (by - ay) * (x2 - ax);
+    return (d1 > 0 ? 1 : d1 < 0 ? -1 : 0) * (d2 > 0 ? 1 : d2 < 0 ? -1 : 0) <= 0 &&
+           (d3 > 0 ? 1 : d3 < 0 ? -1 : 0) * (d4 > 0 ? 1 : d4 < 0 ? -1 : 0) <= 0;
+}
+
+/* ours: the maze's inside - 64-unit cells reachable from the start points (players, beasts, tokens) without
+ * crossing a solid wall; doors and locked exit doors count as open.  Some mazes have gaps out into the
+ * empty space round them (maze 4: x 5120, y 2048-2304), reached only by cutting corners. */
+static void build_inside(cb_maze *m)
+{
+    int minx = 1 << 30, miny = 1 << 30, maxx = -(1 << 30), maxy = -(1 << 30);
+    for (int i = 0; i < m->nwalls; i++) {
+        const mline *l = &m->walls[i].l;
+        int lo = l->x1 < l->x2 ? l->x1 : l->x2, hi = l->x1 < l->x2 ? l->x2 : l->x1;
+        if (lo < minx) minx = lo;
+        if (hi > maxx) maxx = hi;
+        lo = l->y1 < l->y2 ? l->y1 : l->y2; hi = l->y1 < l->y2 ? l->y2 : l->y1;
+        if (lo < miny) miny = lo;
+        if (hi > maxy) maxy = hi;
+    }
+    if (minx > maxx) return;
+    m->gx0 = minx / CELL - 2; m->gy0 = miny / CELL - 2;
+    m->gw = maxx / CELL + 3 - m->gx0; m->gh = maxy / CELL + 3 - m->gy0;
+    m->inb = calloc((size_t)m->gw * m->gh, 1);
+    int *stack = malloc(sizeof *stack * (size_t)m->gw * m->gh);
+    if (!m->inb || !stack) abort();
+    int top = 0;
+    for (int i = 0; i < m->nlocs; i++) {
+        int cx = m->locs[i].x / CELL - m->gx0, cy = m->locs[i].y / CELL - m->gy0;
+        if (cx < 0 || cy < 0 || cx >= m->gw || cy >= m->gh || m->inb[cy * m->gw + cx]) continue;
+        m->inb[cy * m->gw + cx] = 1;
+        stack[top++] = cy * m->gw + cx;
+    }
+    static const int step[4][2] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
+    while (top) {
+        int c = stack[--top], cx = c % m->gw, cy = c / m->gw;
+        int ax = (cx + m->gx0) * CELL + CELL / 2, ay = (cy + m->gy0) * CELL + CELL / 2;
+        for (int k = 0; k < 4; k++) {
+            int nx = cx + step[k][0], ny = cy + step[k][1];
+            if (nx < 0 || ny < 0 || nx >= m->gw || ny >= m->gh || m->inb[ny * m->gw + nx]) continue;
+            int bx = ax + step[k][0] * CELL, by = ay + step[k][1] * CELL, wall = 0;
+            for (int i = 0; i < m->nwalls && !wall; i++) {
+                const mwall *w = &m->walls[i];
+                if (w->solid && w->kind != W_DOOR && w->kind != W_ENDDOOR) wall = seg_touch(ax, ay, bx, by, &w->l);
+            }
+            if (wall) continue;
+            m->inb[ny * m->gw + nx] = 1;
+            stack[top++] = ny * m->gw + nx;
+        }
+    }
+    free(stack);
+}
+
+static int in_bounds(const cb_maze *m, int x, int y)
+{
+    if (!m->inb) return 1;
+    int cx = (x >= 0 ? x : x - CELL + 1) / CELL - m->gx0, cy = (y >= 0 ? y : y - CELL + 1) / CELL - m->gy0;
+    return cx >= 0 && cy >= 0 && cx < m->gw && cy < m->gh && m->inb[cy * m->gw + cx];
+}
+
 /* 0x40D140: the beast moves v along its angle (v < 0: backwards); walls (126 from it) slide it as they do the
  * player, and are noted for the wall follower.  Bumping into another beast keeps it where it was and turns
  * it.  After a move: reaching its trail point (radius + 50) takes the next one, or at the trail's head starts
@@ -433,15 +506,25 @@ static void beast_move(cb_maze *m, mactor *a, int v)
             slide(m, &m->walls[idx].l, wang, a->angle, o, p, &tries, 0, 126);
         } else ok = 1;
     }
+    if (ok && !in_bounds(m, p[0], p[1])) {                  /* ours: never out of the maze */
+        ok = 0;
+        if (a->wander) { a->state = 0; a->turn_left = 256; a->next = 1; }   /* turn round, wander on */
+    }
     if (ok)
         for (int i = m->nactors; i-- > 0;) {                /* 0x40D29C: the other beasts (type 3) */
             const mactor *b = &m->actors[i];
             if (b == a || !b->alive || b->kind != A_BEAST) continue;
-            int d = octo(p[0], p[1], b->x, b->y);
-            if ((d < 0 ? -d : d) < a->radius + b->radius) {
+            int d = octo(p[0], p[1], b->x, b->y), d0 = octo(o[0], o[1], b->x, b->y);
+            if (d < 0) d = -d;
+            if (d0 < 0) d0 = -d0;
+            /* gb.exe stops any move that ends this close; ours lets beasts that already overlap move apart
+               (else they stay parked for good, and may block your way) */
+            if (d < a->radius + b->radius && d <= d0) {
                 p[0] = o[0]; p[1] = o[1];
                 a->state = 0; a->turn_left = (a->angle + 128) & 511;   /* a turn of that many units */
+                if (!a->turn_left) a->turn_left = 256;      /* ours: facing 384 gave no turn at all */
                 a->count = 50; a->wander = 1; a->next = 1;
+                a->away = 30;                               /* ours: walk away first (state 1) */
             }
         }
     a->hit = a->nhit != 0;
@@ -596,10 +679,15 @@ static void wall_follow(cb_maze *m, mactor *a)
     case 0:
         turn_queue(a);
         break;
-    case 1:                                                 /* straight on until a wall */
+    case 1: {                                               /* straight on until a wall */
+        int ox = a->x, oy = a->y;
         beast_move(m, a, a->speed);
-        if (a->hit) new_wall(m, a);
+        /* ours: in a corridor one beast wide every step touches a wall, and the wall it then follows may
+           lead straight back into the beast it bumped (two beasts can lock each other in a dead end like
+           that).  So after a bump it keeps sliding along the walls while it can. */
+        if (a->hit && !(a->away > 0 && (a->x != ox || a->y != oy))) new_wall(m, a);
         break;
+    }
     case 2: {                                               /* along the wall to the point past its end */
         a->hit = 0;
         int diff = angle_diff(angle_to(a->x, a->y, a->tx, a->ty), a->angle);
@@ -626,10 +714,22 @@ static void wall_follow(cb_maze *m, mactor *a)
     case 4: {                                               /* round the corner on an arc */
         int diff = angle_diff(a->turn_left, a->arc);
         if ((diff < 0 ? -diff : diff) < 5) { a->state = 2; break; }
+        int arc = wrap(a->arc - 5);
+        int nx = a->cx + ftol(mcos(m, arc) * 131.0), ny = a->cy + ftol(msin(m, arc) * 131.0);
+        /* ours: gb.exe places the beast on the arc with no wall test, so where another wall joins the corner
+           it swings through it (and can end up out of the maze); we stop the arc there and go straight on */
+        int widx = -1, wang = 0;
+        if (blocked(m, a->x, a->y, nx, ny) || !in_bounds(m, nx, ny) || nearest(m, nx, ny, &widx, &wang) < 120) {
+            a->state = 1;                                   /* the arc would run into a wall */
+            break;
+        }
+        /* the arc only runs one way round, so with the wall on the beast's right its start is on the far
+           side of the corner and the first step jumps round it: walk to the next point instead (ours) */
+        int jump = octo(a->x, a->y, nx, ny);
+        if ((jump < 0 ? -jump : jump) > 40) { a->state = 2; break; }
         a->angle = wrap(a->angle - 5);
-        a->arc = wrap(a->arc - 5);
-        a->x = a->cx + ftol(mcos(m, a->arc) * 131.0);
-        a->y = a->cy + ftol(msin(m, a->arc) * 131.0);
+        a->arc = arc;
+        a->x = nx; a->y = ny;
         break;
     }
     case 6: {                                               /* (nothing sets it) */
@@ -685,6 +785,14 @@ static void beast_wander(cb_maze *m, mactor *a)
     }
     if (a->count == 0) a->count = 50;
     wall_follow(m, a);
+    if (a->away > 0 && a->state != 0) a->away--;
+    /* ours: where two walls meet at a sharp angle the follower can swap between them for ever, turning on
+       the spot, and a beast parked in a corridor blocks the player's way.  After 2 s without moving (the
+       turn of state 0 aside) it turns round and walks on. */
+    if (a->x == a->lx && a->y == a->ly && a->state != 0) {
+        if (++a->still >= 60) { a->state = 0; a->turn_left = 256; a->next = 1; a->wall = -1; a->still = 0; }
+    } else a->still = 0;
+    a->lx = a->x; a->ly = a->y;
 }
 
 /* 0x40E2D0: one frame of the beast.  Returns 1 when it has caught the player. */
@@ -922,6 +1030,7 @@ cb_maze *cb_maze_new(const u8 *tex, size_t texn, const u8 *maz, size_t mazn, int
                                                 (int)(m->pal[3 * c + 2] * f));
     }
     if (getenv("CB_MAZE_SHADE")) shade_div = atof(getenv("CB_MAZE_SHADE"));    /* tests: calibration */
+    build_inside(m);
     m->actors = calloc(m->nlocs ? m->nlocs : 1, sizeof *m->actors);
     if (!m->actors) abort();
     char want[32];
@@ -953,7 +1062,7 @@ void cb_maze_free(cb_maze *m)
 {
     if (!m) return;
     for (int i = 0; i < m->ntex; i++) { free(m->tex[i].pix); free(m->tex[i].opq); }
-    free(m->tex); free(m->walls); free(m->locs); free(m->actors);
+    free(m->tex); free(m->walls); free(m->locs); free(m->actors); free(m->inb);
     free(m);
 }
 
