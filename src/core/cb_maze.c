@@ -18,6 +18,12 @@ const char *const cb_maze_sound_names[CB_MS_COUNT] = {
 #define PI 3.14159265358979323846
 #define MAXSFX 8
 #define TRAIL 1000
+/* Shade step = distance^2 / SHADE_DIV (ours, fitted 11 December 2026 to a DOSBox-X capture of maze 3's start:
+   near walls almost unshaded, falling off with distance; floor, walls and the door frame compared).
+   CB_MAZE_SHADE overrides it in tests: 0 = no shading. */
+#define SHADE_DIV 90000.0
+
+static double shade_div = SHADE_DIV;
 
 /* --- reading ---------------------------------------------------------------------------------------------- */
 
@@ -113,7 +119,7 @@ struct cb_maze {
     int recentre;
     cb_maze_sfx sfx[MAXSFX];
     int nsfx;
-    float zbuf[CB_MAZE_W];
+    float zbuf[CB_MAZE_ROWS][CB_MAZE_W];   /* each view pixel's wall distance (sprites hide behind bars too) */
     int trail[TRAIL][2], trail_head;
     u32 seed;
     int shake, shake_step, red;     /* caught: 0x422580 / 0x4225D0 */
@@ -694,6 +700,7 @@ cb_maze *cb_maze_new(const u8 *tex, size_t texn, const u8 *maz, size_t mazn, int
             m->shade[k][c] = (u8)nearest_colour(m->pal, (int)(m->pal[3 * c] * f), (int)(m->pal[3 * c + 1] * f),
                                                 (int)(m->pal[3 * c + 2] * f));
     }
+    if (getenv("CB_MAZE_SHADE")) shade_div = atof(getenv("CB_MAZE_SHADE"));    /* tests: calibration */
     m->actors = calloc(m->nlocs ? m->nlocs : 1, sizeof *m->actors);
     if (!m->actors) abort();
     char want[32];
@@ -742,13 +749,16 @@ void cb_maze_where(const cb_maze *m, int *x, int *y, int *angle) { *x = m->px; *
 
 /* --- the renderer (ours) ---------------------------------------------------------------------------------- */
 
-#define FOCAL 554.2562584220407     /* 320 / tan(30 degrees) */
-#define HORIZON (CB_MAZE_TOP + CB_MAZE_ROWS / 2)
-#define SHADE_STEP 40.0             /* world units per shade step: to be matched to the original */
-
+/* Columns are spread by equal angles over the 60 degree view, as gb.exe's 0x42A580 steps them (85.33 angle
+   units over the width), not by tangent. The vertical scale and the horizon are ours, measured 11 December 2026
+   against a DOSBox-X capture of maze 3's start (its door frame: edges within 3 pixels). */
+#define COLS_PER_RAD (CB_MAZE_W / (PI / 3.0))
+#define FOCAL_Y 470.0
+#define HORIZON 236
 static int shade_of(double dist)
 {
-    int k = (int)(dist / SHADE_STEP);
+    if (shade_div <= 0) return 0;
+    int k = (int)(dist * dist / shade_div);
     return k < 0 ? 0 : k > 63 ? 63 : k;
 }
 
@@ -764,7 +774,7 @@ static void flat(cb_maze *m, u8 *pix, int c, int y0, int y1, double ca, double s
     for (int y = y0; y <= y1; y++) {
         double dy = ceiling ? HORIZON - y - 0.5 : y + 0.5 - HORIZON;
         if (dy <= 0) continue;
-        double perp = h * FOCAL / dy, d = perp / rel;
+        double perp = h * FOCAL_Y / dy, d = perp / rel;
         double wx = m->px + ca * d, wy = m->py + sa * d;
         int u = ((int)floor(wx)) & 255, v = ((int)floor(wy)) & 255;
         u = u * t->w / 256; v = v * t->h / 256;
@@ -779,7 +789,7 @@ static void wall_column(cb_maze *m, u8 *pix, int c, const hit *h, int transparen
     if (ti < 0) return;
     const mtex *t = &m->tex[ti];
     if (!t->w || !t->h) return;
-    double top = HORIZON - (w->hi - m->eye) * FOCAL / h->dist, bot = HORIZON + (m->eye - w->lo) * FOCAL / h->dist;
+    double top = HORIZON - (w->hi - m->eye) * FOCAL_Y / h->dist, bot = HORIZON + (m->eye - w->lo) * FOCAL_Y / h->dist;
     int y0 = (int)ceil(top - 0.5), y1 = (int)ceil(bot - 0.5) - 1;
     int vy0 = y0 < CB_MAZE_TOP ? CB_MAZE_TOP : y0, vy1 = y1 >= CB_MAZE_TOP + CB_MAZE_ROWS ? CB_MAZE_TOP + CB_MAZE_ROWS - 1 : y1;
     int u = ((int)floor(h->u)) & 255;
@@ -793,6 +803,7 @@ static void wall_column(cb_maze *m, u8 *pix, int c, const hit *h, int transparen
         int k = u * t->h + v;
         if (transparent && !t->opq[k]) continue;
         pix[y * CB_MAZE_W + c] = sh[t->pix[k]];
+        m->zbuf[y - CB_MAZE_TOP][c] = (float)h->dist;
     }
 }
 
@@ -813,8 +824,8 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
     hit *hits = malloc(sizeof *hits * (m->nwalls + 1));
     if (!hits) abort();
     for (int c = 0; c < CB_MAZE_W; c++) {
-        double off = (c + 0.5 - CB_MAZE_W / 2) / FOCAL, rel = 1.0 / sqrt(1.0 + off * off);
-        double ca = (ca0 - sa0 * off) * rel, sa = (sa0 + ca0 * off) * rel;   /* the ray's unit direction */
+        double off = (c + 0.5 - CB_MAZE_W / 2) / COLS_PER_RAD, rel = cos(off);
+        double ca = cos(a0 + off), sa = sin(a0 + off);      /* the ray's unit direction */
         int n = 0;
         for (int i = 0; i < m->nwalls; i++) {
             const mwall *w = &m->walls[i];
@@ -841,18 +852,18 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
             const hit *h = &hits[near];
             const mwall *w = &m->walls[h->wall];
             ctex = w->tex[0 + h->back]; ftex = w->tex[4 + h->back];
-            top = (int)ceil(HORIZON - (w->hi - m->eye) * FOCAL / h->dist - 0.5);
-            bot = (int)ceil(HORIZON + (m->eye - w->lo) * FOCAL / h->dist - 0.5);
+            top = (int)ceil(HORIZON - (w->hi - m->eye) * FOCAL_Y / h->dist - 0.5);
+            bot = (int)ceil(HORIZON + (m->eye - w->lo) * FOCAL_Y / h->dist - 0.5);
             zd = h->dist;
         }
         if (ctex < 0) ctex = find_tex(m, "CEILING");
         if (ftex < 0) ftex = find_tex(m, "FLOOR");
         int last = CB_MAZE_TOP + CB_MAZE_ROWS - 1;
+        for (int y = 0; y < CB_MAZE_ROWS; y++) m->zbuf[y][c] = (float)zd;   /* floors and ceilings hide nothing */
         flat(m, pix, c, CB_MAZE_TOP, top - 1 > last ? last : top - 1, ca, sa, rel, 1, ctex);
         flat(m, pix, c, bot < CB_MAZE_TOP ? CB_MAZE_TOP : bot, last, ca, sa, rel, 0, ftex);
         if (near >= 0) wall_column(m, pix, c, &hits[near], 0);
         for (int i = near + 1; i < n; i++) wall_column(m, pix, c, &hits[i], 1);
-        m->zbuf[c] = (float)zd;
     }
     free(hits);
     /* the actors, far to near */
@@ -884,13 +895,12 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
         }
         const mtex *t = &m->tex[ti];
         if (!t->w || !t->h) continue;
-        double sx = CB_MAZE_W / 2 + lat * FOCAL / d, sw = t->w * FOCAL / d;
-        double ztop = a->z + t->h, top = HORIZON - (ztop - m->eye) * FOCAL / d, sh = t->h * FOCAL / d;
+        double sx = CB_MAZE_W / 2 + atan2(lat, d) * COLS_PER_RAD, sw = t->w * COLS_PER_RAD / sqrt(lat * lat + d * d);
+        double ztop = a->z + t->h, top = HORIZON - (ztop - m->eye) * FOCAL_Y / d, sh = t->h * FOCAL_Y / d;
         int x0 = (int)ceil(sx - sw / 2 - 0.5), x1 = (int)ceil(sx + sw / 2 - 0.5) - 1;
         int y0 = (int)ceil(top - 0.5), y1 = (int)ceil(top + sh - 0.5) - 1;
         const u8 *shd = m->shade[shade_of(d)];
         for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < CB_MAZE_W; x++) {
-            if (m->zbuf[x] < d) continue;
             int u = (int)((x + 0.5 - (sx - sw / 2)) * t->w / sw);
             if (u < 0) u = 0;
             if (u >= t->w) u = t->w - 1;
@@ -900,7 +910,7 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
                 if (v < 0) v = 0;
                 if (v >= t->h) v = t->h - 1;
                 int k = u * t->h + v;
-                if (t->opq[k]) pix[y * CB_MAZE_W + x] = shd[t->pix[k]];
+                if (t->opq[k] && m->zbuf[y - CB_MAZE_TOP][x] >= d) pix[y * CB_MAZE_W + x] = shd[t->pix[k]];
             }
         }
     }

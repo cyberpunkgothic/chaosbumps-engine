@@ -122,6 +122,11 @@ int cb_vm_take_warp(cb_vm *vm, int *x, int *y);
 /* The sound of the run, as hlvm --wav mixes it: output samples [i0, i0 + n) at `rate` (sample i = time
  * i * 1000 / rate ms, nothing after `until`) added into acc. */
 void cb_vm_mix(cb_vm *vm, s64 i0, int n, int rate, double until, float *acc);
+/* The same for the one-shot sounds only (they play on through a maze), and cutting them at t afterwards. */
+void cb_vm_mix_once(cb_vm *vm, s64 i0, int n, int rate, double until, float *acc);
+void cb_vm_cut_once(cb_vm *vm, double t);
+/* How many ms the one-shot sounds still have to play at t (0 = none). */
+double cb_vm_once_left(const cb_vm *vm, double t);
 /* To 16 bits: `headroom` dB below the original and a soft limiter (our choice, 6 dB), or 0 = the original's
  * hard clipping.  Returns how many samples were over full scale. */
 int cb_mix_out(const float *acc, int n, double headroom, s16 *out);

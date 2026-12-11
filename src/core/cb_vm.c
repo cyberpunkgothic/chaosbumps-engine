@@ -2718,13 +2718,14 @@ void cb_vm_free(cb_vm *vm)
 
 /* --- the mix (hlvm.mix): 8-bit samples centred on 0x80, scaled by volume, summed ---------------------------- */
 
-void cb_vm_mix(cb_vm *vm, s64 i0, int n, int rate, double until, float *acc)
+static void mix_segs(cb_vm *vm, s64 i0, int n, int rate, double until, float *acc, int once_only)
 {
     s64 iend = i0 + n;
     for (int si = 0; si < vm->nsnds; si++) {
         cb_sound *snd = vm->snds[si];
         for (int g = 0; g < snd->nsegs; g++) {
             const cb_seg *s = &snd->segs[g];
+            if (once_only && s->loop) continue;
             s64 L = s->loop ? (s64)s->srclen : s->total;
             if (L <= 0 || !s->srclen) continue;
             double frm = s->has_from ? s->from : s->t0;
@@ -2748,6 +2749,48 @@ void cb_vm_mix(cb_vm *vm, s64 i0, int n, int rate, double until, float *acc)
                 float *q = &acc[i - i0];
                 *q = (float)((double)*q + (v - 128) * s->gain);
             }
+        }
+    }
+}
+
+void cb_vm_mix(cb_vm *vm, s64 i0, int n, int rate, double until, float *acc)
+{
+    mix_segs(vm, i0, n, rate, until, acc, 0);
+}
+
+/* During a maze the scenes' clock stands still, but DirectSound kept playing what was started: the one-shot
+ * sounds (the drop's grate clank) go on with the maze's clock, the loops wait.  Afterwards they are cut at the
+ * stopped clock, so nothing plays twice. */
+void cb_vm_mix_once(cb_vm *vm, s64 i0, int n, int rate, double until, float *acc)
+{
+    mix_segs(vm, i0, n, rate, until, acc, 1);
+}
+
+double cb_vm_once_left(const cb_vm *vm, double t)
+{
+    double end = t;
+    for (int si = 0; si < vm->nsnds; si++) {
+        const cb_sound *snd = vm->snds[si];
+        for (int g = 0; g < snd->nsegs; g++) {
+            const cb_seg *s = &snd->segs[g];
+            if (s->loop || !s->rate) continue;
+            double e = s->t0 + (double)(s->total * 1000) / s->rate;
+            if (s->has_cut && s->cut < e) e = s->cut;
+            if (e > end) end = e;
+        }
+    }
+    return end - t;
+}
+
+void cb_vm_cut_once(cb_vm *vm, double t)
+{
+    for (int si = 0; si < vm->nsnds; si++) {
+        cb_sound *snd = vm->snds[si];
+        for (int g = 0; g < snd->nsegs; g++) {
+            cb_seg *s = &snd->segs[g];
+            if (s->loop || (s->has_cut && s->cut <= t)) continue;
+            s->has_cut = 1;
+            s->cut = t;
         }
     }
 }

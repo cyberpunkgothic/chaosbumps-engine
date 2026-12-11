@@ -91,6 +91,7 @@ typedef struct app {
     FILE *raw;                  /* --raw: a copy of what goes to the device (tests) */
     int maze_pending;           /* the interpreter stopped at a 3D maze */
     const char *maze_keys;      /* --maze-keys (tests): one frame per letter, as cbtool maze */
+    const char *maze_at;        /* --maze-at X,Y,A (tests): where the maze starts, as cbtool maze --at */
 } app;
 
 /* --- the game's files ------------------------------------------------------------------------------------- */
@@ -601,7 +602,8 @@ typedef struct { u8 *d; size_t n, pos; float gain; int loop; } voice;
 
 static float ds_gain(int vol) { return (float)pow(10.0, vol / 2000.0); }  /* DirectSound volume, 1/100 dB */
 
-static void maze_audio(app *a, voice *v, int *nv, int n)
+/* scene_i: the scenes' sample clock, run on through the maze for their one-shot sounds (cb_vm_mix_once) */
+static void maze_audio(app *a, voice *v, int *nv, int n, s64 *scene_i)
 {
     if (n > a->bufcap) {
         a->bufcap = n;
@@ -610,6 +612,8 @@ static void maze_audio(app *a, voice *v, int *nv, int n)
         if (!a->acc || !a->pcm) abort();
     }
     memset(a->acc, 0, n * sizeof *a->acc);
+    cb_vm_mix_once(a->vm, *scene_i, n, RATE, (double)(*scene_i + n) * 1000 / RATE, a->acc);
+    *scene_i += n;
     for (int k = 0; k < *nv;) {
         voice *s = &v[k];
         for (int i = 0; i < n && s->n; i++) {
@@ -656,7 +660,11 @@ static int run_maze(app *a)
         free(tex); free(maz);
         return cb_vm_maze_end(a->vm, -1, 0, 0);
     }
-    cb_maze_seed(m, (u32)SDL_GetTicks());
+    cb_maze_seed(m, a->maze_keys ? 1 : (u32)SDL_GetTicks());   /* scripted tests repeat */
+    if (a->maze_at) {
+        int x, y, an;
+        if (sscanf(a->maze_at, "%d,%d,%d", &x, &y, &an) == 3) cb_maze_place(m, x, y, an);
+    }
     SDL_Log("maze %s, drop %d%s", name, drop, won ? " (won before)" : "");
     u8 *snd[CB_MS_COUNT] = {0};
     size_t sndn[CB_MS_COUNT] = {0};
@@ -671,7 +679,28 @@ static int run_maze(app *a)
     u8 pal[768];
     warp_to(a, 320, 240);                                   /* SetCursorPos(320, 240) */
     const char *keys = a->maze_keys;
+    cb_vm_view hv0;
+    cb_vm_view_info(a->vm, &hv0);
+    s64 scene_i = a->mixed;                                 /* the scenes' sound clock, on through the maze */
     Uint64 next = SDL_GetTicksNS();
+    {   /* the drop's last frame (the grate open) stays up until its clank is over: the original's pause while
+           the maze loads, given a length (ours) */
+        double hold = cb_vm_once_left(a->vm, hv0.t);
+        int frames = hold > 2000 ? 30 : (int)(hold * 15 / 1000 + 0.999);
+        voice none[1];
+        int nnone = 0;
+        for (int f = 0; f < frames && !a->quit; f++) {
+            SDL_Event ev;
+            while (SDL_PollEvent(&ev)) if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
+            present(a);
+            maze_audio(a, none, &nnone, RATE / 15, &scene_i);
+            next += SDL_NS_PER_SECOND / 15;
+            Uint64 now = SDL_GetTicksNS();
+            if (next > now) SDL_DelayNS(next - now);
+            else next = now;
+        }
+        warp_to(a, 320, 240);
+    }
     int state = CB_MAZE_PLAYING, frame = 0;
     while (state == CB_MAZE_PLAYING && !a->quit) {
         SDL_Event ev;
@@ -694,10 +723,10 @@ static int run_maze(app *a)
                 to_screen(a, fx, fy, &in.mx, &in.my);
                 in.keys |= CB_MK_MOUSE;
             }
-            if (k[SDL_SCANCODE_LEFT]) in.keys |= CB_MK_LEFT;
-            if (k[SDL_SCANCODE_RIGHT]) in.keys |= CB_MK_RIGHT;
-            if (k[SDL_SCANCODE_UP]) in.keys |= CB_MK_UP;
-            if (k[SDL_SCANCODE_DOWN]) in.keys |= CB_MK_DOWN;
+            if (k[SDL_SCANCODE_LEFT] || k[SDL_SCANCODE_A]) in.keys |= CB_MK_LEFT;    /* WASD: ours */
+            if (k[SDL_SCANCODE_RIGHT] || k[SDL_SCANCODE_D]) in.keys |= CB_MK_RIGHT;
+            if (k[SDL_SCANCODE_UP] || k[SDL_SCANCODE_W]) in.keys |= CB_MK_UP;
+            if (k[SDL_SCANCODE_DOWN] || k[SDL_SCANCODE_S]) in.keys |= CB_MK_DOWN;
             if (k[SDL_SCANCODE_SPACE] || (b & SDL_BUTTON_LMASK)) in.keys |= CB_MK_ACTION;
             if (k[SDL_SCANCODE_ESCAPE] || k[SDL_SCANCODE_END]) in.keys |= CB_MK_QUIT;
         }
@@ -729,12 +758,39 @@ static int run_maze(app *a)
             if (s) { SDL_SaveBMP(s, path); SDL_DestroySurface(s); }
         }
         frame++;
-        maze_audio(a, v, &nv, RATE / 15);
+        maze_audio(a, v, &nv, RATE / 15, &scene_i);
         next += SDL_NS_PER_SECOND / 15;                      /* 0x422730 sleeps out 67 ms a frame */
         Uint64 now = SDL_GetTicksNS();
         if (next > now) SDL_DelayNS(next - now);
         else next = now;
     }
+    if (state == CB_MAZE_CAUGHT && !a->quit) {
+        /* 0x4226FF: after the shake gb.exe holds the red view, 34 ms at a time, until the scream (mazehowl4,
+           0x4428E4) has finished.  Then ours: half a second's fade to black, not the original's cut. */
+        size_t left = 0;
+        for (int k = 0; k < nv; k++)
+            if (!v[k].loop && v[k].n - v[k].pos > left) left = v[k].n - v[k].pos;
+        int fade = 8, frames = (int)((left + RATE / 15 - 1) / (RATE / 15));
+        if (frames > 75) frames = 75;
+        frames += fade;
+        for (int f = 0; f < frames && !a->quit; f++) {
+            SDL_Event ev;
+            while (SDL_PollEvent(&ev)) if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
+            int left_f = frames - f;
+            float g = left_f >= fade ? 1.0f : (float)(left_f - 1) / fade;
+            for (int i = 0; i < W * H; i++) {
+                const u8 *c = pal + 3 * pix[i];
+                a->screen[i] = (u32)(c[0] * g) << 16 | (u32)(c[1] * g) << 8 | (u32)(c[2] * g);
+            }
+            present(a);
+            maze_audio(a, v, &nv, RATE / 15, &scene_i);
+            next += SDL_NS_PER_SECOND / 15;
+            Uint64 now = SDL_GetTicksNS();
+            if (next > now) SDL_DelayNS(next - now);
+            else next = now;
+        }
+    }
+    cb_vm_cut_once(a->vm, hv0.t);                           /* what played on in the maze doesn't play again */
     int exitno = state == CB_MAZE_EXIT ? cb_maze_exit(m) : -1, w = cb_maze_won(m), tokens = cb_maze_tokens(m);
     SDL_Log("maze over: %s, exit %d, tokens %d, %s", state == CB_MAZE_EXIT ? "left" : state == CB_MAZE_CAUGHT ?
             "caught" : "quit", exitno, tokens, w ? "won" : "not won");
@@ -812,6 +868,7 @@ int main(int argc, char **argv)
                 a.npans++;
             }
         } else if (!strcmp(argv[i], "--maze-keys") && i + 1 < argc) a.maze_keys = argv[++i];
+        else if (!strcmp(argv[i], "--maze-at") && i + 1 < argc) a.maze_at = argv[++i];
         else if (!strcmp(argv[i], "--dump") && i + 1 < argc) {
             static char dir[1024];
             snprintf(dir, sizeof dir, "%s", argv[++i]);

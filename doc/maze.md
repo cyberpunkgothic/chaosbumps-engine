@@ -182,6 +182,11 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
 - Caught: radius + 115 from the player with no wall between (0x40D5F0, a segment test against every
   solid wall): mazehowl4, the music stops, the palette turns red (a table at game +0x12; not yet read),
   and the eye height shakes 0, -7, -1, +4, 0, -3, -1, 0 (0x4225D0, one step per 34 ms), then +8 back.
+  Then 0x4226FF holds the red view, sleeping 34 ms at a time, while the scream (mazehowl4, kept in
+  0x4428E4 by 0x40E503) is still playing, and only then leaves the maze.
+- Renderer facts read so far: 0x42A580 spreads the columns by equal angles, 85.33 angle units (60
+  degrees) over the width, not by tangent; the camera has separate X and Y scales (+0x3C, +0x38; the
+  renderer takes their log2). The 64 shades are built by 0x42C680(0.9, 1.0) from 0x4085EE.
 
 ## Our implementation (src/core/cb_maze.c) and what is still to do
 
@@ -190,13 +195,24 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   speeds, howls and catch.
 - Ours, to be checked against the original: **the renderer** (a column ray caster: walls by their
   textures and heights, floors and ceilings from the nearest wall's side, sprites standing on the floor at
-  their texture size in world units; shading one of the 64 steps per 40 units of distance, a guess;
-  rows outside the view left black). **The beast's wandering** (ours: walk on, a quarter turn at a wall;
+  their texture size in world units; rows outside the view left black). **Matched on 11 December 2026 to
+  a DOSBox-X capture of maze 3's start** (`MazeReference.bat`, not in git: the original with a save at the
+  village trash can): equal-angle columns as gb.exe's; a vertical scale of 470 and the horizon at row 236
+  (door frame edges within 3 pixels); shade step = distance^2 / 90000 (fitted on floor, walls and the
+  door frame; the original's own rule not found). A per-pixel depth buffer, so tokens and the beast hide
+  behind bars and other see-through walls. **The beast's wandering** (ours: walk on, a quarter turn at a wall;
   it looks for the newest trail point it can see, within 2048, every 50 frames). **The red palette**
   (ours: green and blue quartered). **The caught shake** runs one step per 67 ms frame, not 34 ms.
   **Wall texture sides**: side B (the cross >= 0 side) is mirrored so signs read from both sides.
   **Door opening** is instant, as gb.exe's (0x406F60), not animated.
+- The player (src/host/sdl/chaosbumps.c): the drop video's last frame (the grate open) stays up until the
+  drop's one-shot sounds have finished, then the maze starts (ours: the original's pause while the maze
+  loads, at a length we chose). One-shot scene sounds play on through the maze on a clock of their own
+  and are cut afterwards (`cb_vm_mix_once`, `cb_vm_cut_once`), as DirectSound let them; looping ones wait.
+  Caught: the red view is held until the scream is over (as 0x4226FF), then ours: half a second's fade
+  to black. WASD work as the arrow keys (ours). `--maze-at X,Y,A` (tests) starts somewhere else;
+  `--maze-keys` runs also use seed 1.
 - Not yet: the mummy maze (maze10: mummy.tex has only OLDWOOD and the mummy, its exits are dynamic walls,
   the mummy's own rules 0x40E8B0, the start turn, the `!MUM!30!60!14!` name parameters); dynamic walls
-  (mazes 2 and 10); the cheat (`fizbin`); the light setup's per-colour limits; reference captures from
-  the original in DOSBox-X to match the view (eye height, shading, wall heights, what's around the view).
+  (mazes 2 and 10); the cheat (`fizbin`); the light setup's per-colour limits; the original's own shade
+  rule; its texture detail (the original draws blockier, at lower resolution).
