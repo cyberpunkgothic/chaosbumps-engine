@@ -866,7 +866,12 @@ in 100 is skipped). Any other period: lead is always 0, so one frame per tick (7
 (lead <= -250) may skip non-key frames when 0x4452A8 is set (0x41CCA4). Audio is streamed separately at 22050 Hz:
 1470-byte files match the video exactly; in 1456-byte files the sound runs 0.9% ahead (Lizzy: 61.5 s of sound
 over 62.1 s of video), as in the original. The reader thread (0x41C6B0) only fills an 8-chunk ring ahead of
-the display; its 66 ms wait is a poll timeout, not the clock. The approved opening preview (15 fps) is right;
+the display; its 66 ms wait is a poll timeout, not the clock. The clock stops when the frames run out
+(0x41D1E0 -> 0x41D25F), not the sound: frames without audio add 1470 bytes of silence to the stream
+(0x41D3F7), but nothing waits for it. A video scene's loop (0x411A2C) ends there, the player is closed
+(0x41D350, no wait), and the goto (0x411C50) loads the next scene with the last frame still on screen,
+so any hold after a transition video is the next scene's load time (vk700.gsf is 2.1 MB); no timed hold was
+found (checked 11 December 2026 for vk710r1, after the user saw the ringless hand held in the original). The approved opening preview (15 fps) is right;
 `hlvm` uses 1000/15 ms for 66.
 
 **dc850r1 frame 777** (0-based; Indeo frame number 0xC9 of the clip at frames 576-1193, played by the
