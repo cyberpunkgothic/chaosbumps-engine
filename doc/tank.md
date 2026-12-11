@@ -1,5 +1,10 @@
 # The tank game (vv321's arcade machine) - survey, 11 December 2026
 
+**Status: paused 11 December 2026.** Next: decide how to read the code - Ghidra (decompiler, recommended;
+~600 MB with Java, into `.tmp`, local only; not installed yet) or by hand from the disassembly
+(`tools/re/xref.py dis`, full listing in `.tmp/mummy/gbfull.txt`, scratch). Then port the game as a
+type 0x0D class in both VMs, with its drawing in the player.
+
 A hidden vector-graphics tank game (Battlezone-like) on the arcade machine in scene `vv321`. Not ported yet:
 both VMs reach it and then do nothing (a type 0x0D object is treated as a plain base).
 
