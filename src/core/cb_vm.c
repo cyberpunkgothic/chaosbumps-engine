@@ -243,6 +243,7 @@ typedef struct cb_overlay {
     char name[64];
     double ms, t0, paused;
     int is_paused, running;
+    int skipped;                /* Space skipped it (a transition then isn't held) */
     s64 cur, f0;
     cb_gsf *blk;                /* the object block the pending script / hot spots come from */
     cb_script script;
@@ -315,6 +316,7 @@ struct cb_vm {
     cb_vm_stop stop;            /* why the last run stopped */
     int follow;                 /* cb_vm_step follows gotos and transitions */
     int has_dest;               /* a transition is playing; then load dest */
+    double hold_until;          /* > 0: its last frame is held until this time (our fix) */
     char dest[64];
     int dest_scroll;
     char maze_from[64];         /* the scene a drop into a maze left, and its scroll: where quitting returns */
@@ -2059,9 +2061,35 @@ static void deliver(cb_vm *vm, cb_overlay *p, s64 upto)
     }
 }
 
+/* Our fix, not the original's code (asked for by the user, 11 December 2026).  gb.exe loads the next scene with
+ * a transition video's last frame still on screen; under DOSBox-X that takes 3-4 s (vk700 after vk710r1, where
+ * the frame shows the ring gone from the mummy's finger; wv200 after Lizzy's fire video), and those frames are
+ * meant to be seen.  We load at once, so the last frame of a transition (a video with a scene to follow) is
+ * held this long; a skipped video isn't held. */
+#define TRANSITION_HOLD_MS 2000.0
+
+static void video_scene_end(cb_vm *vm)
+{
+    sb b = {0};
+    sb_s(&b, "('video scene ended', ");
+    sb_repr(&b, (val){0, vm->scene->name});
+    sb_s(&b, ")");
+    snprintf(vm->line, sizeof vm->line, "%s", b.p);
+    free(b.p);
+    vm->stop.kind = CB_STOP_VIDEO_END;
+    vm_stop(vm, vm->line);
+}
+
 static void video_scene_step(cb_vm *vm)
 {
     cb_overlay *p = vm->player;
+    if (vm->hold_until > 0) {                       /* the transition's last frame, held (our fix) */
+        vm->t += vm->frame_ms;
+        frame_hook(vm);
+        if (vm->t < vm->hold_until && !p->skipped) return;
+        vm->hold_until = 0;
+        video_scene_end(vm);
+    }
     double dt;
     if (!p->is_paused) {
         double nxt = p->t0 + (double)(ov_position(p, vm->t) - p->f0 + 1) * p->ms;
@@ -2074,14 +2102,12 @@ static void video_scene_step(cb_vm *vm)
     if (!p->is_paused && ov_position(p, vm->t) >= (s64)p->g.n) {
         mgr_stop(vm, p, 1);
         say(vm, "video scene: video ended at frame %lld", (long long)p->cur);
-        sb b = {0};
-        sb_s(&b, "('video scene ended', ");
-        sb_repr(&b, (val){0, vm->scene->name});
-        sb_s(&b, ")");
-        snprintf(vm->line, sizeof vm->line, "%s", b.p);
-        free(b.p);
-        vm->stop.kind = CB_STOP_VIDEO_END;
-        vm_stop(vm, vm->line);
+        if (vm->has_dest && !p->skipped && p->g.n > 0) {
+            vm->hold_until = vm->t + TRANSITION_HOLD_MS;
+            say(vm, "video scene: last frame held %.0f ms (our fix)", TRANSITION_HOLD_MS);
+            return;
+        }
+        video_scene_end(vm);
     }
     int had = p->pending && p->has_script;
     cb_script s = p->script;
@@ -2635,6 +2661,7 @@ static void load(cb_vm *vm, const char *name, int scroll)
     int first = vm->scene == NULL;
     cb_obj *held = first || vm->held == vm->pointer_obj ? NULL : vm->held;
     leave_scene(vm);
+    vm->hold_until = 0;
     cb_scene *old = vm->scene;
     vm->scene = has_ext(name, ".gvd") ? scene_video(name) : scene_new(vm, name, scroll);
     if (old == vm->view) vm->view = NULL;
@@ -3602,6 +3629,7 @@ int cb_vm_skip_video(cb_vm *vm)
     if (!p || truthy(vm->f5c)) return 0;
     p->f0 = p->g.n; p->t0 = vm->t; p->is_paused = 0;
     p->cur = (s64)p->g.n - 1;              /* the rest of its object blocks are not delivered */
+    p->skipped = 1;                         /* not held; Space during the hold ends it */
     say(vm, "video skipped");
     return 1;
 }
