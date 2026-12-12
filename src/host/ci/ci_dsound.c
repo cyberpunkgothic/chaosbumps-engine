@@ -17,6 +17,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* CI_DSTRACE=MS (environment): log the first 600 buffer calls from MS on (tests) */
+static int dst(void)
+{
+    static LONG n; static DWORD from = 0xFFFFFFFF;
+    if (from == 0xFFFFFFFF) { char e[16]; from = GetEnvironmentVariableA("CI_DSTRACE", e, sizeof e) ? strtoul(e, NULL, 10) : 0xFFFFFFFE; }
+    return ci_ms() >= from && InterlockedIncrement(&n) <= 600;
+}
+
 #define FIRST(name) do { static int f_; if (!f_ || g_trace) { f_ = 1; lg("dsound %s", name); } } while (0)
 #define OUT_RATE 44100
 #define BLOCK 441                       /* frames per waveOut block: 10 ms */
@@ -60,12 +68,18 @@ static HANDLE g_wav;
 static DWORD g_wav_bytes;
 static HWND g_coop;                     /* SetCooperativeLevel's window: its focus decides who is heard */
 
-/* DirectSound's focus rule: while the cooperative window (or one it owns) isn't the foreground window, buffers
-   made without DSBCAPS_GLOBALFOCUS or DSBCAPS_STICKYFOCUS are silent but go on playing (their cursors move).
-   The game leaves its looping stream buffers running when it loses focus, so without this the last 2 s of
-   a stream (Ian's Notes) repeats. The videos' soundtracks follow the same rule. */
+/* Focus: while the cooperative window (or one it owns) isn't the foreground window, buffers made without
+   DSBCAPS_GLOBALFOCUS or DSBCAPS_STICKYFOCUS are silent.  DirectSound lets them go on playing unheard; we pause
+   them instead (ours).  The game streams Ian's Notes and the like through a 2 s looping buffer that it tops up
+   every 250 ms at its own write position, and it stops topping up while it hasn't got focus.  Played on (the
+   first fix), the play position ran ahead of the writes, so after focus came back up to 2 s of old sound was
+   heard again; paused, it carries on where it stopped.  The videos' soundtracks run on unheard (they follow
+   the video's clock). */
+volatile LONG g_test_unfocused;
+
 static int has_focus(void)
 {
+    if (g_test_unfocused) return 0;
     if (!g_coop) return 1;
     HWND f = GetForegroundWindow();
     return f && (f == g_coop || GetAncestor(f, GA_ROOTOWNER) == g_coop);
@@ -161,7 +175,7 @@ static void mix(short *dst, int n)
     EnterCriticalSection(&g_cs);
     for (dsbuf *b = g_bufs; b; b = b->next)
         if (b->playing && !b->primary)
-            mix_buf(b, focus || (b->flags & (DSBCAPS_GLOBALFOCUS | DSBCAPS_STICKYFOCUS)) ? acc : unheard, n);
+            if (focus || (b->flags & (DSBCAPS_GLOBALFOCUS | DSBCAPS_STICKYFOCUS))) mix_buf(b, acc, n);
     for (ci_stream *s = g_streams; s; s = s->next)
         if (s->on) mix_stream(s, focus ? acc : unheard, n);
     LeaveCriticalSection(&g_cs);
@@ -318,6 +332,7 @@ static HRESULT WINAPI b_GetCurrentPosition(dsbuf *b, DWORD *play, DWORD *write)
     DWORD ahead = (b->freq ? b->freq : b->fmt.nSamplesPerSec) / 100 * b->fmt.nBlockAlign;
     if (play) *play = p;
     if (write) *write = b->sh->size ? (p + ahead) % b->sh->size : 0;
+    if (dst()) lg("ds %p GetCurrentPosition = %lu", (void *)b, (unsigned long)p);
     return DS_OK;
 }
 
@@ -346,6 +361,7 @@ static HRESULT WINAPI b_Lock(dsbuf *b, DWORD off, DWORD bytes, void **p1, DWORD 
     if (flags & DSBLOCK_FROMWRITECURSOR) { DWORD w; b_GetCurrentPosition(b, NULL, &w); off = w; }
     if (flags & DSBLOCK_ENTIREBUFFER) bytes = size;
     if (off >= size || bytes > size) return DSERR_INVALIDPARAM;
+    if (dst()) lg("ds %p Lock %lu + %lu (size %lu) flags %#lx", (void *)b, (unsigned long)off, (unsigned long)bytes, (unsigned long)size, (unsigned long)flags);
     *p1 = b->sh->data + off;
     if (off + bytes <= size) { *n1 = bytes; if (p2) *p2 = NULL; if (n2) *n2 = 0; }
     else { *n1 = size - off; if (p2) *p2 = b->sh->data; if (n2) *n2 = bytes - (size - off); }
@@ -357,6 +373,7 @@ static HRESULT WINAPI b_Play(dsbuf *b, DWORD r1, DWORD prio, DWORD flags)
     UNUSED(r1); UNUSED(prio);
     FIRST("Buffer::Play");
     if (b->primary) return DS_OK;
+    if (dst()) lg("ds %p Play flags %#lx (pos %.0f)", (void *)b, (unsigned long)flags, b->pos);
     EnterCriticalSection(&g_cs);
     b->playing = 1;
     b->looping = (flags & DSBPLAY_LOOPING) != 0;
@@ -367,6 +384,7 @@ static HRESULT WINAPI b_Play(dsbuf *b, DWORD r1, DWORD prio, DWORD flags)
 static HRESULT WINAPI b_SetCurrentPosition(dsbuf *b, DWORD p)
 {
     if (b->primary || !b->fmt.nBlockAlign) return DS_OK;
+    if (dst()) lg("ds %p SetCurrentPosition %lu", (void *)b, (unsigned long)p);
     EnterCriticalSection(&g_cs);
     b->pos = (double)(p / b->fmt.nBlockAlign);
     if (b->pos >= frames_of(b)) b->pos = 0;
@@ -385,7 +403,7 @@ static HRESULT WINAPI b_SetFormat(dsbuf *b, const WAVEFORMATEX *f)
 static HRESULT WINAPI b_SetVolume(dsbuf *b, LONG v) { b->vol = v > 0 ? 0 : v < -10000 ? -10000 : v; return DS_OK; }
 static HRESULT WINAPI b_SetPan(dsbuf *b, LONG v) { b->pan = v > 10000 ? 10000 : v < -10000 ? -10000 : v; return DS_OK; }
 static HRESULT WINAPI b_SetFrequency(dsbuf *b, DWORD v) { b->freq = v; return DS_OK; }
-static HRESULT WINAPI b_Stop(dsbuf *b) { EnterCriticalSection(&g_cs); b->playing = 0; LeaveCriticalSection(&g_cs); return DS_OK; }
+static HRESULT WINAPI b_Stop(dsbuf *b) { if (dst()) lg("ds %p Stop", (void *)b); EnterCriticalSection(&g_cs); b->playing = 0; LeaveCriticalSection(&g_cs); return DS_OK; }
 static HRESULT WINAPI b_Unlock(dsbuf *b, void *p1, DWORD n1, void *p2, DWORD n2) { UNUSED(b); UNUSED(p1); UNUSED(n1); UNUSED(p2); UNUSED(n2); return DS_OK; }
 static HRESULT WINAPI b_Restore(dsbuf *b) { UNUSED(b); return DS_OK; }
 

@@ -12,9 +12,20 @@
 #include "ci.h"
 
 #include <ddraw.h>
+#include <intrin.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* CI_DDTRACE=MS (environment): log the first 400 surface calls from MS on (tests) */
+static int ddt(void)
+{
+    static LONG n; static DWORD from = 0xFFFFFFFF;
+    if (from == 0xFFFFFFFF) { char e[16]; from = GetEnvironmentVariableA("CI_DDTRACE", e, sizeof e) ? strtoul(e, NULL, 10) : 0xFFFFFFFE; }
+    return ci_ms() >= from && InterlockedIncrement(&n) <= 400;
+}
+static const char *sname(const void *s);
 
 #define FIRST(name) do { static int f_; if (!f_ || g_trace) { f_ = 1; lg("ddraw %s", name); } } while (0)
 
@@ -121,7 +132,15 @@ static void shots(void)
         if (!g_shots[i].done && t >= g_shots[i].ms) {
             g_shots[i].done = 1;
             EnterCriticalSection(&g_cs);
-            if (g_dd && g_dd->primary) save_bmp(g_shots[i].path, g_dd->primary, g_dd->dpal);
+            if (g_dd && g_dd->primary) {
+                save_bmp(g_shots[i].path, g_dd->primary, g_dd->dpal);
+                int k = 1;                          /* and the back buffers, as PATH.back1.bmp ... (tests) */
+                for (surf *b = g_dd->primary->back; b; b = b->back, k++) {
+                    char p[MAX_PATH + 16];
+                    _snprintf(p, sizeof p, "%s.back%d.bmp", g_shots[i].path, k);
+                    save_bmp(p, b, g_dd->dpal);
+                }
+            }
             else lg("shot %s: no screen yet", g_shots[i].path);
             LeaveCriticalSection(&g_cs);
         }
@@ -180,6 +199,9 @@ static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         LONG x = (short)LOWORD(lp), y = (short)HIWORD(lp);
         to_game(&x, &y);
         lp = MAKELPARAM(x, y);
+    } else if (m == WM_KEYDOWN && wp == VK_F9) {     /* ours: the cinematics' line doubling on / off */
+        if (!(lp & 0x40000000)) ci_video_toggle_lines();
+        return 0;
     } else if (m == WM_SIZE) {
         InterlockedExchange(&g_dirty, 1);
     } else if (m == WM_ERASEBKGND) {
@@ -199,8 +221,71 @@ ATOM WINAPI ci_RegisterClassA(const WNDCLASSA *wc)
     return RegisterClassA(&c);
 }
 
+/* --click / --key: scripted input for tests.  Once the first one fires, the game's pointer is the scripted one. */
+static struct { DWORD ms; int key, x, y; } g_in[64];
+static int g_nin;
+static volatile LONG g_fake, g_fx, g_fy;
+
+static LPARAM client_of(int x, int y)          /* game pixel -> the middle of its spot in the window */
+{
+    return MAKELPARAM(g_ox + (2 * x + 1) * g_sw / (2 * CI_W), g_oy + (2 * y + 1) * g_sh / (2 * CI_H));
+}
+
+static DWORD WINAPI input_thread(void *arg)
+{
+    UNUSED(arg);
+    for (int i = 0; i < g_nin; i++) {
+        while (ci_ms() < g_in[i].ms || !g_hwnd) Sleep(5);
+        HWND w = g_hwnd;
+        if (g_in[i].key < 0) {                  /* --unfocus: what Windows sends a window that loses / gets focus */
+            int on = g_in[i].key == CI_REFOCUS;
+            g_test_unfocused = !on;
+            PostMessageA(w, WM_ACTIVATE, on ? WA_ACTIVE : WA_INACTIVE, 0);
+            PostMessageA(w, WM_ACTIVATEAPP, (WPARAM)on, 0);
+            lg("test: %s", on ? "focus back" : "focus lost");
+            continue;
+        }
+        if (g_in[i].key) {
+            UINT sc = MapVirtualKeyA((UINT)g_in[i].key, 0);
+            PostMessageA(w, WM_KEYDOWN, (WPARAM)g_in[i].key, 1 | (sc << 16));
+            Sleep(60);
+            PostMessageA(w, WM_KEYUP, (WPARAM)g_in[i].key, 1 | (sc << 16) | 0xC0000000u);
+            lg("test: key %d", g_in[i].key);
+            continue;
+        }
+        g_fx = g_in[i].x; g_fy = g_in[i].y; g_fake = 1;
+        LPARAM lp = client_of(g_in[i].x, g_in[i].y);
+        PostMessageA(w, WM_MOUSEMOVE, 0, lp);
+        Sleep(100);
+        PostMessageA(w, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+        Sleep(100);
+        PostMessageA(w, WM_LBUTTONUP, 0, lp);
+        lg("test: click %d,%d", g_in[i].x, g_in[i].y);
+    }
+    return 0;
+}
+
+void ci_input_at(DWORD ms, int key, int x, int y)
+{
+    if (g_nin == 64) return;
+    int i = g_nin;                              /* kept in time order (all are given before the game starts) */
+    for (; i > 0 && g_in[i - 1].ms > ms; i--) g_in[i] = g_in[i - 1];
+    g_in[i].ms = ms; g_in[i].key = key; g_in[i].x = x; g_in[i].y = y;
+    if (g_nin++ == 0) CloseHandle(CreateThread(NULL, 0, input_thread, NULL, 0, NULL));
+}
+
+/* The game's window is a full-screen 640 x 480 pop-up on the real thing, so its rectangle is the game's screen.
+ * The game uses it as the drawing area of some pages (the credits pages: 0x445221, 0x4452A4); our window's
+ * place on the desktop put those pages off the screen. */
+BOOL WINAPI ci_GetWindowRect(HWND w, RECT *r)
+{
+    if (w && w == g_hwnd) { SetRect(r, 0, 0, CI_W, CI_H); return TRUE; }
+    return GetWindowRect(w, r);
+}
+
 BOOL WINAPI ci_GetCursorPos(POINT *p)
 {
+    if (g_fake) { p->x = g_fx; p->y = g_fy; return TRUE; }
     if (!GetCursorPos(p)) return FALSE;
     if (g_hwnd) {
         ScreenToClient(g_hwnd, p);
@@ -267,6 +352,7 @@ static HRESULT WINAPI p_GetEntries(pal *p, DWORD flags, DWORD base, DWORD n, PAL
 {
     UNUSED(flags);
     FIRST("Palette::GetEntries");
+    if (ddt()) lg("dd Palette::GetEntries base %lu n %lu from %p", (unsigned long)base, (unsigned long)n, _ReturnAddress());
     if (base > 256 || n > 256 - base) return DDERR_INVALIDPARAMS;
     memcpy(e, p->e + base, n * sizeof *e);
     return DD_OK;
@@ -275,6 +361,13 @@ static HRESULT WINAPI p_SetEntries(pal *p, DWORD flags, DWORD base, DWORD n, con
 {
     UNUSED(flags);
     FIRST("Palette::SetEntries");
+    InterlockedIncrement(&g_cnt[CNT_PALETTE]);
+    if (ddt()) {
+        const PALETTEENTRY *q = e + (n > 60 ? 60 - 0 : 0);
+        lg("dd Palette::SetEntries %s base %lu n %lu flags %#lx; [1] %d,%d,%d [60] %d,%d,%d [200] %d,%d,%d from %p", (g_dd && g_dd->dpal == p) ? "display" : "other",
+           (unsigned long)base, (unsigned long)n, (unsigned long)flags, n > 1 ? e[1].peRed : -1, n > 1 ? e[1].peGreen : -1, n > 1 ? e[1].peBlue : -1,
+           q->peRed, q->peGreen, q->peBlue, n > 200 ? e[200].peRed : -1, n > 200 ? e[200].peGreen : -1, n > 200 ? e[200].peBlue : -1, _ReturnAddress());
+    }
     if (base > 256 || n > 256 - base) return DDERR_INVALIDPARAMS;
     EnterCriticalSection(&g_cs);
     memcpy(p->e + base, e, n * sizeof *e);
@@ -297,6 +390,18 @@ static HRESULT WINAPI c_SetHWnd(clip *c, DWORD flags, HWND w) { UNUSED(flags); F
 /* --- surfaces ------------------------------------------------------------------------------------------------ */
 
 static void *vt_surf[36];
+
+static const char *sname(const void *v)         /* "screen", "back1", "back2" or the pointer */
+{
+    static char buf[4][24]; static LONG k;
+    const surf *s = v;
+    if (!s) return "-";
+    if (s->caps & DDSCAPS_PRIMARYSURFACE) return "screen";
+    int i = 1;
+    for (const surf *p = s->front ? s->front->back : NULL; p; p = p->back, i++)
+        if (p == s) { char *b = buf[InterlockedIncrement(&k) & 3]; _snprintf(b, 24, "back%d", i); return b; }
+    char *b = buf[InterlockedIncrement(&k) & 3]; _snprintf(b, 24, "%p", v); return b;
+}
 
 static surf *surf_new(int w, int h, DWORD caps)
 {
@@ -384,6 +489,8 @@ static void copy_rect(surf *d, const surf *s, LONG dx, LONG dy, LONG sx, LONG sy
 static HRESULT WINAPI s_Blt(surf *d, RECT *dr, surf *s, RECT *sr, DWORD flags, DDBLTFX *fx)
 {
     FIRST("Surface::Blt");
+    InterlockedIncrement(&g_cnt[(d->caps & DDSCAPS_PRIMARYSURFACE) ? CNT_BLT_PRIMARY : CNT_BLT]);
+    if (ddt()) lg("dd Blt %s <- %s flags %#lx dr %ld,%ld,%ld,%ld sr %ld,%ld,%ld,%ld", sname(d), sname(s), (unsigned long)flags, dr ? dr->left : -1, dr ? dr->top : -1, dr ? dr->right : -1, dr ? dr->bottom : -1, sr ? sr->left : -1, sr ? sr->top : -1, sr ? sr->right : -1, sr ? sr->bottom : -1);
     RECT D = dr ? *dr : (RECT){0, 0, d->w, d->h};
     GdiFlush();
     if (flags & DDBLT_COLORFILL) {
@@ -425,6 +532,8 @@ static HRESULT WINAPI s_Blt(surf *d, RECT *dr, surf *s, RECT *sr, DWORD flags, D
 static HRESULT WINAPI s_BltFast(surf *d, DWORD x, DWORD y, surf *s, RECT *sr, DWORD trans)
 {
     FIRST("Surface::BltFast");
+    InterlockedIncrement(&g_cnt[(d->caps & DDSCAPS_PRIMARYSURFACE) ? CNT_BLTFAST_PRIMARY : CNT_BLTFAST]);
+    if (ddt()) lg("dd BltFast %s <- %s at %lu,%lu sr %ld,%ld,%ld,%ld trans %#lx", sname(d), sname(s), (unsigned long)x, (unsigned long)y, sr ? sr->left : -1, sr ? sr->top : -1, sr ? sr->right : -1, sr ? sr->bottom : -1, (unsigned long)trans);
     if (!s) return DDERR_INVALIDPARAMS;
     RECT S = sr ? *sr : (RECT){0, 0, s->w, s->h};
     GdiFlush();
@@ -463,6 +572,8 @@ static HRESULT WINAPI s_Flip(surf *s, surf *target, DWORD flags)
 {
     UNUSED(target);
     FIRST("Surface::Flip");
+    InterlockedIncrement(&g_cnt[CNT_FLIP]);
+    if (ddt()) lg("dd Flip %s flags %#lx", sname(s), (unsigned long)flags);
     if (!s->back) return DDERR_NOTFLIPPABLE;
     double t = now_refresh();
     if (g_shown > t) {                                  /* the last flip still waits for its refresh */
@@ -527,6 +638,7 @@ static HRESULT WINAPI s_SetColorKey(surf *s, DWORD flags, DDCOLORKEY *k)
 static HRESULT WINAPI s_GetDC(surf *s, HDC *out)
 {
     FIRST("Surface::GetDC");
+    InterlockedIncrement(&g_cnt[(s->caps & DDSCAPS_PRIMARYSURFACE) ? CNT_GETDC_PRIMARY : CNT_GETDC]);
     if (s->dc) return DDERR_DCALREADYCREATED;
     RGBQUAD q[256];
     s->dc = CreateCompatibleDC(NULL);
@@ -588,6 +700,8 @@ static HRESULT WINAPI s_Lock(surf *s, RECT *r, DDSURFACEDESC *d, DWORD flags, HA
 {
     UNUSED(flags); UNUSED(ev);
     FIRST("Surface::Lock");
+    InterlockedIncrement(&g_cnt[(s->caps & DDSCAPS_PRIMARYSURFACE) ? CNT_LOCK_PRIMARY : CNT_LOCK]);
+    if (ddt()) lg("dd Lock %s r %ld,%ld,%ld,%ld flags %#lx", sname(s), r ? r->left : -1, r ? r->top : -1, r ? r->right : -1, r ? r->bottom : -1, (unsigned long)flags);
     GdiFlush();
     fill_desc(s, d);
     d->dwFlags |= DDSD_LPSURFACE;

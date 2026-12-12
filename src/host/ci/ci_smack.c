@@ -12,12 +12,13 @@
  * So, as RAD's library does, a frame is decoded when it becomes current (SmackOpen, SmackNextFrame,
  * SmackGoto), its palette is in Smack->Palette with NewPalette set before SmackDoFrame, and SmackDoFrame
  * writes it into the buffer.  Interlaced videos (header flag 2: the cinematics, 640 x 240 / 172) report
- * twice their stored height and fill every other line, leaving the rest as the buffer had it; doubled
- * ones (flag 4) fill both.  The sound goes to a ci_stream as each frame is decoded (Smacker files carry
+ * twice their stored height and fill every other line, leaving the rest as the buffer had it (the
+ * original's look; ours: both lines unless that look is chosen with F9); doubled ones (flag 4) fill both.  The sound goes to a ci_stream as each frame is decoded (Smacker files carry
  * their sound ahead of the pictures), so it plays from the start of the video. */
 #include "ci.h"
 #include "../../core/ffmpeg/cb_smk.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -43,11 +44,51 @@ typedef struct smk {
     int rect_pending;
     DWORD t0;                   /* when frame 0 was due */
     int sound_on;
+    int filled_both;            /* the last frame filled the in-between lines too (line doubling) */
     ci_stream *snd;             /* track 0's sound (the only one the videos have) */
     float vol;
 } smk;
 
 #define SMACKFILEHANDLE 0x1000
+
+/* --- the interlaced cinematics' look: line doubling (default) or the original's black lines -------------- */
+
+static volatile LONG g_orig_lines;               /* 1 = every other line left as the buffer had it (black) */
+
+static void settings_path(char *out, size_t n)
+{
+    char app[MAX_PATH];
+    DWORD k = GetEnvironmentVariableA("APPDATA", app, sizeof app);
+    if (!k || k >= sizeof app) { out[0] = 0; return; }
+    _snprintf(out, n, "%s\\ChaosBumps", app);
+    CreateDirectoryA(out, NULL);
+    _snprintf(out, n, "%s\\ChaosBumps\\ChaosIsland", app);
+    CreateDirectoryA(out, NULL);
+    _snprintf(out, n, "%s\\ChaosBumps\\ChaosIsland\\settings.ini", app);
+}
+
+void ci_video_settings_load(void)
+{
+    char p[MAX_PATH + 64], line[128];
+    settings_path(p, sizeof p);
+    FILE *f = p[0] ? fopen(p, "r") : NULL;
+    if (f) {
+        while (fgets(line, sizeof line, f))
+            if (!_strnicmp(line, "interlaced=", 11)) g_orig_lines = atoi(line + 11) != 0;
+        fclose(f);
+    }
+    lg("settings: cinematics %s (F9 switches; %s)", g_orig_lines ? "interlaced as the original" : "line-doubled", p);
+}
+
+void ci_video_toggle_lines(void)
+{
+    g_orig_lines = !g_orig_lines;
+    char p[MAX_PATH + 64];
+    settings_path(p, sizeof p);
+    FILE *f = p[0] ? fopen(p, "w") : NULL;
+    if (f) { fprintf(f, "interlaced=%d\n", (int)g_orig_lines); fclose(f); }
+    lg("F9: cinematics now %s", g_orig_lines ? "interlaced as the original" : "line-doubled");
+}
 
 static void take_palette(smk *m)
 {
@@ -213,7 +254,17 @@ DWORD WINAPI ci_SmackDoFrame(void *p)
     int stride;
     const BYTE *px = cb_smk_pixels(m->v, &stride);
     if (!m->buf || !px) return 0;
-    int dbl = m->v->flags & CB_SMK_Y_DOUBLE;
+    /* doubled videos fill both lines; interlaced ones too unless the original's black lines are wanted */
+    int dbl = (m->v->flags & CB_SMK_Y_DOUBLE) || ((m->v->flags & CB_SMK_Y_INTERLACE) && !g_orig_lines);
+    if (!dbl && m->filled_both)                 /* switched to the original look: black in-between lines again */
+        for (DWORD y = 0; y < m->v->height; y++) {
+            DWORD dy = m->top + y * 2 + 1;
+            DWORD w = m->v->width;
+            if (dy >= m->bh) break;
+            if (m->left + w > m->pitch) w = m->left < m->pitch ? m->pitch - m->left : 0;
+            memset(m->buf + (size_t)dy * m->pitch + m->left, 0, w);
+        }
+    m->filled_both = dbl;
     for (DWORD y = 0; y < m->v->height; y++) {
         DWORD dy = m->top + y * (DWORD)m->yscale;
         for (int k = 0; k < (dbl ? 2 : 1); k++, dy++) {

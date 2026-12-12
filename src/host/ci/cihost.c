@@ -16,12 +16,17 @@
  *   --msgbox, so test runs never block).  The real DirectX is never used (user's decision: the game's own
  *   640 x 480 mode switch is not wanted).
  *
- *   cihost.exe [--msgbox] [--trace] [--shot MS:FILE ...] [--mute] [--wav FILE] [DATADIR] [-- GAME ARGS]
+ *   cihost.exe [--msgbox] [--trace] [--stats] [--shot MS:FILE ...] [--click MS:X,Y ...] [--key MS:VK ...]
+ *              [--mute] [--wav FILE] [DATADIR] [-- GAME ARGS]
+ *
+ * --click / --key are test input in game pixels, timed from the start; once one has fired, the game's
+ * GetCursorPos sees the scripted pointer instead of the real mouse.
  *
  * DATADIR holds setup\CIsland.exe and data\disk1.cfs, disk2.cfs (default: .tmp\work\ci of the project cihost.exe was built in); the log goes to the
  * console and to cihost.log beside cihost.exe. */
 #include "ci.h"
 
+#include <mmsystem.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +56,8 @@ void lg(const char *fmt, ...)
     LeaveCriticalSection(&g_lock);
 }
 
+DWORD ci_ms(void) { return GetTickCount() - g_t0; }
+
 /* --- import stubs ---------------------------------------------------------------------------------------- */
 
 typedef struct imp { char dll[32], name[64]; void *real; volatile LONG calls; } imp;
@@ -65,7 +72,10 @@ static void __cdecl on_call(imp *ip, DWORD edi, DWORD esi, DWORD ebp, DWORD esp_
 {
     UNUSED(edi); UNUSED(esi); UNUSED(ebp); UNUSED(esp_); UNUSED(ebx); UNUSED(edx); UNUSED(ecx); UNUSED(eax);
     LONG n = InterlockedIncrement(&ip->calls);
-    if (n == 1 || g_trace)
+    static DWORD from = 0xFFFFFFFF;                 /* CI_TRACE=MS (environment): trace 600 calls from MS on */
+    static LONG budget = 20000;
+    if (from == 0xFFFFFFFF) { char e[16]; from = GetEnvironmentVariableA("CI_TRACE", e, sizeof e) ? strtoul(e, NULL, 10) : 0xFFFFFFFE; }
+    if (n == 1 || g_trace || (ci_ms() >= from && InterlockedDecrement(&budget) >= 0))
         lg("%s %s!%s from %08lX (%08lX %08lX %08lX %08lX)", n == 1 ? "first" : "call", ip->dll, ip->name,
            (unsigned long)ret, (unsigned long)a1, (unsigned long)a2, (unsigned long)a3, (unsigned long)a4);
 }
@@ -82,6 +92,43 @@ static void *make_stub(imp *ip)
     p[14] = 0x61;                                   /* popad */
     p[15] = 0xFF; p[16] = 0x25; memcpy(p + 17, &real, 4);   /* jmp [imp->real] */
     return p;
+}
+
+/* --stats: every 10 s, the imports and DirectDraw calls made in that time (a second, busiest first) */
+volatile LONG g_cnt[CNT_N];
+static const char *CNT_NAME[CNT_N] = {"Blt", "Blt to screen", "BltFast", "BltFast to screen", "Lock", "Lock screen",
+                                      "Flip", "GetDC", "GetDC screen", "Palette::SetEntries"};
+
+static DWORD WINAPI stats_thread(void *arg)
+{
+    UNUSED(arg);
+    static LONG last[512], lastc[CNT_N];
+    for (;;) {
+        Sleep(10000);
+        char line[1024];
+        int len = _snprintf(line, sizeof line, "stats (calls a second):");
+        int used[512] = {0};
+        for (int k = 0; k < 14; k++) {             /* the 14 busiest imports */
+            int best = -1; LONG bd = 0;
+            for (int i = 0; i < g_nimp; i++) {
+                LONG d = g_imp[i].calls - last[i];
+                if (!used[i] && d > bd) { bd = d; best = i; }
+            }
+            if (best < 0) break;
+            used[best] = 1;
+            len += _snprintf(line + len, sizeof line - len, " %s %.1f;", g_imp[best].name, bd / 10.0);
+            if (len >= (int)sizeof line - 80) break;
+        }
+        for (int i = 0; i < g_nimp; i++) last[i] = g_imp[i].calls;
+        lg("%s", line);
+        len = _snprintf(line, sizeof line, "stats ddraw:");
+        for (int i = 0; i < CNT_N; i++) {
+            LONG c = g_cnt[i];
+            len += _snprintf(line + len, sizeof line - len, " %s %.1f;", CNT_NAME[i], (c - lastc[i]) / 10.0);
+            lastc[i] = c;
+        }
+        lg("%s", line);
+    }
 }
 
 static void WINAPI unresolved(void)
@@ -107,6 +154,30 @@ static DWORD WINAPI my_GetModuleFileNameA(HMODULE h, LPSTR buf, DWORD n)
 }
 
 static LPSTR WINAPI my_GetCommandLineA(void) { return g_cmd; }
+
+/* GetTickCount to the millisecond (Windows' own moves in 15.6 ms steps): the game's frame cap measures each
+ * frame with it (see PATCHES) */
+static DWORD WINAPI my_GetTickCount(void) { return timeGetTime(); }
+
+/* --- fixes to the game's own code ------------------------------------------------------------------------ */
+
+/* Each is checked against the original bytes first and skipped (logged) if they differ. */
+static const struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES[] = {
+    /* The main loop (0x44D200) caps a frame at 66 ms (15 a second): it sleeps 66 - elapsed, but only when that is
+       1-65, so a frame measured as 0 ms never sleeps.  On the PCs of 1997 a frame always took longer; today it
+       takes well under 1 ms and the game world ran at about 5,000 frames a second.  cmp edi, 0x42 -> 0x43. */
+    {0x44D262, {0x83, 0xFF, 0x42}, {0x83, 0xFF, 0x43}, 3, "frame cap also sleeps after a frame under 1 ms"},
+};
+
+static void patch_game(void)
+{
+    for (size_t i = 0; i < sizeof PATCHES / sizeof PATCHES[0]; i++) {
+        BYTE *p = (BYTE *)(UINT_PTR)PATCHES[i].at;
+        if (memcmp(p, PATCHES[i].was, (size_t)PATCHES[i].n)) { lg("patch %08lX skipped: bytes differ", (unsigned long)PATCHES[i].at); continue; }
+        memcpy(p, PATCHES[i].now, (size_t)PATCHES[i].n);
+        lg("patch %08lX: %s", (unsigned long)PATCHES[i].at, PATCHES[i].why);
+    }
+}
 
 static int WINAPI my_MessageBoxA(HWND w, LPCSTR text, LPCSTR cap, UINT type)
 {
@@ -212,11 +283,13 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "GetModuleHandleA", (void *)my_GetModuleHandleA},
     {"kernel32.dll", "GetModuleFileNameA", (void *)my_GetModuleFileNameA},
     {"kernel32.dll", "GetCommandLineA", (void *)my_GetCommandLineA},
+    {"kernel32.dll", "GetTickCount", (void *)my_GetTickCount},
     {"kernel32.dll", "LoadLibraryA", (void *)my_LoadLibraryA},
     {"kernel32.dll", "GetProcAddress", (void *)my_GetProcAddress},
     {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
+    {"user32.dll", "GetWindowRect", (void *)ci_GetWindowRect},
     {"advapi32.dll", "RegOpenKeyExA", (void *)my_RegOpenKeyExA},
     {"advapi32.dll", "RegCreateKeyA", (void *)my_RegCreateKeyA},
     {"advapi32.dll", "RegCloseKey", (void *)my_RegCloseKey},
@@ -334,7 +407,7 @@ int main(int argc, char **argv)
     g_log = fopen(logp, "w");
 
     const char *dir = NULL, *wav = NULL;
-    int mute = 0;
+    int mute = 0, stats = 0;
     int i = 1;
     for (; i < argc; i++) {
         if (!strcmp(argv[i], "--msgbox")) g_msgbox = 1;
@@ -345,6 +418,23 @@ int main(int argc, char **argv)
             char *c = strchr(argv[++i], ':');
             if (!c) { fprintf(stderr, "--shot MS:FILE\n"); return 2; }
             ci_shot_at((DWORD)strtoul(argv[i], NULL, 10), c + 1);
+        }
+        else if (!strcmp(argv[i], "--stats")) stats = 1;
+        else if (!strcmp(argv[i], "--click") && i + 1 < argc) {
+            unsigned ms, x, y;
+            if (sscanf(argv[++i], "%u:%u,%u", &ms, &x, &y) != 3) { fprintf(stderr, "--click MS:X,Y\n"); return 2; }
+            ci_input_at(ms, 0, (int)x, (int)y);
+        }
+        else if (!strcmp(argv[i], "--key") && i + 1 < argc) {
+            unsigned ms, vk;
+            if (sscanf(argv[++i], "%u:%u", &ms, &vk) != 2) { fprintf(stderr, "--key MS:VK\n"); return 2; }
+            ci_input_at(ms, (int)vk, 0, 0);
+        }
+        else if (!strcmp(argv[i], "--unfocus") && i + 1 < argc) {
+            unsigned a, b;
+            if (sscanf(argv[++i], "%u:%u", &a, &b) != 2 || b < a) { fprintf(stderr, "--unfocus FROM_MS:TO_MS\n"); return 2; }
+            ci_input_at(a, CI_UNFOCUS, 0, 0);
+            ci_input_at(b, CI_REFOCUS, 0, 0);
         }
         else if (!strcmp(argv[i], "--")) { i++; break; }
         else if (argv[i][0] == '-') { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
@@ -373,8 +463,11 @@ int main(int argc, char **argv)
     reg_set_sz("PID", "ChaosBumps Engine");
 
     if (map_game()) return 1;
+    patch_game();
+    ci_video_settings_load();
     lg("CIsland.exe mapped at %p; data folder %s%s", (void *)g_mod, g_dir, "");
     if (bind_imports()) return 1;
+    if (stats) CloseHandle(CreateThread(NULL, 0, stats_thread, NULL, 0, NULL));
     SetCurrentDirectoryA(g_dir);
     IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)((BYTE *)g_mod + ((IMAGE_DOS_HEADER *)g_mod)->e_lfanew);
     void (*entry)(void) = (void (*)(void))((BYTE *)g_mod + nt->OptionalHeader.AddressOfEntryPoint);

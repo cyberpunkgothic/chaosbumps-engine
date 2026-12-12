@@ -12,7 +12,18 @@
 #define CI_H 480
 
 void lg(const char *fmt, ...);                  /* cihost.c: timestamped log line */
+DWORD ci_ms(void);                              /* cihost.c: ms since the host started (the log's clock) */
 extern int g_trace;
+
+/* test aids: --stats (calls a second, logged every 10 s) and --click MS:X,Y / --key MS:VK (game pixels) */
+enum { CNT_BLT, CNT_BLT_PRIMARY, CNT_BLTFAST, CNT_BLTFAST_PRIMARY, CNT_LOCK, CNT_LOCK_PRIMARY, CNT_FLIP, CNT_GETDC,
+       CNT_GETDC_PRIMARY, CNT_PALETTE, CNT_N };
+extern volatile LONG g_cnt[CNT_N];
+void ci_input_at(DWORD ms, int key, int x, int y);   /* key 0 = a left click at x, y; else a key press (VK);
+                                                       CI_UNFOCUS / CI_REFOCUS: as if the window lost / got focus */
+#define CI_UNFOCUS (-1)
+#define CI_REFOCUS (-2)
+extern volatile LONG g_test_unfocused;          /* --unfocus: the focus the sound mixer sees */
 
 /* ci_ddraw.c: our DirectDraw, drawn scaled into the game's window */
 HRESULT WINAPI ci_DirectDrawCreate(GUID *guid, void **dd, void *outer);
@@ -20,6 +31,7 @@ void ci_shot_at(DWORD ms, const char *path);    /* --shot MS:FILE (from the host
 /* the game's window: its class's window procedure is wrapped so that mouse positions arrive in game pixels */
 ATOM WINAPI ci_RegisterClassA(const WNDCLASSA *wc);
 BOOL WINAPI ci_GetCursorPos(POINT *p);
+BOOL WINAPI ci_GetWindowRect(HWND w, RECT *r);  /* the game's window: 0, 0, 640, 480, as in full screen */
 
 /* ci_dsound.c: our DirectSound, mixed in software and played with waveOut; streams = queues of samples
  * (the videos' soundtracks) */
@@ -32,6 +44,10 @@ void ci_stream_volume(ci_stream *s, float vol, int on);
 void ci_stream_clear(ci_stream *s);
 void ci_stream_free(ci_stream *s);
 
+/* ci_smack.c: our smackw32.dll.  Interlaced cinematics are line-doubled unless the original look (every other
+ * line black) is chosen: F9 switches, kept in settings.ini (%APPDATA%\ChaosBumps\ChaosIsland\) */
+void ci_video_settings_load(void);
+void ci_video_toggle_lines(void);
 /* ci_smack.c: our smackw32.dll */
 void *WINAPI ci_SmackOpen(const char *name, DWORD flags, DWORD extra);
 void WINAPI ci_SmackClose(void *p);
