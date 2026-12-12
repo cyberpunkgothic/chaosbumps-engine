@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 #include "cb_gsf.h"
+#include "cb_tank.h"
 
 #include <setjmp.h>
 #include <stdarg.h>
@@ -379,8 +380,16 @@ int cb_gsf_load(cb_gsf *g, u8 *file, size_t size)
     return 0;
 }
 
+static void free_runtime(cb_obj *o)        /* run-time state hung on objects (the tank game) */
+{
+    if (!o) return;
+    if (o->tank) { cb_tank_free(o->tank); o->tank = NULL; }
+    for (u32 i = 0; i < o->nchildren; i++) free_runtime(o->children[i]);
+}
+
 void cb_gsf_free(cb_gsf *g)
 {
+    for (u32 i = 0; i < g->nobjs && g->objs; i++) free_runtime(g->objs[i]);
     cb_arena_free(&g->arena);
     free(g->file);
     memset(g, 0, sizeof *g);

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 #include "cb_view.h"
+#include "cb_tank.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -202,6 +203,12 @@ static void view(const cb_obj *sc,cb_obj *const *objs, u32 nobjs, int scroll, in
         if (o->type == CB_T_BASE_E) {
             /* run time only: the static views (out8) have no rope state; the box less the scroll (0x41A410) */
             if (out32) rope(out32, pal, o, (o->flags & 1) ? o->x : o->x - scroll, o->y + dy);
+            continue;
+        }
+        if (o->type == CB_T_BASE_D) {
+            /* the tank game (0x415AA0): run time only, like the rope */
+            if (out32 && o->tank)
+                cb_tank_draw(o->tank, out32, pal, (o->flags & 1) ? o->x : o->x - scroll, o->y + dy, o->bw, o->bh);
             continue;
         }
         if (!cb_current_picture(o, &rc, &data))

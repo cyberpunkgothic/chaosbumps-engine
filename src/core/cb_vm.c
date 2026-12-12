@@ -6,6 +6,7 @@
 #include "cb_vm.h"
 #include "cb_gsf.h"
 #include "cb_gvd.h"
+#include "cb_tank.h"
 
 #include <math.h>
 #include <setjmp.h>
@@ -276,6 +277,8 @@ struct cb_vm {
     void (*frame_fn)(cb_vm *, void *);
     void *frame_ctx;
     double frame_ms, t, next_anim;
+    int tank_spot;              /* the tank game's respawn counter (gb.exe global 0x442C04, never reset) */
+    u32 tank_keys;              /* held keys for it (CB_TANK_*; cb_vm_set_keys) */
     vmap bits, ints;
     u32 rand_s;
     cb_file *files;
@@ -525,6 +528,50 @@ static void post(cb_vm *vm, s64 h)
     vm->queue[vm->nq++] = (u32)(u64)h;
 }
 
+/* --- the tank game (type 0x0D; cb_tank.c, doc/tank.md) --------------------------------------------------------- */
+
+static void tank_post(void *ctx, u32 name) { post(ctx, name); }
+
+static u8 *tank_file(cb_vm *vm, size_t *n)
+{
+    char real[64];
+    *n = 0;
+    return vm->open(vm->ctx, CB_FILE_GSF, "tank.3d", n, real, sizeof real);
+}
+
+/* created on first use (gb.exe at load, 0x412790: nothing between the two can tell) */
+static cb_tank *tank_of(cb_vm *vm, cb_obj *o)
+{
+    if (!o->tank) {
+        size_t n;
+        u8 *d = tank_file(vm, &n);
+        o->tank = cb_tank_new(d, n);
+        free(d);
+    }
+    return o->tank;
+}
+
+static void tank_tick(cb_vm *vm, cb_obj *o)
+{
+    cb_tank *t = tank_of(vm, o);
+    int was = cb_tank_over(t);
+    cb_tank_tick(t, o->bw, o->bh, vm->tank_keys, &vm->tank_spot, tank_post, vm);
+    if (!was && cb_tank_over(t)) say(vm, "tank %s: game over", nm(o->name));
+}
+
+static void tank_key(cb_vm *vm, cb_obj *o, u32 a1)
+{
+    cb_tank *t = tank_of(vm, o);
+    int was = cb_tank_over(t);
+    size_t n = 0;
+    u8 *d = was ? tank_file(vm, &n) : NULL;
+    cb_tank_key(t, a1, d, n, tank_post, vm);
+    free(d);
+    if (was && !cb_tank_over(t)) say(vm, "tank %s: new game", nm(o->name));
+}
+
+void cb_vm_set_keys(cb_vm *vm, u32 keys) { vm->tank_keys = keys; }
+
 static cb_obj *find(const cb_scene *sc, s64 h)
 {
     if (!sc) return NULL;
@@ -618,6 +665,7 @@ static void rope_tick(cb_obj *o)
 static void tick(cb_vm *vm, cb_obj *o)
 {
     if (o->type == CB_T_BASE_E) { rope_tick(o); return; }
+    if (o->type == CB_T_BASE_D) { tank_tick(vm, o); return; }
     if (o->type == CB_T_TRIGGER) {
         if ((o->f2e & 0x20) && msrand(vm) % ((s32)o->f2c * 15 + 1) == 1) {
             post(vm, o->name); o->f2e |= 0x10;
@@ -1561,6 +1609,8 @@ static cb_obj *hit_scene(cb_vm *vm, int x, int y, cb_scene *lst)
             if (o->type == CB_T_BASE_E) {       /* the rope's hit test (0x40C970) keeps the point as its hand */
                 o->rope_hx = x - (lst == vm->scene ? screen_x(vm, o) : o->x);
                 o->rope_hy = y - o->y;
+            } else if (o->type == CB_T_BASE_D) {    /* the tank's hit test (0x4159D0) steers by the point */
+                cb_tank_mouse(tank_of(vm, o), x - (lst == vm->scene ? screen_x(vm, o) : o->x), y - o->y);
             }
         }
     }
@@ -2350,6 +2400,7 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
         if (obj->type == CB_T_ANIM) anim_named(obj, (u32)(as_int(vm, a[1]) & 0xFFFFFFFF));
         else if (obj->type == CB_T_OVERLAY) overlay_play(vm, obj, as_int(vm, a[1]));
         else if (obj->type == CB_T_SOUND || obj->type == CB_T_STREAM) sound_play(vm, obj, as_int(vm, a[1]));
+        else if (obj->type == CB_T_BASE_D) tank_key(vm, obj, (u32)(as_int(vm, a[1]) & 0xFFFFFFFF));
         break;
     case 0x03: if (obj) obj->name = (u32)(u64)as_int(vm, a[1]); break;
     case 0x05: if (obj) obj->flags |= 2; break;

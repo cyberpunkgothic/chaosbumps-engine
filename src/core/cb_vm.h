@@ -121,6 +121,8 @@ void cb_vm_pointer(cb_vm *vm, int x, int y);
 /* A scene change moved the mouse to the middle of the screen (SetCursorPos(320, 240) in gb.exe): returns 1 once,
  * with where, for the player to move the real mouse. */
 int cb_vm_take_warp(cb_vm *vm, int *x, int *y);
+/* Keys held now, for the tank game's tick (GetAsyncKeyState in gb.exe): CB_TANK_* bits (cb_tank.h). */
+void cb_vm_set_keys(cb_vm *vm, u32 keys);
 
 /* The sound of the run, as hlvm --wav mixes it: output samples [i0, i0 + n) at `rate` (sample i = time
  * i * 1000 / rate ms, nothing after `until`) added into acc. */

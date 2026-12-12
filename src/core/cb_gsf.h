@@ -104,6 +104,8 @@ struct cb_obj {
      * (+0x2C), how much runs from the hand to the pulley (+0x30), what hangs below it (+0x38), the hand (+0x3C,
      * +0x40), the pulley (+0x44, top) and the magnet end (+0x4C, +0x50) */
     s32 rope_len, rope_cur, rope_slack, rope_hx, rope_hy, rope_ax, rope_tx, rope_ty;
+    /* type 0D, the tank game (cb_tank.c), made on first use; freed with the file */
+    struct cb_tank *tank;
 };
 
 typedef struct cb_gsf {

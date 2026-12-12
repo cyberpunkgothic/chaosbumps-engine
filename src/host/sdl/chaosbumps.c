@@ -33,6 +33,7 @@
 #include "cb_slots.h"
 #include "cb_video.h"
 #include "cb_maze.h"
+#include "cb_tank.h"
 
 #define FPS 30
 #define PAN 8
@@ -1000,6 +1001,15 @@ int main(int argc, char **argv)
                 if (v.t >= a.pans[k].ms && a.pans[k].frames > 0) { d += a.pans[k].dx; a.pans[k].frames--; }
         }
         if (d) cb_vm_scroll_by(a.vm, d);
+        {   /* the tank game reads the arrows and Shift as they are held (GetAsyncKeyState); WASD as well is ours
+             * (user's request, 12 December 2026).  Space fires through the scene's KEY_SPACE, as in the original. */
+            const bool *ks = SDL_GetKeyboardState(NULL);
+            cb_vm_set_keys(a.vm, (ks[SDL_SCANCODE_LEFT] || ks[SDL_SCANCODE_A] ? CB_TANK_LEFT : 0)
+                                 | (ks[SDL_SCANCODE_RIGHT] || ks[SDL_SCANCODE_D] ? CB_TANK_RIGHT : 0)
+                                 | (ks[SDL_SCANCODE_UP] || ks[SDL_SCANCODE_W] ? CB_TANK_UP : 0)
+                                 | (ks[SDL_SCANCODE_DOWN] || ks[SDL_SCANCODE_S] ? CB_TANK_DOWN : 0)
+                                 | (ks[SDL_SCANCODE_LSHIFT] || ks[SDL_SCANCODE_RSHIFT] ? CB_TANK_SHIFT : 0));
+        }
         result(&a, cb_vm_step(a.vm));
     }
     if (a.audio) SDL_DestroyAudioStream(a.audio);
