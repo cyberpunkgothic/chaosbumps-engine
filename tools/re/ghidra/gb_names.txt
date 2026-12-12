@@ -1,0 +1,42 @@
+# gb.exe (Escape from HorrorLand) function names for Ghidra: tools/re/ghidra.sh annotate
+# ADDR NAME [thiscall|stdcall|cdecl]   - names are ours, from reading the code (see doc/formats.md)
+0x41B2D0 name_hash
+0x4361F0 mem_free
+0x436200 mem_alloc
+0x41A4B0 display_obj_ctor thiscall
+# tank game (doc/tank.md)
+0x412790 tank_create
+0x412E60 tank_player_ctor thiscall
+0x414810 tank_pass thiscall
+0x414820 tank_key thiscall
+0x4169C0 tank3d_load
+# tank code function starts (vtables 0x43F460 / 0x43F440 + callees; '-' = no name yet)
+0x412A30 -
+0x412A70 -
+0x412AB0 -
+0x412B00 -
+0x412E20 -
+0x413290 -
+0x413310 -
+0x4136F0 -
+0x413AA0 -
+0x413AD0 -
+0x413AE0 -
+0x414050 -
+0x4142B0 -
+0x414660 -
+0x414760 -
+0x414770 -
+0x414780 -
+0x414C10 -
+0x414C70 -
+0x414F40 -
+0x414F90 -
+0x4150C0 -
+0x415440 -
+0x4158C0 -
+0x415960 -
+0x4159D0 -
+0x415AA0 -
+0x4160D0 -
+0x416480 -
