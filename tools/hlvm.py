@@ -32,6 +32,7 @@ import math, struct, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gsf, gvd
 from gbhash import gbhash
+import hltank
 
 ANIM_MS = 66                    # gb.exe 0x411308: object lists tick every 0x42 ms
 FPS = 30                        # our engine's loop rate (user, 10 December 2026; the original had no cap)
@@ -424,6 +425,7 @@ class VM:
         self.t = 0.0; self.next_anim = ANIM_MS
         self.log = []; self.trace = trace
         self.scene = None; self.held = None; self.queue = []
+        self.tank_spot = 0; self.tank_keys = 0   # the tank's respawn counter (global 0x442C04) and held keys
         self.pointer_obj = None                  # the scene's POINTER object, held when nothing else is (+0x18)
         self.saved_flags = 0                     # the held object's own flags (+0x2C)
         self.purse = None                        # inventory list (+0x24): purse.gsf, loaded once
@@ -586,6 +588,8 @@ class VM:
                 if o['type'] == 0x0E:       # the rope's hit test (0x40C970) keeps the point as its hand
                     o['rope']['hx'] = x - (self.screen_x(o) if lst is self.scene else o['x'])
                     o['rope']['hy'] = y - o['y']
+                elif o['type'] == 0x0D:     # the tank's hit test (0x4159D0) steers by the point
+                    self.tank_of(o).mouse(x - (self.screen_x(o) if lst is self.scene else o['x']), y - o['y'])
         return found
 
     def click_at(self, x, y):
@@ -1076,6 +1080,35 @@ class VM:
             self.say('post', gsf.name(h), why)
         self.queue.append(h & 0xFFFFFFFF)
 
+    # --- the tank game (type 0x0D; hltank.py, doc/tank.md) --------------------------------------------------
+    def tank_file(self):
+        try:
+            with open(self.path('tank.3d'), 'rb') as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def tank_of(self, o):
+        """Created on first use (gb.exe at load, 0x412790: nothing between the two can tell)."""
+        if o.get('tank') is None:
+            o['tank'] = hltank.Tank(self.tank_file())
+        return o['tank']
+
+    def tank_tick(self, o):
+        t = self.tank_of(o)
+        was = t.over
+        w, h = gsf.pos(o)[2:]
+        t.tick(w, h, self.tank_keys, self, lambda n: self.post(n, 'tank'))
+        if not was and t.over:
+            self.say('tank %s: game over' % gsf.name(o['f24']))
+
+    def tank_key(self, o, a1):
+        t = self.tank_of(o)
+        was = t.over
+        t.key(a1, self.tank_file() if was else None, lambda n: self.post(n, 'tank'))
+        if was and not t.over:
+            self.say('tank %s: new game' % gsf.name(o['f24']))
+
     # --- type 4 overlay videos (gb.exe 0x409600 play, 0x409580 stop, 0x4095C0 seek, 0x409080 draw) --------
     def find_gvd(self, name):
         """0x41D740: name.gvd, else namesm.gvd."""
@@ -1469,6 +1502,8 @@ class VM:
                 self.overlay_play(obj, a[1])
             elif obj['type'] in (0x18, 0x19):
                 self.sound_play(obj, a[1])
+            elif obj['type'] == 0x0D:
+                self.tank_key(obj, a[1] & 0xFFFFFFFF)
         elif op == 0x03:
             if obj: obj['f24'] = a[1] & 0xFFFFFFFF
         elif op == 0x05:
@@ -1723,6 +1758,9 @@ def tick(vm, o):
         return
     if o['type'] == 0x0E:
         rope_tick(o)
+        return
+    if o['type'] == 0x0D:
+        vm.tank_tick(o)
         return
     if o['type'] != 2 or not o['frames']:
         return

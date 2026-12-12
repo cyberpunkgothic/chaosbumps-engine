@@ -1,8 +1,12 @@
 # The tank game (vv321, the Monster Blood Bank cash machine)
 
 **Status, 12 December 2026:** gb.exe's tank code fully read with Ghidra (`tools/re/ghidra.sh`; names in
-`tools/re/ghidra/gb_names.txt`). Not ported yet: both VMs reach it and do nothing (a type 0x0D object is
-treated as a plain base). Next: port as a type 0x0D class in both VMs, drawing in `cb_view.c`.
+`tools/re/ghidra/gb_names.txt`). **Ported** in both VMs: `src/core/cb_tank.c` (game + drawing, called
+from `cb_vm.c` tick / op 0x01-0x02 / hit test and `cb_view.c`) and `tools/hltank.py` (same sums, same
+order, no drawing; hooked into `hlvm.py`). Logs match on vv321 (fire, game over at 10833 ms, new game,
+mouse steering) and the full 258-scene sweep. The `S` fix is in (below). Our enhancement (user's request):
+WASD beside the arrow keys in the SDL player (Space already fired in the original). Play-tested by the
+user, 12 December 2026: buildings load and stay put, game behaves as expected.
 
 A hidden vector-graphics tank game (Battlezone-like) on the screen of the "Monster Blood Bank" cash
 machine (scene `vv321`, a close-up; not an arcade machine as the first survey said), drawn with GDI lines
@@ -77,8 +81,7 @@ goes through the enemy reader but the file has no direction / speed after its co
 `C 12 / -1500 0 4700` as direction (0, 12, -1500) and speed **4700**, then stops at the next `F`: the 7
 later copies (4 buildings, 3 yellow `M`s) never load and the building is a type 2 "enemy" moving 4700 a
 tick. **Seen in the original** (user, 12 December 2026): a green shape flies across the screen in the
-distance (always there); too fast to see on the radar. **USER DECISION: fix it in our port.** Planned fix
-(pending the user's OK): read `S` as a still building (like `M`: no direction / speed, no AI, not on the
+distance (always there); too fast to see on the radar. **USER DECISION: fix it in our port.** Fix (approved and done): read `S` as a still building (like `M`: no direction / speed, no AI, not on the
 radar), so the file reads to the end and the 4 building and 3 yellow copies appear.
 
 ## The game object (type 0x0D, 0x70 bytes, vtable 0x43F460)
