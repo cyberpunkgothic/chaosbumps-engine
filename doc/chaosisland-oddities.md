@@ -58,7 +58,8 @@ Ghidra decompiles `ci_*.c`. The hidden screens were checked live in our host wit
   "Denise", "Nick" and "Barb", each after two bytes that read as month and day (16 September, 1 October,
   5 October, 29 October). Nothing points at them and the game never reads the date (GetLocalTime is only called
   by the C library's start-up), and `bday.AUD` is in disk1 but named nowhere: probably a cut "happy birthday"
-  for team members.
+  for team members. The names fit the team leads Wikipedia lists: producer Denise Fulton, programmer Steven
+  Herndon, artist Nicholas deSomov (Barb isn't listed there).
 - **Developer levels** reachable only from Direct Load (`levelloadinfo.ldf`), all dated June-August 1997, all
   starting with 5 eggs of every species (4 in E3 Level 3), every character for hire, and far more money than
   the real missions (1000 supplies against 23 in Mission 1):

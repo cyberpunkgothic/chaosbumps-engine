@@ -418,8 +418,37 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   progress on a mission". In it, team members who weren't present at a save point are often missing
   from the level when the save is loaded.
   - The user doesn't remember meeting it, or which situation it means.
-  - **To do:** first reproduce it in the original (`ChaosIslandReference.bat`) and in ours. Then read
-    the save and load code to find which team members are written to the save file.
+  - **The review's own words** (Adrenaline Vault, David Laprad, 11 November 1997, page 2, via the Wayback
+    Machine): "If you save your game, quite often, team members that are not on screen at the save point will
+    not be in the game when it is reloaded. Once, I had three team members and three units of three dinosaurs
+    each at various points throughout the map. I saved the game with only Ian visible, and quit. When I later
+    reloaded the game, Ian was the only member of the team on the map. (This bug replicated itself on numerous
+    occasions.)" The same review also reports two more bugs: music switched off in Options comes back after
+    any non-game menu (such as Save), and double-clicking a character sometimes plays several voice lines at
+    once.
+  - **Save code read (12 December 2026; decompiles in `.tmp/ciaudit/ci_save.c`, `ci_sv*.c`, `ci_ld.c`):**
+    - Saves are `SAVEGAME.NNN` in the game's folder (`Installed Directory`). The writer is 0x43C7E0: "SHDH",
+      version 7, the name, two flag bytes, then the world (0x42D970), the game state (0x437830) and the
+      screen/view (0x4214E0).
+    - The world writes, in order: its fields, 5 slots of 12 bytes at +0x694 (an object ID plus 6 bytes:
+      the equipment assignments; `assignequipment.ldf`'s page uses them), the +0xC list (0x24-byte nodes,
+      likely unit groups; units refer to them by index), the +0x20 object, then the object lists +0x10, +0x14
+      and +0x18 (each object as a class tag plus its own writer), and the +0x3C events. The loader 0x42E120
+      reads them back in the same order (no layout mismatch), creating objects through the class registry
+      0x43D430.
+    - After loading, 0x42EB20 turns saved object IDs back into pointers (0x42EAA0). It searches only lists
+      +0x10, +0x14 and the +0x20 object's list. Anything that refers to an object in +0x18 by ID would come
+      back NULL. Not yet known which list holds what.
+  - **Tests in ours (12 December 2026; `.tmp/cisave/t1`-`t6`):** Mission 1 (three team members, no
+    dinosaurs). (1) The view moved away from everyone, then save and load in the same run; (2) the same save
+    loaded from the main menu after a fresh start; (3) one member walking when saved, the others off screen,
+    then loaded from a fresh start. **All three members came back every time.** Not reproduced. Laprad's case
+    had more members spread over a bigger map, and groups of hatched dinosaurs.
+  - **Next:** a later mission with hatched dinosaur groups (a play-tester save, or scripted on a developer
+    level). Then compare the object lists before saving and after loading (a host-side dump of the world's
+    lists).
+  - **Test runs write saves into `.tmp/work/ci`** (the game's folder). Move them out afterwards; the
+    play-test copy is shared.
 
 ## Mouse lock (12 December 2026, commit 1880d86)
 
