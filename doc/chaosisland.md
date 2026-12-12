@@ -208,6 +208,9 @@ the cause. They stay, as they're right for DirectDraw.
 | `--stats` | Every 10 s, the busiest imports and the DirectDraw calls, as calls a second |
 | `--click MS:X,Y`, `--key MS:VK` | Scripted input in game pixels. From the first one on, the game's GetCursorPos sees the scripted pointer |
 | `--unfocus FROM:TO` | Posts WM_ACTIVATE / WM_ACTIVATEAPP and makes the mixer see no focus |
+| `--dclick MS:X,Y` | A double click (down, up, WM_LBUTTONDBLCLK, up): the game's list boxes start on a double click |
+| `--hold FROM:TO:VK` | The game's GetKeyState / GetAsyncKeyState see VK held (16 Shift, 17 Ctrl, letters by capital) from FROM to TO ms; up to 8. Posted keys don't set the key state, which the hidden combinations read (see [chaosisland-oddities.md](chaosisland-oddities.md)) |
+| `--close MS` | The window's X (WM_CLOSE) at MS |
 | `CI_TRACE=MS` (environment) | Traces imports from MS on (budget 20,000 calls) |
 | `CI_DDTRACE=MS` (environment) | Traces Blt, BltFast, Lock, Flip, palette calls (400 lines) |
 | `CI_DSTRACE=MS` (environment) | Traces buffer Play, Stop, Lock, positions (600 lines) |

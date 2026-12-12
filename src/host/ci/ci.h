@@ -30,6 +30,7 @@ void ci_input_at(DWORD ms, int key, int x, int y);   /* key 0 = a left click at 
 #define CI_UNFOCUS (-1)
 #define CI_REFOCUS (-2)
 #define CI_CLOSE (-3)                                       /* --close: the window's X (WM_CLOSE) */
+#define CI_DCLICK (-4)                                      /* --dclick: a double click at X, Y */
 extern volatile LONG g_test_unfocused;          /* --unfocus: the focus the sound mixer sees */
 
 /* ci_ddraw.c: our DirectDraw, drawn scaled into the game's window */
@@ -41,6 +42,9 @@ void ci_record_stop(void);
 ATOM WINAPI ci_RegisterClassA(const WNDCLASSA *wc);
 BOOL WINAPI ci_GetCursorPos(POINT *p);
 BOOL WINAPI ci_GetWindowRect(HWND w, RECT *r);  /* the game's window: 0, 0, 640, 480, as in full screen */
+void ci_hold_key(DWORD from, DWORD to, int vk);  /* --hold FROM:TO:VK (tests) */
+SHORT WINAPI ci_GetKeyState(int vk);
+SHORT WINAPI ci_GetAsyncKeyState(int vk);
 
 /* ci_dsound.c: our DirectSound, mixed in software and played with waveOut; streams = queues of samples
  * (the videos' soundtracks) */

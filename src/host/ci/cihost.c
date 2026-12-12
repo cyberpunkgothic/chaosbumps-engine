@@ -18,14 +18,16 @@
  *
  *   cihost.exe [--msgbox] [--trace] [--stats] [--shot MS:FILE ...] [--click MS:X,Y ...] [--key MS:VK ...]
  *              [--mute] [--wav FILE] [--fps N] [--reg NAME=NUMBER ...] [--record FILE.mp4] [--for MS]
- *              [--settings DIR] [DATADIR] [-- GAME ARGS]
+ *              [--settings DIR] [--dclick MS:X,Y ...] [--hold FROM:TO:VK ...] [--unfocus FROM:TO] [--close MS]
+ *              [DATADIR] [-- GAME ARGS]
  *
  * --fps changes the game's frame cap (15 a second as shipped); --reg presets a registry number (GameSpeed,
  * ScrollSpeed: 0-4; saved with the rest once the game writes a value, so pair it with --settings); --settings DIR keeps registry.reg and settings.ini there instead of in
  * %APPDATA%\ChaosBumps\ChaosIsland (tests); --record writes the screen at 60 Hz through ffmpeg; --for ends the run after MS.
  *
  * --click / --key are test input in game pixels, timed from the start; once one has fired, the game's
- * GetCursorPos sees the scripted pointer instead of the real mouse.
+ * GetCursorPos sees the scripted pointer instead of the real mouse.  --dclick is a double click;
+ * --hold makes the game's GetKeyState / GetAsyncKeyState see VK held (the hidden key combinations read the key state).
  *
  * DATADIR holds setup\CIsland.exe and data\disk1.cfs, disk2.cfs (default: .tmp\work\ci of the project cihost.exe was built in); the log goes to the
  * console and to cihost.log beside cihost.exe. */
@@ -484,6 +486,8 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
     {"user32.dll", "GetWindowRect", (void *)ci_GetWindowRect},
+    {"user32.dll", "GetKeyState", (void *)ci_GetKeyState},
+    {"user32.dll", "GetAsyncKeyState", (void *)ci_GetAsyncKeyState},
     {"advapi32.dll", "RegOpenKeyExA", (void *)my_RegOpenKeyExA},
     {"advapi32.dll", "RegCreateKeyA", (void *)my_RegCreateKeyA},
     {"advapi32.dll", "RegCloseKey", (void *)my_RegCloseKey},
@@ -650,6 +654,16 @@ int main(int argc, char **argv)
             if (sscanf(argv[++i], "%u:%u", &a, &b) != 2 || b < a) { fprintf(stderr, "--unfocus FROM_MS:TO_MS\n"); return 2; }
             ci_input_at(a, CI_UNFOCUS, 0, 0);
             ci_input_at(b, CI_REFOCUS, 0, 0);
+        }
+        else if (!strcmp(argv[i], "--dclick") && i + 1 < argc) {
+            unsigned ms, x, y;
+            if (sscanf(argv[++i], "%u:%u,%u", &ms, &x, &y) != 3) { fprintf(stderr, "--dclick MS:X,Y\n"); return 2; }
+            ci_input_at(ms, CI_DCLICK, (int)x, (int)y);
+        }
+        else if (!strcmp(argv[i], "--hold") && i + 1 < argc) {       /* the game sees VK held (tests) */
+            unsigned a, b, vk;
+            if (sscanf(argv[++i], "%u:%u:%u", &a, &b, &vk) != 3 || b < a) { fprintf(stderr, "--hold FROM_MS:TO_MS:VK\n"); return 2; }
+            ci_hold_key(a, b, (int)vk);
         }
         else if (!strcmp(argv[i], "--")) { i++; break; }
         else if (argv[i][0] == '-') { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }

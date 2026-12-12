@@ -1,0 +1,129 @@
+# Chaos Island: bugs, oversights, leftovers and easter eggs
+
+A once-over of the shipped files (12 December 2026), from the fan-prepacked copy in `.tmp/work/ci`
+(`data\disk1.cfs`, `data\disk2.cfs`, `setup\CIsland.exe`, `Readme.txt`, `AUTORUN.INF`), done the same way as
+[horrorland-oddities.md](horrorland-oddities.md). Scratch work (not in git) is in `.tmp/ciaudit/`: archive
+listings `disk1.lst` / `disk2.lst`, `exe_strings.txt`, every ldf/ast/udf/txt/pal file in `all/`, `unref.txt`
+(archive entries no ldf or exe string names), `ldfrefs.txt` (every ldf name and the code that loads it), and
+Ghidra decompiles `ci_*.c`. The hidden screens were checked live in our host with the test aids `--hold` and
+`--dclick` (added for this; see [chaosisland.md](chaosisland.md), "Test aids").
+
+## Easter eggs and hidden things
+
+- **The team photo: hold Shift and click Credits** on the main menu. Instead of the credits (page 3) the game
+  opens page 5, the "core" page (`core.ldf`: one full-screen RETURN button over `core.SPR`): the Chaos Island
+  logo over a photo of five team members in Chaos Island shirts at what looks like a trade-show stand (E3, June
+  1997?). Click anywhere to go back. The main menu's click handler is 0x4443F0; the Shift test is
+  `GetKeyState(VK_SHIFT)` before `page(5)`. Checked: `--hold 7000:9000:16 --click 8000:90,70`.
+- **The "Direct Load" level picker: hold Shift + Ctrl + Q and press W** on the main menu (key handler
+  0x4441A0, `GetKeyState` of Q, Shift and Ctrl). A list of all 39 entries in `levelloadinfo.ldf`
+  ("Level 1"-"Level 12", "Easy Level 1-10", "Medium Level 1-10", "San Diego" and the developers' levels below);
+  **double-click** a name to start it. Its one button reads CANCEL and does cancel (its control is called "OK"
+  but uses the `dload_cancel_*` art; the class's handler only closes the page). Checked with
+  `--hold 7000:10000:16 --hold 7000:10000:17 --hold 7000:10000:81 --key 8000:87 --dclick ...`.
+- **An older way in to the same picker: the "SCOOTER" hot spot.** `mainscreen.ldf` has an invisible button
+  "SCOOTER" (318,110 to 330,130, on the "A" of CHAOS) whose click handler (0x4445A7) opens the same Direct Load
+  page (vtable 0x46F228). It is never made visible (nothing else names it), and invisible buttons don't take
+  clicks (a click there does nothing), so it can't be reached. `scooter.SPR` (4 September 1997) is in disk2,
+  unused.
+- **The bonus level (San Diego) is unlocked by finishing the game.** The main menu shows the hidden SANDIEGO
+  button (a skull, "BONUS LEVEL") only when the registry value `SanDiego` is set. The level scripts' "next level"
+  command `flag` sets it (0x41D30E); it is at the end of `level12-pre.ldf` (normal) and `level10A-pre.ldf` /
+  `level10B-pre.ldf` (easy / medium): `vid ending flag`. The level: "Welcome to San Diego! As the mother T-Rex,
+  you must reach your baby in the ship's hold." Not secret (it's the reward), but nothing in the game says it
+  exists until it appears. Checked with `--reg SanDiego=1`.
+- **Shift + Ctrl + R on the main menu** throws away the unit sprite set and reloads `UnitTileSet.udf`
+  (0x424FD0 + 0x4254F0): a developer "reload the art" key. Nothing to see.
+- **I on the main menu replays the intro** (DreamWorks logo and the opening video). Possibly meant.
+- **The cheat console.** In a mission, hold X + Shift + Ctrl and press S: a hidden "CHEAT" edit box
+  (`gamescreen.ldf`) opens; type a command and press Enter (parser 0x442FE0). Commands are matched on their first
+  4 letters, any case. `cheattext.ldf` is its help:
+  - `egg [-]dino`, `money #` (adds), `upgrade <S|D|A|V|C> #` (up to 2), `audio #` (forces a music track;
+    otherwise random 0-16), `extra` (resupply threshold 90 -> 50), `win`, `lose`, `kill`, `heal`, `hppr amt`,
+    `grid` (debug grid), `clear` (reveals the map), `idcheck` (the "ID check" error dialog), `draw`,
+    `raggsdale` (opens a page), `macleod` (skips a random 1-in-10 roll at 0x452B6F; probably the units
+    can't die: a Highlander joke).
+  - **Not in the help:** `memo` (calls GlobalMemoryStatus and throws the result away), `evet` (= macleod +
+    extra + audio 4), `remd` (puts a "remdul" object in the middle of the map; `remdulcomp.spr` exists),
+    `core` (opens the team photo page above), `prince` (the same page with `prince.SPR`: white text on black,
+    "There is nothing more difficult to plan, more doubtful of success, nor more dangerous to manage than the
+    creation of a new system. ... Machiavelli, The Prince 1518"; *The Prince* was written in 1513 and printed in
+    1532, so the year is wrong), `dead` (sets 0x47BD70 = 50).
+  - Checked live: route to Mission 1, `--hold 35000:37000:88 --hold 35000:37000:16 --hold 35000:37000:17
+    --key 36000:83`, then P R I N C E Enter as `--key`s.
+- **Shift + F3 / Shift + F4 / Shift + F5 in a mission: freeze / single-step / unfreeze.** Shift+F3 sets
+  +0x49C and the game tick (0x420CD9) then runs only when Shift+F4 has set +0x49D, which it clears: one step per
+  press. Shift+F5 clears +0x49C. A developer's frame stepper, left in.
+- **Four names with dates, never used.** After the lose-sound table in the exe (0x4778A0) are "Steve",
+  "Denise", "Nick" and "Barb", each after two bytes that read as month and day (16 September, 1 October,
+  5 October, 29 October). Nothing points at them and the game never reads the date (GetLocalTime is only called
+  by the C library's start-up), and `bday.AUD` is in disk1 but named nowhere: probably a cut "happy birthday"
+  for team members.
+- **Developer levels** reachable only from Direct Load (`levelloadinfo.ldf`), all dated June-August 1997, all
+  starting with 5 eggs of every species (4 in E3 Level 3), every character for hire, and far more money than
+  the real missions (1000 supplies against 23 in Mission 1):
+  - "Dino Chaos Level" (`dchaos`): Mission 1's map and briefing card, no AI, no next level.
+  - "Steve's Test Level" (`steve`) and "Steve 2" (`steve2`): tile-only test maps (`Use Tileset` 1, no
+    background picture), Mission 1's / Mission 10's card. `steve2` uses `steve-set.ldf`, so its own
+    `steve2-set.ldf` is unused.
+  - "Shelly's Chaos Level" (`shelly`): Mission 10's map with the E3 Chaos AI.
+  - "E3 Level 3" and "E3 Chaos Level" (`e3level3`, `e3chaos`, 17 June 1997): the E3 1997 show demo levels.
+  - **All six load and start in our host without an error** (`.tmp/ciaudit/testlv.sh`, `testlv2.sh`: Direct
+    Load, briefing, OK). Dino Chaos, Shelly's and E3 Chaos go to team recruiting as usual. Both Steve levels skip
+    recruiting and go straight into the game with 1000 supplies and 40 eggs (the game-tips box shows first).
+    E3 Level 3 plays Mission 3's cut-scene and briefing first. Nobody played them through.
+- **Developer levels not even in Direct Load:** `battle` (Mission 7's map), `sgtest` (Mission 1),
+  `level3box` / `level6box` (1000 recruit points), `level5tut` (Mission 5 with 999 supplies, no briefing or AI;
+  the menu's Tutorial choice doesn't use it: only Easy / Medium / Hard start a level, `level1a` / `level1b` /
+  `level1`). Their files are in disk2; nothing names them.
+
+## Oversights in the files
+
+- **The help says `mcleod`, the code checks `macl`.** `cheattext.ldf` lists `mcleod`; typing it does nothing,
+  `macleod` (or anything starting "macl") works.
+- **Typos:**
+  - `cheattext.ldf`: "hppr amt (heath percent)" (health).
+  - `dinfo.txt` (disk2, 10 June 1997): "Tyranosarus Rex". The file is an early dino-info list named nowhere;
+    the exe's own copy spells "Tyrannosaurus Rex".
+  - Dino info text in the exe: "a docile scavenger,is actually" (no space); Kelly's: "her speed and agility has
+    made her" (have).
+  - The exe's "Unlicenced Copy" (US spelling elsewhere: "Unlicensed").
+  - ldf comments (never shown): "Tile Level Desciption Filename", "availibility for recruitment".
+- **`Readme.txt`:**
+  - "you many experience problems" (twice: sound and video lists); "4.1 Specific Sounds Cards"; "Esoniq
+    Soundscape" (Ensoniq); "Be sure to close all any open applications".
+  - Section numbers: the Compaq QVision note says "See the section 4. VIDEO TROUBLESHOOTING"; video is
+    section 5.
+  - The Genoa Phantom 321 note says to set acceleration to "Most" or "Greater", then its steps say "one notch
+    above None" (copied from the Direct3D note above it).
+  - The *video* card list includes sound cards: "Diamond Multimedia 16 bit Wavetable with 3D Sound",
+    "Intergraph Logitech Soundman Wave" (two makers run together), "Newcom Hi Fidelity 16i".
+  - It sends players to `setup\setchaos.exe`, `setup\directx\dxsetup.exe` and `setup\Drivers\ds3d2000`; the
+    fan prepack has none of these (only `setup\CIsland.exe` and `set.bin`).
+- **The exe's level list names "placement"**, which has no files (alongside sandiego, e3Chaos, e3Level3,
+  Level1-12).
+- **Fan prepack, not the developers:** `AUTORUN.INF` names `SETUP95.EXE`, `setup\lwk.ico` and
+  `setup\dxinst.exe`, none of which are in the copy. disk2's archive root record has stray bytes ("am\l") where
+  disk1 has zeros; harmless (`fsh2.py check` reports no problems in either).
+
+## Unused files (in the archives, named by nothing)
+
+Found by `unref.txt`: every archive entry checked against the strings in all ldf files and the exe. Names the
+code builds from patterns (`levelN-pre.ldf`, `credits_*N`, `*a.smk` low-res videos, `DAMAGE1` / `SPEED1` /
+`VISION1`) are left out.
+
+- **Sounds:** `bday.AUD` (above), `Ian_drunk.AUD`, `Elt001e.AUD`, `Lose_s002.AUD`, `win_I003.AUD`, `menu.AUD`
+  (May 1997), and eight spoken dinosaur names `pron_compy/dilo/pachy/para/raptor/steg/trex/trike.AUD`. The dino
+  info page has a PRONUNCIATION text box instead (`dinoinfo.ldf`), so the spoken names were dropped for text.
+- **Unit sprites:** `gruntcomp.spr`, `mibcomp.spr` (Men in Black?), `shrubbrycomp.spr` (sic; a Monty Python
+  "shrubbery"?), `trolleycomp.spr`, `person.SPR`, `hunter_0.SPR`.
+- **Pictures:** `credits_core.SPR` (both discs), `objective3.SPR`, `Level_8.PAL`, `scooter.SPR`.
+- **Pages:** `hatch_noeggs.ldf`, `baseinfo.ldf`.
+- **An older set of buttons and dialogs:** `yes_*`, `no_*`, `dlg_Yes/No/Ok_*`, `quit_up/down/over`,
+  `savegame_*`, `delete_*`, `check_*`, `default_*`, `main_ok_*`, `Tips_Box_0`, `recruitmoresupplies_bkgnd`,
+  `gathererinfo_bkgnd`, `toolshed_basecamp2_3`, `creditsbtn_gleft/gright_3`, `hatch_*_2`, `hatch_ok_3a`.
+- **Developer levels:** see above (`battle`, `sgtest`, `level3box`, `level6box`, `level5tut`, `steve2-set`).
+
+## Version
+
+`version.ldf` says compound-file version 37.1 (9 September 1997, both discs).

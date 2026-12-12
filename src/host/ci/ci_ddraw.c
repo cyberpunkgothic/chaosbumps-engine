@@ -434,6 +434,21 @@ static DWORD WINAPI input_thread(void *arg)
             lg("test: close");
             continue;
         }
+        if (g_in[i].key == CI_DCLICK) {         /* what Windows sends for a double click (the class has CS_DBLCLKS) */
+            g_fx = g_in[i].x; g_fy = g_in[i].y; g_fake = 1;
+            LPARAM lp = client_of(g_in[i].x, g_in[i].y);
+            PostMessageA(w, WM_MOUSEMOVE, 0, lp);
+            Sleep(100);
+            PostMessageA(w, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+            Sleep(60);
+            PostMessageA(w, WM_LBUTTONUP, 0, lp);
+            Sleep(60);
+            PostMessageA(w, WM_LBUTTONDBLCLK, MK_LBUTTON, lp);
+            Sleep(60);
+            PostMessageA(w, WM_LBUTTONUP, 0, lp);
+            lg("test: double click %d,%d", g_in[i].x, g_in[i].y);
+            continue;
+        }
         if (g_in[i].key < 0) {                  /* --unfocus: what Windows sends a window that loses / gets focus */
             int on = g_in[i].key == CI_REFOCUS;
             g_test_unfocused = !on;
@@ -479,6 +494,40 @@ BOOL WINAPI ci_GetWindowRect(HWND w, RECT *r)
 {
     if (w && w == g_hwnd) { SetRect(r, 0, 0, CI_W, CI_H); return TRUE; }
     return GetWindowRect(w, r);
+}
+
+/* --hold FROM:TO:VK: the game's GetKeyState / GetAsyncKeyState see VK held down from FROM to TO ms (tests; the
+ * hidden combinations such as Shift + click on Credits read the key state, which posted messages don't set). */
+static struct { DWORD from, to; int vk; } g_hold[8];
+static int g_nhold;
+
+void ci_hold_key(DWORD from, DWORD to, int vk)
+{
+    if (g_nhold == 8) return;
+    g_hold[g_nhold].from = from; g_hold[g_nhold].to = to; g_hold[g_nhold].vk = vk;
+    g_nhold++;
+    g_scripted = 1;
+}
+
+static int held(int vk)
+{
+    DWORD now = ci_ms();
+    for (int i = 0; i < g_nhold; i++)
+        if (g_hold[i].from <= now && now < g_hold[i].to &&
+            (g_hold[i].vk == vk || (vk == VK_SHIFT && (g_hold[i].vk == VK_LSHIFT || g_hold[i].vk == VK_RSHIFT)) ||
+             (vk == VK_CONTROL && (g_hold[i].vk == VK_LCONTROL || g_hold[i].vk == VK_RCONTROL))))
+            return 1;
+    return 0;
+}
+
+SHORT WINAPI ci_GetKeyState(int vk)
+{
+    return held(vk) ? (SHORT)-32768 : GetKeyState(vk);
+}
+
+SHORT WINAPI ci_GetAsyncKeyState(int vk)
+{
+    return held(vk) ? (SHORT)-32768 : GetAsyncKeyState(vk);
 }
 
 BOOL WINAPI ci_GetCursorPos(POINT *p)
