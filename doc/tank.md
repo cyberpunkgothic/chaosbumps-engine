@@ -1,11 +1,14 @@
-# The tank game (vv321's arcade machine)
+# The tank game (vv321, the Monster Blood Bank cash machine)
 
 **Status, 12 December 2026:** gb.exe's tank code fully read with Ghidra (`tools/re/ghidra.sh`; names in
 `tools/re/ghidra/gb_names.txt`). Not ported yet: both VMs reach it and do nothing (a type 0x0D object is
 treated as a plain base). Next: port as a type 0x0D class in both VMs, drawing in `cb_view.c`.
 
-A hidden vector-graphics tank game (Battlezone-like) on the arcade machine in scene `vv321`, drawn with
-GDI lines into a 340 x 120 box.
+A hidden vector-graphics tank game (Battlezone-like) on the screen of the "Monster Blood Bank" cash
+machine (scene `vv321`, a close-up; not an arcade machine as the first survey said), drawn with GDI lines
+into a 340 x 120 box. Keypad digits are clickable at once (screen y = picture y + 66); 1313 needs nothing
+else first (checked in hlvm). Original-game save: slot 2 "TANK GAME" in MazeReference.bat's disk
+(`.tmp/tanksave/make.py`; disk backup before it `.tmp/mazeref/maze_before_tank.img`).
 
 ## How it starts (vv321's script)
 
