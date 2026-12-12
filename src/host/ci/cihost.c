@@ -18,10 +18,11 @@
  *
  *   cihost.exe [--msgbox] [--trace] [--stats] [--shot MS:FILE ...] [--click MS:X,Y ...] [--key MS:VK ...]
  *              [--mute] [--wav FILE] [--fps N] [--reg NAME=NUMBER ...] [--record FILE.mp4] [--for MS]
- *              [DATADIR] [-- GAME ARGS]
+ *              [--settings DIR] [DATADIR] [-- GAME ARGS]
  *
  * --fps changes the game's frame cap (15 a second as shipped); --reg presets a registry number (GameSpeed,
- * ScrollSpeed: 0-4); --record writes the screen at 60 Hz through ffmpeg; --for ends the run after MS.
+ * ScrollSpeed: 0-4; saved with the rest once the game writes a value, so pair it with --settings); --settings DIR keeps registry.reg and settings.ini there instead of in
+ * %APPDATA%\ChaosBumps\ChaosIsland (tests); --record writes the screen at 60 Hz through ffmpeg; --for ends the run after MS.
  *
  * --click / --key are test input in game pixels, timed from the start; once one has fired, the game's
  * GetCursorPos sees the scripted pointer instead of the real mouse.
@@ -279,6 +280,116 @@ static void reg_set(const char *name, DWORD type, const void *data, DWORD n)
 
 static void reg_set_sz(const char *name, const char *s) { reg_set(name, REG_SZ, s, (DWORD)strlen(s) + 1); }
 
+/* --- the settings folder and the saved registry ----------------------------------------------------------- */
+
+static char g_settings_dir[MAX_PATH];           /* --settings DIR (tests); else %APPDATA%\ChaosBumps\ChaosIsland */
+
+void ci_settings_file(const char *name, char *out, size_t n)
+{
+    char app[MAX_PATH];
+    out[0] = 0;
+    if (g_settings_dir[0]) {
+        CreateDirectoryA(g_settings_dir, NULL);
+        _snprintf(out, n, "%s\\%s", g_settings_dir, name);
+        return;
+    }
+    DWORD k = GetEnvironmentVariableA("APPDATA", app, sizeof app);
+    if (!k || k >= sizeof app) return;
+    _snprintf(out, n, "%s\\ChaosBumps", app);
+    CreateDirectoryA(out, NULL);
+    _snprintf(out, n, "%s\\ChaosBumps\\ChaosIsland", app);
+    CreateDirectoryA(out, NULL);
+    _snprintf(out, n, "%s\\ChaosBumps\\ChaosIsland\\%s", app, name);
+}
+
+/* The values the game writes (options, volumes, the next tip, ...) are kept in registry.reg in the settings
+ * folder, in REGEDIT4 form under the key the original used, so an export from an original install reads too.
+ * Saved after every write; the host's own values (paths, PID) are never saved or loaded. */
+#define REG_FILE "registry.reg"
+#define REG_KEY "[HKEY_LOCAL_MACHINE\\SOFTWARE\\DreamWorks Interactive\\ChaosIsland]"
+
+static int host_owned(const char *name)
+{
+    return !_stricmp(name, "Installed Directory") || !_stricmp(name, "Data Drive") || !_stricmp(name, "PID");
+}
+
+static void reg_save(void)
+{
+    char p[MAX_PATH + 64], tmp[MAX_PATH + 72];
+    ci_settings_file(REG_FILE, p, sizeof p);
+    if (!p[0]) return;
+    _snprintf(tmp, sizeof tmp, "%s.new", p);
+    FILE *f = fopen(tmp, "w");
+    if (!f) { lg("registry: can't write %s", tmp); return; }
+    fprintf(f, "REGEDIT4\n\n%s\n", REG_KEY);
+    for (int i = 0; i < g_nreg; i++) {
+        regval *v = &g_reg[i];
+        if (host_owned(v->name)) continue;
+        fprintf(f, "\"%s\"=", v->name);
+        if (v->type == REG_DWORD && v->n == 4)
+            fprintf(f, "dword:%08lx\n", (unsigned long)*(DWORD *)v->data);
+        else if (v->type == REG_SZ) {
+            fputc('"', f);
+            for (DWORD k = 0; k < v->n && v->data[k]; k++) {
+                if (v->data[k] == '"' || v->data[k] == '\\') fputc('\\', f);
+                fputc(v->data[k], f);
+            }
+            fputs("\"\n", f);
+        } else {
+            fprintf(f, v->type == REG_BINARY ? "hex:" : "hex(%lx):", (unsigned long)v->type);
+            for (DWORD k = 0; k < v->n; k++) fprintf(f, k ? ",%02x" : "%02x", v->data[k]);
+            fputc('\n', f);
+        }
+    }
+    fputc('\n', f);
+    int bad = ferror(f);
+    fclose(f);
+    if (bad || !MoveFileExA(tmp, p, MOVEFILE_REPLACE_EXISTING)) lg("registry: can't save %s", p);
+}
+
+static void reg_load(void)
+{
+    char p[MAX_PATH + 64], line[1600];
+    ci_settings_file(REG_FILE, p, sizeof p);
+    FILE *f = p[0] ? fopen(p, "r") : NULL;
+    if (!f) { lg("registry: none saved yet (%s)", p); return; }
+    int inkey = 0, n = 0;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] == '[') { inkey = !_stricmp(line, REG_KEY); continue; }
+        if (!inkey || line[0] != '"') continue;
+        char name[64], *q = strchr(line + 1, '"');
+        if (!q || q[1] != '=' || q - line - 1 >= (int)sizeof name) continue;
+        memcpy(name, line + 1, (size_t)(q - line - 1));
+        name[q - line - 1] = 0;
+        const char *val = q + 2;
+        if (host_owned(name)) continue;
+        if (!_strnicmp(val, "dword:", 6)) {
+            DWORD d = strtoul(val + 6, NULL, 16);
+            reg_set(name, REG_DWORD, &d, 4);
+        } else if (val[0] == '"') {
+            char s[512]; size_t k = 0;
+            for (const char *c = val + 1; *c && *c != '"' && k < sizeof s - 1; c++) {
+                if (*c == '\\' && c[1]) c++;
+                s[k++] = *c;
+            }
+            s[k] = 0;
+            reg_set(name, REG_SZ, s, (DWORD)k + 1);
+        } else if (!_strnicmp(val, "hex", 3)) {
+            DWORD type = REG_BINARY;
+            const char *c = val + 3;
+            if (*c == '(') { type = strtoul(c + 1, NULL, 16); c = strchr(c, ')'); if (!c) continue; c++; }
+            if (*c++ != ':') continue;
+            BYTE b[512]; DWORD k = 0;
+            while (*c && k < sizeof b) { b[k++] = (BYTE)strtoul(c, (char **)&c, 16); if (*c == ',') c++; }
+            reg_set(name, type, b, k);
+        } else continue;
+        n++;
+    }
+    fclose(f);
+    lg("registry: %d values from %s", n, p);
+}
+
 static LONG WINAPI my_RegOpenKeyExA(HKEY root, LPCSTR sub, DWORD opt, REGSAM sam, PHKEY out)
 {
     UNUSED(opt); UNUSED(sam);
@@ -320,6 +431,7 @@ static LONG WINAPI my_RegSetValueExA(HKEY k, LPCSTR name, DWORD res, DWORD type,
     UNUSED(k); UNUSED(res);
     lg("RegSetValueEx(\"%s\", type %lu, %lu bytes)", name ? name : "", (unsigned long)type, (unsigned long)cb);
     reg_set(name, type, data, cb);
+    reg_save();
     return ERROR_SUCCESS;
 }
 
@@ -484,6 +596,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--record") && i + 1 < argc) record = argv[++i];
         else if (!strcmp(argv[i], "--for") && i + 1 < argc) run_for = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--settings") && i + 1 < argc) GetFullPathNameA(argv[++i], sizeof g_settings_dir, g_settings_dir, NULL);
         else if (!strcmp(argv[i], "--click") && i + 1 < argc) {
             unsigned ms, x, y;
             if (sscanf(argv[++i], "%u:%u,%u", &ms, &x, &y) != 3) { fprintf(stderr, "--click MS:X,Y\n"); return 2; }
@@ -519,6 +632,7 @@ int main(int argc, char **argv)
     _snprintf(g_cmd, sizeof g_cmd, "\"%s\"", g_exe);
     for (; i < argc; i++) { strncat(g_cmd, " ", sizeof g_cmd - strlen(g_cmd) - 1); strncat(g_cmd, argv[i], sizeof g_cmd - strlen(g_cmd) - 1); }
 
+    reg_load();                                     /* what the game saved last time */
     /* what the installer would have written; the values the game reads but we don't know yet show as "not set" */
     reg_set_sz("Installed Directory", g_dir);
     reg_set_sz("Data Drive", g_dir);

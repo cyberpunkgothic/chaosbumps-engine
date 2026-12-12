@@ -57,17 +57,7 @@ typedef struct smk {
 
 static volatile LONG g_orig_lines;               /* 1 = every other line left as the buffer had it (black) */
 
-static void settings_path(char *out, size_t n)
-{
-    char app[MAX_PATH];
-    DWORD k = GetEnvironmentVariableA("APPDATA", app, sizeof app);
-    if (!k || k >= sizeof app) { out[0] = 0; return; }
-    _snprintf(out, n, "%s\\ChaosBumps", app);
-    CreateDirectoryA(out, NULL);
-    _snprintf(out, n, "%s\\ChaosBumps\\ChaosIsland", app);
-    CreateDirectoryA(out, NULL);
-    _snprintf(out, n, "%s\\ChaosBumps\\ChaosIsland\\settings.ini", app);
-}
+static void settings_path(char *out, size_t n) { ci_settings_file("settings.ini", out, n); }
 
 void ci_video_settings_load(void)
 {

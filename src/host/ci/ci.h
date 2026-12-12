@@ -14,6 +14,9 @@
 void lg(const char *fmt, ...);                  /* cihost.c: timestamped log line */
 DWORD ci_ms(void);                              /* cihost.c: ms since the host started (the log's clock) */
 extern int g_trace;
+/* cihost.c: PATH of a file in the settings folder, %APPDATA%\ChaosBumps\ChaosIsland (made if missing; --settings
+   DIR for tests); "" if there is none */
+void ci_settings_file(const char *name, char *out, size_t n);
 
 /* test aids: --stats (calls a second, logged every 10 s) and --click MS:X,Y / --key MS:VK (game pixels) */
 enum { CNT_BLT, CNT_BLT_PRIMARY, CNT_BLTFAST, CNT_BLTFAST_PRIMARY, CNT_LOCK, CNT_LOCK_PRIMARY, CNT_FLIP, CNT_GETDC,

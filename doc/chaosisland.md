@@ -213,6 +213,7 @@ the cause. They stay, as they're right for DirectDraw.
 | `CI_DSTRACE=MS` (environment) | Traces buffer Play, Stop, Lock, positions (600 lines) |
 | `--shot` | Also writes `PATH.back1.bmp`, `PATH.back2.bmp` |
 | `--fps N`, `--reg NAME=N`, `--record FILE.mp4`, `--for MS` | Frame cap, registry preset, 60 Hz screen video via ffmpeg, clean end (see "Trial at 30 fps") |
+| `--settings DIR` | `registry.reg` and `settings.ini` in DIR, not in %APPDATA% (always use it in test runs) |
 
 Route to the game world (timings from the host's start; scripted runs sometimes slip, so check the shots):
 
@@ -388,3 +389,21 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   registry load (0x43327A) and the options screen.
 - **Checked:** a run with no options (`.tmp/ci/fps/D.mp4`) matches run C. The team members are in the
   same places at 40, 45 and 57 s, and the world runs at 15.0 fps.
+
+## Settings are saved (12 December 2026)
+
+- **File:** the registry values the game writes are kept in `registry.reg`, next to `settings.ini`, in
+  `%APPDATA%\ChaosBumps\ChaosIsland`. These include the speeds, the volumes, the next tip, whether
+  tips show at start, and the video values.
+- **Format:** REGEDIT4, under the original's key
+  `HKEY_LOCAL_MACHINE\SOFTWARE\DreamWorks Interactive\ChaosIsland`.
+- **When it's written:** after every `RegSetValueEx`, through a `.new` file and then a replace. It is
+  loaded at start.
+- **Host-owned values:** `Installed Directory`, `Data Drive` and `PID` are never saved or loaded.
+- **Tests:** `--settings DIR` puts both files in DIR instead. Use it, especially with `--reg`.
+- **Checked:** configure is at 125,280 on the options screen. Game speed notches are at x 242-366
+  (y 135), and scroll speed notches at y 165. OK is at 365,370.
+  - With game speed 3, scroll speed 1 and OK, the file held `GameSpeed` 3 and `ScrollSpeed` 1.
+  - The next run read both back, and the sliders showed them.
+- **Caveat:** a `registry.reg` exported from an original install reads in too. But its speed numbers
+  now mean our shifted speeds.
