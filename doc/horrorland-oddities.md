@@ -163,3 +163,31 @@ flags), and Ghidra decompiles `d_*.c`.
     - Checked: the scripted fight with no click recoils a37-a52 twice through the pan (`.tmp/mummy/d9.log`).
       A forced collapse (`--set 0x80000119=1 --event 0x059BA3C2@500`) recoils in both VMs. The parity
       sweep is 258/258.
+
+## How many tokens there are (counted 12 December 2026, for the user)
+
+- **No reward** for tokens or cards. No script tests a high token count. The score page shows "N OF" and
+  the ten cards (`$80000042`, `43`, `94`-`9B`); the first look at each card costs 1 token, and they're
+  free once `end.gsf` has set `$8000011C`. The ending video depends on msg400's 4-minute countdown
+  (`$C00000C0`), not on tokens.
+- **Mazes: 504** `TOKEN` actors (`mmaz.py list`): maze1 25, maze2 35, maze3 32, maze4 34, maze5 42
+  (two are both named TOKEN00, in different places), maze6 73, maze7 53, maze8 56, maze9 59, maze10 95.
+  They count only if the maze is won, a catch takes 3 from that maze's haul, and a won maze gives no more.
+- **Scenes: 84 one-time pickups worth 112** (`+1` mostly; vv340, wv140, wv411, wv607, wv60c, wv710 +4;
+  vv430 +11). Each sets a saved `$8000xxxx` flag that its scene checks. A plain `hide` isn't enough,
+  because every load re-reads the scene from its file.
+- **Three with no flag:**
+  - **dc900's falling tokens: 134.** Up to three fall at a time; a click catches one. A miss is lost.
+    `$C0000136` counts every one dropped, stops at 134, and no script resets it.
+  - **dc600: 17 tokens, 3 visits = 51.** None has a flag, so each reload brings all 17 back (checked
+    in ours). dc500 resets `$C000001E` and enters; `#2FB4CBC8` reloads it via dc5_6.gvd, then
+    dc5_6ring.gvd, and the third time goes on to dc710. From there the way runs one-way through dc700
+    and the coffin to the ms district and the finale, so it's one pass a game.
+  - **The coffin (whack-a-mole): 51.** One zombie is up at the start, then up to 50 more rise
+    (`$C0000020`). Hitting one while it rises gives 1; one that reaches you takes 1 (`#0AADD5E6`).
+    It's played once, on the way to ms100.
+- **Total: 504 + 112 + 134 + 51 + 51 = 852**, so 666 can be reached with 186 to spare, before paying for
+  things (the riddle slot, card looks, and so on) and losing tokens to hits (the vk700 mummy 3 a hit, maze
+  catches 3). Every token scene and maze is reachable from `entry.gsf` in the static scene graph (gotos
+  plus the maze exit table). Route conditions and which payments are compulsory weren't checked.
+- Tools: `.tmp/mummy/tok.py` (run from `.tmp/dis`) lists every token handler.
