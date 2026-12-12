@@ -407,3 +407,13 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   - The next run read both back, and the sliders showed them.
 - **Caveat:** a `registry.reg` exported from an original install reads in too. But its speed numbers
   now mean our shifted speeds.
+
+## For the bug-fixing stage: reported shipped bugs
+
+- **Team members missing after loading a save (not yet looked into).** The game's Wikipedia page
+  quotes the reviewer Laprad on "one very frustrating bug that can absolutely wreck a player's
+  progress on a mission". In it, team members who weren't present at a save point are often missing
+  from the level when the save is loaded.
+  - The user doesn't remember meeting it, or which situation it means.
+  - **To do:** first reproduce it in the original (`ChaosIslandReference.bat`) and in ours. Then read
+    the save and load code to find which team members are written to the save file.
