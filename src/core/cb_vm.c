@@ -692,6 +692,9 @@ static void tick(cb_vm *vm, cb_obj *o)
         } else {
             start_seq(o, (s16)o->seq_a[o->seq][2]);
             o->count++;
+            static int dbg = -1;                    /* CB_ANIM_DEBUG=2: every sequence step too (tests) */
+            if (dbg < 0) { const char *e = getenv("CB_ANIM_DEBUG"); dbg = e && atoi(e) >= 2; }
+            if (dbg) say(vm, "step #%08X sequence %d frame %d", o->name, o->seq, o->cur);
         }
     }
     if (o->na) {
@@ -2013,18 +2016,28 @@ static void hover_pass(cb_vm *vm)
 /* 0x4111F0, after each pass of the scene loop: the pointer near a side edge scrolls the panorama, 16 / 8 / 4
  * px scaled by 60 / (measured frame rate + 1) (at most 64).  The game measured frames / elapsed ms; on our
  * fixed clock that is ceil(1000 / frame ms) - 1 (30 fps: 29, so 32 / 16 / 8 px a frame). */
+/* 0x4111F0: the pointer near a side edge scrolls; then the 66 ms clock catches up (0x41124F), so animations,
+ * the shake and animation-posted events go on through a scripted pan and the purse slide, which call this
+ * every step (seen by the user: vk700's mummy flails during the collapse pan, 12 December 2026).  After a
+ * pass the clock has already caught up, so there it does nothing more. */
+static void anim_catchup(cb_vm *vm);
+
 static void edge_scroll(cb_vm *vm)
 {
     cb_scene *sc = vm->scene;
-    if (!vm->has_pointer || vm->pointer_out || !sc || (vm->view && vm->view != sc)) return;
-    int x = vm->px, speed = x > 635 ? 16 : x < 5 ? -16 : x > 590 ? 8 : x < 50 ? -8 : x < 100 ? -4 : x > 540 ? 4 : 0;
-    if (!speed) return;
-    int fps = (int)ceil(1000.0 / vm->frame_ms) - 1;
-    if (fps > 180) fps = 180;
-    int dx = speed * 60 / (fps + 1);
-    if (dx > 64) dx = 64;
-    if (dx < -64) dx = -64;
-    scroll_by(sc, dx);
+    if (!sc) return;
+    if (vm->has_pointer && !vm->pointer_out && !(vm->view && vm->view != sc)) {
+        int x = vm->px, speed = x > 635 ? 16 : x < 5 ? -16 : x > 590 ? 8 : x < 50 ? -8 : x < 100 ? -4 : x > 540 ? 4 : 0;
+        if (speed) {
+            int fps = (int)ceil(1000.0 / vm->frame_ms) - 1;
+            if (fps > 180) fps = 180;
+            int dx = speed * 60 / (fps + 1);
+            if (dx > 64) dx = 64;
+            if (dx < -64) dx = -64;
+            scroll_by(sc, dx);
+        }
+    }
+    anim_catchup(vm);
 }
 
 /* Op 14 (0x404CC0): a palette effect for some ticks.  Mode 1 red (grey level in red, 8 ticks), 2 dark red (green
@@ -2054,6 +2067,17 @@ static void fade_tick(cb_vm *vm)
     else if (vm->fade_shake) vm->fade_off += vm->fade_off < 0 ? vm->fade_count : -vm->fade_count;
 }
 
+/* the 66 ms clock, catching up (the pass 0x411308 and the edge scroll 0x4111F0 both run it, on one clock):
+ * the fade / shake count and each object's tick */
+static void anim_catchup(cb_vm *vm)
+{
+    while (vm->t >= vm->next_anim) {
+        vm->next_anim += ANIM_MS;
+        fade_tick(vm);
+        for (int i = 0; i < vm->scene->objs.n; i++) tick(vm, vm->scene->objs.v[i]);
+    }
+}
+
 static void frame(cb_vm *vm, int has_dt, double dt)
 {
     if (vm->held && vm->has_pointer) place(vm, vm->held, vm->px, vm->py, 0);
@@ -2063,11 +2087,7 @@ static void frame(cb_vm *vm, int has_dt, double dt)
     vm->queue = NULL; vm->nq = 0; vm->qcap = 0;
     for (int i = 0; i < nq; i++) raise_event(vm, q[i]);
     free(q);
-    while (vm->t >= vm->next_anim) {
-        vm->next_anim += ANIM_MS;
-        fade_tick(vm);
-        for (int i = 0; i < vm->scene->objs.n; i++) tick(vm, vm->scene->objs.v[i]);
-    }
+    anim_catchup(vm);
     int n = vm->scene->objs.n;
     cb_obj **snap = malloc((n ? n : 1) * sizeof *snap);
     if (!snap) abort();

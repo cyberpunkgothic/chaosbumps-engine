@@ -124,3 +124,10 @@ flags), and Ghidra decompiles `d_*.c`.
   - Test recipe so far:
     `CB_ANIM_DEBUG=1 cbtool run GSF vk700.gsf --scroll 2536 --follow --set 0x80000119=1 --event 0x52439C80@1000 --click 300,300@2000 ...`
     drives it back from x -435, 48 px per drive.
+- **Solved, same day.** The user watched the original again: the mummy flails during the leftward collapse
+  pan while it is still in shot. The cause is that gb.exe's edge scroll (0x4111F0), which the pan calls on
+  every step, also runs the 66 ms ticks on the pass's clock (0x41124F -> 0x404920). So animations and the
+  shake go on through a pan, and the purse slide as well. Ours didn't. Both VMs now run `anim_catchup` at
+  the end of `edge_scroll`; the parity sweep is still 258/258.
+  - Check: drive the mummy back, then post `#059BA3C2`. With `CB_ANIM_DEBUG=2` its sequence steps
+    through frames 4-15 during the pan.

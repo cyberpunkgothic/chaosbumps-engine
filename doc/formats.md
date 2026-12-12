@@ -397,8 +397,9 @@ video player (its +0x18 = the current video's script).
 - **Pan** (0x411B50): range R = +0x30; a target below 8 on a wrapping picture means R; the step is -8 when
   the scroll is above the target by less than R / 2 or below it by more, else +8 (0 when there); then 8 px per
   drawn frame (no timer: speed depended on the PC) until within 8 or R / 8 frames. Each frame runs the edge
-  scroll. With game +0x34 clear it does one still frame even when already there; we do none. Each step parks
-  the pointer at (320, 0) with SetCursorPos, so the edge scroll inside it does nothing; both VMs do this and
+  scroll, **which also runs the 66 ms ticks, catching up** (0x4111F0 -> 0x404920, same clock as the pass; found 12 December 2026 after the user saw vk700's mummy flail during the collapse pan in the original), so animations, the shake and animation-posted events go on through a pan and the purse slide. Both VMs: `anim_catchup` at the end of `edge_scroll`.
+  With game +0x34 clear it does one still frame even when already there; we do none. Each step parks
+  the pointer at (320, 0) with SetCursorPos, so the edge scroll inside it scrolls nothing (its ticks still run); both VMs do this and
   the player moves the real mouse there (10 December 2026).
 - **Fade** (op 14, 0x404CC0; found 10 December 2026): a1 picks a palette and a length in 66 ms ticks;
   entries 1-253 change, 0, 254 and 255 stay. 0 = end a running fade now; 1 = red (R = (r+g+b)/3, G = B = 0),
@@ -495,7 +496,7 @@ list, +0x2C the held object's own flags. Lists are linked through object +0x20 (
 - *Opening* (0x411631, each pass after hover, if +0x58): pointer below y 475 -> token items updated from
   `$C000000F` (fontCOUNT = "%d", hidden at 0; TOKEN shown when 2 or more, unless a token is in the hand,
   which counts as taken; invTOKEN shown when any), then **slide** (0x40FB40): purse and scene move up 30 px a
-  drawn frame (11 frames for 348 rows; no animation ticks meanwhile); the pointer back above y 420 within the
+  drawn frame (11 frames for 348 rows; the edge scroll it runs each frame keeps the 66 ms ticks going, see Pan); the pointer back above y 420 within the
   first 180 px reverses it, and back at the start it gives up. The held object and the pointer move into the
   purse list, which becomes the view. Pointer above y 20: slide back down (0x40FCF0, counted by the scene
   picture's height, no reversal), they move back to the scene list. Geometry (0x404F80's dy half): the purse

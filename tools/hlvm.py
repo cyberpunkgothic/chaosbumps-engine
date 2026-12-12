@@ -971,11 +971,7 @@ class VM:
         q, self.queue = self.queue, []
         for h in q:
             self.raise_event(h)
-        while self.t >= self.next_anim:
-            self.next_anim += ANIM_MS
-            self.fade_tick()
-            for o in list(self.scene.objs):
-                tick(self, o)
+        self.anim_catchup()
         for o in list(self.scene.objs):        # draw pass (0x4048E0 -> vfunc 0x24 of each object)
             if o['type'] in (1, 2, 3, 4, 5, 0x0C):
                 self.wrap_x(o)
@@ -1011,21 +1007,34 @@ class VM:
             o['x'] = x
             sync_pos(o)
 
+    def anim_catchup(self):
+        """The 66 ms clock, catching up: the fade / shake count and each object's tick.  The pass (0x411308) and
+        the edge scroll (0x4111F0) both run it on one clock."""
+        while self.t >= self.next_anim:
+            self.next_anim += ANIM_MS
+            self.fade_tick()
+            for o in list(self.scene.objs):
+                tick(self, o)
+
     def edge_scroll(self):
         """0x4111F0, after each pass: the pointer near a side edge scrolls the panorama, 16 / 8 / 4 px scaled by
         60 / (measured frame rate + 1), at most 64.  The game measured frames / elapsed ms; on our fixed clock
-        that is ceil(1000 / frame ms) - 1 (30 fps: 29, so 32 / 16 / 8 px a frame)."""
+        that is ceil(1000 / frame ms) - 1 (30 fps: 29, so 32 / 16 / 8 px a frame).  Then the 66 ms clock catches
+        up (0x41124F), so animations, the shake and animation-posted events go on through a scripted pan and the
+        purse slide, which call this every step (vk700's mummy flails during the collapse pan, as the user saw
+        in the original, 12 December 2026); after a pass there is nothing left to catch up."""
         sc = self.scene
+        if sc is None:
+            return
         view = getattr(self, 'view', None)
-        if self.pointer is None or getattr(self, 'pointer_out', False) or sc is None or (view is not None and view is not sc):
-            return
-        x = self.pointer[0]
-        speed = 16 if x > 635 else -16 if x < 5 else 8 if x > 590 else -8 if x < 50 else -4 if x < 100 else 4 if x > 540 else 0
-        if not speed:
-            return
-        fps = min(math.ceil(1000 / self.frame_ms) - 1, 180)
-        dx = max(-64, min(64, int(speed * 60 / (fps + 1))))
-        sc.scroll_by(dx)
+        if not (self.pointer is None or getattr(self, 'pointer_out', False) or (view is not None and view is not sc)):
+            x = self.pointer[0]
+            speed = 16 if x > 635 else -16 if x < 5 else 8 if x > 590 else -8 if x < 50 else -4 if x < 100 else 4 if x > 540 else 0
+            if speed:
+                fps = min(math.ceil(1000 / self.frame_ms) - 1, 180)
+                dx = max(-64, min(64, int(speed * 60 / (fps + 1))))
+                sc.scroll_by(dx)
+        self.anim_catchup()
 
     def hover_pass(self):
         """gb.exe 0x41154A, every frame after drawing: what is under the pointer (the click hit tests: scene, then
