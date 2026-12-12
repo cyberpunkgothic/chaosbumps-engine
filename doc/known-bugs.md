@@ -1,0 +1,58 @@
+# Known bugs reported for the three games (outside sources)
+
+Collected 12 December 2026 from what was published at the time. Our own finds from the shipped files are in
+[horrorland-oddities.md](horrorland-oddities.md) and [chaosisland-oddities.md](chaosisland-oddities.md).
+
+**Sources.** Microsoft handled DreamWorks Interactive's support (manufacturing, sales and support; DWI was a
+Microsoft / DreamWorks SKG joint venture), so the official bug lists are:
+- DreamWorks' own support FAQs, archived by the Wayback Machine:
+  `dreamworksgames.com/Support/faqgoosebumps.html`, `faqchaosisland.html`, `faqmutant.html` (2005 captures).
+- The Microsoft Knowledge Base articles those FAQs link, `support.microsoft.com/support/kb/articles/qNNN/N/NN.asp`
+  (1999-2000 captures; KB keyword `kbdw`).
+- Plus reviews: The Adrenaline Vault's Chaos Island review (David Laprad, 11 November 1997, page 2), and TV Tropes.
+
+Copies (scratch, not in git): `.tmp/kb/` (`faq*.txt`, `art/QNNNNNN.txt`, and `fetchkb.sh`, which fetches them
+again). Web search engines were little use (rate limits, unrelated results). MobyGames, GameFAQs and the Goosebumps
+Fandom wiki block our page reader, so they're unchecked. KB articles only about installing, DirectX, sound cards,
+video cards, Windows NT or AutoRun are left out below: our hosts replace all of that.
+
+## HorrorLand (Escape from HorrorLand)
+
+| Bug | Source | In ours |
+|---|---|---|
+| **Museum sunglasses softlock.** Put both pairs of sunglasses on the same statue and you can't continue: you can't take them back, and the scarab can't be taken. The workaround was to load an older save. | FAQ; KB Q158339 | **Same bug, confirmed in the script.** `hp340.gsf`: dropping a pair (#56D1EE5E/5F on the left eyes, #56D1EE60/61 on the right) first runs `remove` on that pair, then the shared gosub (#14878A79 / #14878A7A) ends at once if that statue's flag (0x80000087 / 0x80000088) is already set. The second pair is destroyed, the other statue's flag can never be set, and the scarab handler (#41529485) refuses forever. The KB names only the right-hand statue; the script does it on either. **Not fixed yet.** A fix would check the flag before removing, so a second drop on a covered statue does nothing and you keep the pair. |
+| "I had a problem when I tried to load a game at the chalkboard in the Half Moon Cafe". Answer: "Try loading the game from any other location." No details. | FAQ | Not checked. The Half Moon Cafe scene and what goes wrong need finding. |
+| Esc during Dracula's dance (Dracula's Castle) restarts the video. | KB Q158241 | Not checked. |
+| Esc in the Trash Tunnels (a maze) puts you back at the tunnels' start. | KB Q158241 | Not checked (our mazes have their own menu handling). |
+| Saving during a video: the load starts where the video would have ended ("normal"). | FAQ; KB Q158537 | Same by design (saves are between scenes). |
+| The arrow keys and Enter don't work in the Options menu (Enter only confirms a save name). | KB Q158962 | Ours: check whether we want keyboard menus. |
+| Tunnel transitions (Trash Tunnels in, Doom Slide out, Mummy Tunnels in, the run to the Coffin Ride) take over 5 seconds and look like a hang; Space-skipping a video makes the next transition longer. | KB Q158531 | Ours: not slow (no CD). |
+| Only one object in the cursor hand: holding the wrong thing, clicks on doors do nothing ("by design"). | KB Q159739 | Same (original behaviour). |
+| Ctrl+Alt+Del is swallowed; a second press reboots (Windows 95). | KB Q158340 | Not applicable. |
+| The box's system requirements were wrong (2x CD, ISA video); Setup's drive test refuses drives under 4x ("Our test indicates your drive is not fast enough"). | FAQ; KB Q160985 | Not applicable. |
+| Disc 2 asked for again and again (old CD drivers, dirty disc); Disc 2 never asked for until after the Bat Barn. | FAQ; KB Q164232, Q160467 | Not applicable: ours reads both discs, no swap. |
+| Reddit, 2024: the game stopped working at the Disc 2 prompt (modern Windows). | r/GooseBumps | Not applicable, same reason. |
+
+## Chaos Island
+
+| Bug | Source | In ours |
+|---|---|---|
+| **Team members missing after reloading a save.** Members not on screen when you saved often aren't there after loading ("can absolutely wreck a player's progress"). | Laprad; Wikipedia | Under investigation: [chaosisland.md](chaosisland.md), "For the bug-fixing stage". Not reproduced in Mission 1. |
+| Music switched off in Options comes back after any non-game menu (such as Save). | Laprad | Not checked. |
+| Double-clicking a character for its info sometimes plays several voice lines at once. | Laprad | Not checked. |
+| Sound effects out of sync with the animations (shots heard after the hunter falls). | Laprad | Not checked (our DirectSound mixes with 80 ms queued; compare with PCem). |
+| Mission 7: with more than one explorer sent to collect a nest's eggs (the nest just past a tree), they walk round the tree back and forth, blocking each other, forever. | TV Tropes ("Artificial Stupidity") | Not checked: the game's own path-finding, which runs unchanged in ours. |
+| No hot keys for unit groups. | Laprad | A missing feature, not a bug. |
+| The desktop stays at 640 x 480 after quitting; black or grey start screen; hang at the DreamWorks logo on slow PCs; "Could not initialize DirectSound". | FAQ; KB Q177712, Q177496, Q177711, Q175944, Q181665 | Not applicable: our host never switches the display mode or uses real DirectX, and mixes its own sound. |
+
+## Attack of the Mutant (for later: the game isn't hosted yet)
+
+| Bug | Source | Note for when we get there |
+|---|---|---|
+| **The character runs forward or keeps turning left with no input.** Causes given: an uncalibrated joystick, or **a damaged saved game** (`Save.00`-`Save.09` in `Program Files\DreamWorks Interactive\Mutant`). Fix: calibrate, untick Joystick/Gamepad in Settings > Controls, or delete the bad save. | FAQ; KB Q177055 | Check how a save can be damaged and what in it steers the player; centre the joystick ourselves; maybe validate saves on load. |
+| The "Countdown to Total World Conversion" can't be heard with Sound Volume off. Critical timers and hints are sound only ("can be played to completion without sound"). | FAQ; KB Q173478 | A design gap: consider an on-screen timer or captions. |
+| "The Wsock32.dll file cannot start" with Wsock32.dll 4.10.01.27. KB Q153614 lists all three of our games (and The Neverhood, Dilbert, Close Combat, Return of Arcade): something common links Winsock. | FAQ; KB Q153614 | HorrorLand and Chaos Island already run in ours, so the real Wsock32 is fine; check what Mutant imports from it. |
+| "cannot locate ddraw.dll" / "cannot locate goose2.exe" without DirectX; Alliance video cards in 16-bit colour can't do 640 x 480 x 256. | FAQ; KB Q177507 | Not applicable once hosted (our DirectDraw). The exe is apparently `goose2.exe`. |
+| Black screen or flicker, then no start (sound driver or DirectX). | FAQ; KB Q181665 | Not applicable once hosted. |
+| Windows NT 4.0 needs Service Pack 3 (DirectX). | KB Q175945 | Not applicable. |
+| Players who couldn't get it to run at all (Reddit). | r/GooseBumps | Note only. |
