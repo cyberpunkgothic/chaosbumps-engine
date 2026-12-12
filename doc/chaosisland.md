@@ -290,3 +290,23 @@ and PROGRAMMING at 100,60.
 - **Fizbin:** the user spotted "Fizbin" in the THANK YOU credits pages (`credits_thank*.SPR`). It's the
   same word as HorrorLand's maze cheat, so it's something shared by the two DreamWorks Interactive teams.
   It may be a pet; it's also the made-up card game from Star Trek ("A Piece of the Action").
+
+## Reference: the original in PCem (12 December 2026)
+
+- **Launcher:** `ChaosIslandReference.bat` in the project folder. Like `MazeReference.bat`, it is local
+  and not in git.
+- **What it runs:** a copy of the Collection Chamber PCem pack, in `.tmp\ciref` (661 MB, ignored by git):
+  - PCem v14;
+  - Windows 95 on `HDD\250-WIN95.img`;
+  - the game CD `CD\JPC.iso`, byte for byte `CIsland.iso`;
+  - the machine: a Pentium on a 430VX board, S3 ViRGE/375, AWE32, Voodoo, 128 MB.
+- **The copy was checked:** the disk, CD, PCem.exe and config SHA-1s match the pack. The original pack in
+  `D:\Desktop\DreamWorks reference` isn't touched.
+- **Windowed:** the pack's own `Run.bat` adds `--fullscreen`.
+- **To rebuild:** copy the pack's folder over `.tmp\ciref` again.
+- **First use planned:** measure the original's frame rate.
+  1. Play for a minute or two.
+  2. Quit the game, so it writes `FPS` (see "Game speed").
+  3. Shut Windows down.
+  4. Read the value from the disk copy's registry, as was done for HorrorLand: DOS-mode
+     `regedit /L /R /E` in DOSBox-X on the image.
