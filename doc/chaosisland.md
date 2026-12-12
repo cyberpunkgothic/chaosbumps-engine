@@ -135,3 +135,23 @@ What doesn't, and what the exe and the run's log (`build\x86\cihost.log`) say:
   tour with the same speckles and smears (`build/preview/ci/tutorial_ffmpeg_2x.mp4`, user-checked).
   Interlaced (header flag 2, every other line): intro, ending, pplant, ship_beach, tvst, and their
   `...a` copies. The `...a` files (8MB mode) have the same frame counts, at a lower data rate.
+
+## Fixes 1-3 (12 December 2026, commit 2285dfd), awaiting play-test
+
+- `cihost.c`: `reg_set_sz("PID", "ChaosBumps Engine")`.
+- `ci_ddraw.c`:
+  - The primary gets the asked-for back buffers (up to 3), each with FLIP caps, and the first with
+    BACKBUFFER as well. `GetAttachedSurface` takes either cap.
+  - Flip rotates the bits and DIBs round the chain under `g_cs`.
+  - Flips are paced on a 60 Hz QPC clock (`g_shown`): if a flip is still pending, it waits with
+    DDFLIP_WAIT, or else returns DDERR_WASSTILLDRAWING.
+  - The log records "ddraw: N flips a second" every 10 s.
+  - Releasing the primary frees the whole chain.
+- `ci_dsound.c`: while the cooperative window (or the window that owns it) isn't in the foreground,
+  buffers without GLOBALFOCUS/STICKYFOCUS, and the streams, are mixed into a buffer that is thrown away. So
+  they keep their position, as in DirectSound.
+- Tested: a muted 2-minute run gets through the intro to the main menu, with no errors and 2 back
+  buffers made. The intro and the menu call Flip only once, so the pacing only comes into play in the game
+  world, which is still untried.
+- Video looks for the interlaced cinematics: `build/preview/ci/chaosisland_video_comparison.mp4`
+  (made by `.tmp/ci/cmp/make.sh`). The user's choice is still to come.
