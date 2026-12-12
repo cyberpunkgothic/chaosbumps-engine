@@ -212,6 +212,7 @@ the cause. They stay, as they're right for DirectDraw.
 | `CI_DDTRACE=MS` (environment) | Traces Blt, BltFast, Lock, Flip, palette calls (400 lines) |
 | `CI_DSTRACE=MS` (environment) | Traces buffer Play, Stop, Lock, positions (600 lines) |
 | `--shot` | Also writes `PATH.back1.bmp`, `PATH.back2.bmp` |
+| `--fps N`, `--reg NAME=N`, `--record FILE.mp4`, `--for MS` | Frame cap, registry preset, 60 Hz screen video via ffmpeg, clean end (see "Trial at 30 fps") |
 
 Route to the game world (timings from the host's start; scripted runs sometimes slip, so check the shots):
 
@@ -333,3 +334,34 @@ and PROGRAMMING at 100,60.
     would both match.
   - (b) Keep 15 fps and change only the divider table. Speed would match, but animation would
     still be coarser.
+
+### Trial at 30 fps (12 December 2026)
+
+The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
+
+- **New test options:**
+  - `--fps N` patches the cap's frame time (`add edi, 0x42` at 0x44D25D) and the bound after it
+    (0x44D262).
+  - `--reg NAME=NUMBER` presets a registry number, for example `GameSpeed=4`.
+  - `--record FILE.mp4` pipes the screen at 60 Hz into ffmpeg. It uses CreateProcess, because
+    `_popen` hangs in a GUI program. Frames sit on a fixed wall-clock grid from the log's zero.
+  - `--for MS` ends the run cleanly. ExitProcess is now ours, so the video is always finished
+    properly.
+- **Build:** `build_ci.bat [OUTDIR]` builds a test copy (for example `build\x86t`) while
+  `build\x86\cihost.exe` is running.
+- **The runs:** three runs with the same route and orders, in `.tmp/ci/fps`. Each sends two
+  team members walking at 35-39 s and again at 50-54 s.
+
+| Run | Options | World frame rate |
+|---|---|---|
+| A | as now (15 fps, GameSpeed 2) | 15.0 |
+| B | `--fps 30` | 29.6 (33 ms frames) |
+| C | `--reg GameSpeed=4 --reg ScrollSpeed=3` | 15.0 |
+
+- **B and C** run the simulation at the same 7.5 steps a second and scroll at the same 240 px a
+  second.
+- **Video:** `build/preview/ci/chaosisland_fps_comparison.mp4`, 57 s:
+  - all three side by side for 31-66 s;
+  - a 3x close-up of B and C (the waterfall corner) for 44-66 s;
+  - sound from B.
+- **Nothing is changed by default:** with no options the host still caps at 15 fps.

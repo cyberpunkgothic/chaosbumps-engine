@@ -28,6 +28,8 @@ extern volatile LONG g_test_unfocused;          /* --unfocus: the focus the soun
 /* ci_ddraw.c: our DirectDraw, drawn scaled into the game's window */
 HRESULT WINAPI ci_DirectDrawCreate(GUID *guid, void **dd, void *outer);
 void ci_shot_at(DWORD ms, const char *path);    /* --shot MS:FILE (from the host's start) */
+void ci_record(const char *path);               /* --record FILE.mp4: the screen at 60 Hz through ffmpeg (tests) */
+void ci_record_stop(void);
 /* the game's window: its class's window procedure is wrapped so that mouse positions arrive in game pixels */
 ATOM WINAPI ci_RegisterClassA(const WNDCLASSA *wc);
 BOOL WINAPI ci_GetCursorPos(POINT *p);

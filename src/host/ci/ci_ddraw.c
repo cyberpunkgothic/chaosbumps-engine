@@ -12,6 +12,7 @@
 #include "ci.h"
 
 #include <ddraw.h>
+#include <mmsystem.h>
 #include <intrin.h>
 #include <math.h>
 #include <stdio.h>
@@ -144,6 +145,89 @@ static void shots(void)
             else lg("shot %s: no screen yet", g_shots[i].path);
             LeaveCriticalSection(&g_cs);
         }
+}
+
+/* --record FILE.mp4: the primary surface 60 times a second, from the host's start, piped as raw BGR to ffmpeg
+ * (on PATH).  Frames are emitted on a fixed wall-clock grid (repeats when the game hasn't drawn), so the video's
+ * time is the log's time.  For comparing frame rates; not for players. */
+static void cs_init(void)
+{
+    static LONG once;
+    if (!InterlockedExchange(&once, 1)) InitializeCriticalSection(&g_cs);
+}
+
+static HANDLE g_rec, g_rec_proc;
+static char g_rec_path[MAX_PATH];
+static volatile LONG g_rec_stop;
+static HANDLE g_rec_thread;
+
+static DWORD WINAPI recorder(void *arg)
+{
+    UNUSED(arg);
+    static BYTE rgb[CI_W * CI_H * 3];
+    timeBeginPeriod(1);
+    DWORD t0 = timeGetTime() - ci_ms();             /* the log's zero */
+    long long k = 0;
+    while (!g_rec_stop) {
+        DWORD due = t0 + (DWORD)(k * 1000 / 60);
+        LONG wait = (LONG)(due - timeGetTime());
+        if (wait > 0) { Sleep((DWORD)wait); continue; }
+        EnterCriticalSection(&g_cs);
+        dd *d = g_dd;
+        if (d && d->primary && d->primary->w == CI_W && d->primary->h == CI_H) {
+            const surf *p = d->primary;
+            for (int y = 0; y < CI_H; y++) {
+                const BYTE *s = p->bits + y * p->pitch;
+                BYTE *o = rgb + y * CI_W * 3;
+                for (int x = 0; x < CI_W; x++, o += 3) {
+                    const PALETTEENTRY *e = d->dpal ? &d->dpal->e[s[x]] : NULL;
+                    o[0] = e ? e->peBlue : s[x]; o[1] = e ? e->peGreen : s[x]; o[2] = e ? e->peRed : s[x];
+                }
+            }
+        }
+        LeaveCriticalSection(&g_cs);
+        DWORD w = 0;
+        if (!WriteFile(g_rec, rgb, sizeof rgb, &w, NULL) || w != sizeof rgb) { lg("record: ffmpeg stopped taking frames"); break; }
+        k++;
+    }
+    CloseHandle(g_rec);                             /* ffmpeg sees the end and finishes the file */
+    WaitForSingleObject(g_rec_proc, 30000);
+    g_rec = NULL;
+    lg("record: %s, %lld frames (60 a second)", g_rec_path, k);
+    return 0;
+}
+
+void ci_record(const char *path)
+{
+    char cmd[MAX_PATH + 256];
+    GetFullPathNameA(path, MAX_PATH, g_rec_path, NULL);
+    _snprintf(cmd, sizeof cmd, "ffmpeg -y -loglevel error -f rawvideo -pix_fmt bgr24 -s %dx%d -r 60 -i - "
+              "-c:v libx264 -preset veryfast -crf 14 -pix_fmt yuv420p \"%s\"", CI_W, CI_H, g_rec_path);
+    /* _popen hangs in a GUI-subsystem program, so: a pipe for ffmpeg's stdin and no console window */
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE rd, wr;
+    if (!CreatePipe(&rd, &wr, &sa, 1 << 20)) { lg("record: no pipe"); return; }
+    SetHandleInformation(wr, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA si; PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si); si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES; si.hStdInput = rd;
+    si.hStdOutput = si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        lg("record: can't start ffmpeg (error %lu)", (unsigned long)GetLastError());
+        CloseHandle(rd); CloseHandle(wr); return;
+    }
+    CloseHandle(rd); CloseHandle(pi.hThread);
+    g_rec = wr; g_rec_proc = pi.hProcess;
+    lg("record: %s", g_rec_path);
+    cs_init();
+    g_rec_thread = CreateThread(NULL, 0, recorder, NULL, 0, NULL);
+}
+
+void ci_record_stop(void)
+{
+    if (!g_rec_thread) return;
+    InterlockedExchange(&g_rec_stop, 1);
+    WaitForSingleObject(g_rec_thread, 10000);
 }
 
 static DWORD WINAPI presenter(void *arg)
@@ -917,7 +1001,7 @@ HRESULT WINAPI ci_DirectDrawCreate(GUID *guid, void **out, void *outer)
     lg("DirectDrawCreate(%p): ours", (void *)guid);
     if (!g_dd) {
         init_vtables();
-        InitializeCriticalSection(&g_cs);
+        cs_init();
         g_dd = calloc(1, sizeof *g_dd);
         if (!g_dd) return DDERR_OUTOFMEMORY;
         g_dd->f1.vt = vt_dd1; g_dd->f1.dd = g_dd;

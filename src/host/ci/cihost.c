@@ -17,7 +17,11 @@
  *   640 x 480 mode switch is not wanted).
  *
  *   cihost.exe [--msgbox] [--trace] [--stats] [--shot MS:FILE ...] [--click MS:X,Y ...] [--key MS:VK ...]
- *              [--mute] [--wav FILE] [DATADIR] [-- GAME ARGS]
+ *              [--mute] [--wav FILE] [--fps N] [--reg NAME=NUMBER ...] [--record FILE.mp4] [--for MS]
+ *              [DATADIR] [-- GAME ARGS]
+ *
+ * --fps changes the game's frame cap (15 a second as shipped); --reg presets a registry number (GameSpeed,
+ * ScrollSpeed: 0-4); --record writes the screen at 60 Hz through ffmpeg; --for ends the run after MS.
  *
  * --click / --key are test input in game pixels, timed from the start; once one has fired, the game's
  * GetCursorPos sees the scripted pointer instead of the real mouse.
@@ -162,12 +166,21 @@ static DWORD WINAPI my_GetTickCount(void) { return timeGetTime(); }
 /* --- fixes to the game's own code ------------------------------------------------------------------------ */
 
 /* Each is checked against the original bytes first and skipped (logged) if they differ. */
-static const struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES[] = {
+static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES[] = {
     /* The main loop (0x44D200) caps a frame at 66 ms (15 a second): it sleeps 66 - elapsed, but only when that is
        1-65, so a frame measured as 0 ms never sleeps.  On the PCs of 1997 a frame always took longer; today it
        takes well under 1 ms and the game world ran at about 5,000 frames a second.  cmp edi, 0x42 -> 0x43. */
     {0x44D262, {0x83, 0xFF, 0x42}, {0x83, 0xFF, 0x43}, 3, "frame cap also sleeps after a frame under 1 ms"},
+    /* --fps N (tests so far): the cap's frame time, add edi, 0x42 (66 ms); the cmp above follows it */
+    {0x44D25D, {0x83, 0xC7, 0x42}, {0x83, 0xC7, 0x42}, 3, "frame time"},
 };
+
+static void set_frame_ms(int ms)
+{
+    PATCHES[1].now[2] = (BYTE)ms;
+    PATCHES[0].now[2] = (BYTE)(ms + 1);
+    lg("frame cap: %d ms (%.1f frames a second)", ms, 1000.0 / ms);
+}
 
 static void patch_game(void)
 {
@@ -177,6 +190,23 @@ static void patch_game(void)
         memcpy(p, PATCHES[i].now, (size_t)PATCHES[i].n);
         lg("patch %08lX: %s", (unsigned long)PATCHES[i].at, PATCHES[i].why);
     }
+}
+
+/* the game ends with ExitProcess: finish the --record video first */
+static void WINAPI my_ExitProcess(UINT code)
+{
+    lg("ExitProcess(%u)", code);
+    ci_record_stop();
+    ExitProcess(code);
+}
+
+/* --for MS: end the run then (tests; a killed run leaves an unplayable video) */
+static DWORD WINAPI quit_thread(void *arg)
+{
+    Sleep((DWORD)(UINT_PTR)arg);
+    lg("--for: time is up");
+    ci_record_stop();
+    ExitProcess(0);                                 /* never returns */
 }
 
 static int WINAPI my_MessageBoxA(HWND w, LPCSTR text, LPCSTR cap, UINT type)
@@ -284,6 +314,7 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "GetModuleFileNameA", (void *)my_GetModuleFileNameA},
     {"kernel32.dll", "GetCommandLineA", (void *)my_GetCommandLineA},
     {"kernel32.dll", "GetTickCount", (void *)my_GetTickCount},
+    {"kernel32.dll", "ExitProcess", (void *)my_ExitProcess},
     {"kernel32.dll", "LoadLibraryA", (void *)my_LoadLibraryA},
     {"kernel32.dll", "GetProcAddress", (void *)my_GetProcAddress},
     {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
@@ -407,7 +438,11 @@ int main(int argc, char **argv)
     g_log = fopen(logp, "w");
 
     const char *dir = NULL, *wav = NULL;
-    int mute = 0, stats = 0;
+    int mute = 0, stats = 0, frame_ms = 0;
+    DWORD run_for = 0;
+    const char *record = NULL;
+    static struct { char name[64]; DWORD v; } preset[16];
+    int npreset = 0;
     int i = 1;
     for (; i < argc; i++) {
         if (!strcmp(argv[i], "--msgbox")) g_msgbox = 1;
@@ -420,6 +455,19 @@ int main(int argc, char **argv)
             ci_shot_at((DWORD)strtoul(argv[i], NULL, 10), c + 1);
         }
         else if (!strcmp(argv[i], "--stats")) stats = 1;
+        else if (!strcmp(argv[i], "--fps") && i + 1 < argc) {
+            double f = atof(argv[++i]);
+            if (f < 4 || f > 200) { fprintf(stderr, "--fps 4..200\n"); return 2; }
+            frame_ms = (int)(1000.0 / f + 0.5);
+        }
+        else if (!strcmp(argv[i], "--reg") && i + 1 < argc) {
+            char *e = strchr(argv[++i], '=');
+            if (!e || npreset == 16) { fprintf(stderr, "--reg NAME=NUMBER\n"); return 2; }
+            lstrcpynA(preset[npreset].name, argv[i], (int)min(sizeof preset[0].name, (size_t)(e - argv[i]) + 1));
+            preset[npreset++].v = strtoul(e + 1, NULL, 0);
+        }
+        else if (!strcmp(argv[i], "--record") && i + 1 < argc) record = argv[++i];
+        else if (!strcmp(argv[i], "--for") && i + 1 < argc) run_for = strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--click") && i + 1 < argc) {
             unsigned ms, x, y;
             if (sscanf(argv[++i], "%u:%u,%u", &ms, &x, &y) != 3) { fprintf(stderr, "--click MS:X,Y\n"); return 2; }
@@ -461,9 +509,16 @@ int main(int argc, char **argv)
     /* the product ID Setup saves; the credits screen shows it, or "Unlicenced Copy" when there's none
        (0x4447EC; not a licence check) */
     reg_set_sz("PID", "ChaosBumps Engine");
+    for (int k = 0; k < npreset; k++) {             /* --reg: e.g. GameSpeed=4 (tests) */
+        reg_set(preset[k].name, REG_DWORD, &preset[k].v, 4);
+        lg("--reg %s = %lu", preset[k].name, (unsigned long)preset[k].v);
+    }
 
     if (map_game()) return 1;
+    if (frame_ms) set_frame_ms(frame_ms);
     patch_game();
+    if (record) ci_record(record);
+    if (run_for) CloseHandle(CreateThread(NULL, 0, quit_thread, (void *)(UINT_PTR)run_for, 0, NULL));
     ci_video_settings_load();
     lg("CIsland.exe mapped at %p; data folder %s%s", (void *)g_mod, g_dir, "");
     if (bind_imports()) return 1;
