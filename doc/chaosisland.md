@@ -40,7 +40,8 @@ macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`)
   LoadLibrary / GetProcAddress (to hand out our DirectDrawCreate / DirectSoundCreate), MessageBox (logged,
   answered OK; shown only with `--msgbox`), the registry (in memory) and smackw32 (stubs).
 - Resources need nothing: LoadIcon, LoadString and LoadAccelerators with hInstance 0x400000 work on the copy.
-- `cihost.exe [--real-dx] [--msgbox] [--trace] [DATADIR] [-- GAME ARGS]`; DATADIR (default `.tmp\work\ci`) holds
+- `cihost.exe [--msgbox] [--trace] [--shot MS:FILE ...] [DATADIR] [-- GAME ARGS]`; `--shot` saves the game's
+  own 640 x 480 picture as an 8-bit BMP that many ms after start (tests: no screen capture needed); DATADIR (default `.tmp\work\ci`) holds
   `setup\CIsland.exe` and `data\`. Log: `build\x86\cihost.log`.
 
 ## Progress
@@ -50,6 +51,22 @@ macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`)
   "Data Drive", then asks for DirectSound (ours fails: it shows "Could not initialize Direct Sound ... OK to
   continue without sound", answered OK), then DirectDraw (ours fails): it destroys its window and crashes
   (access violation) - it doesn't expect DirectDraw to fail. All 188 imports bind.
-- Next, 6b: our DirectDraw (IDirectDraw2, surfaces, palette) drawing into an SDL3 window, then DirectSound,
-  then Smacker. `--real-dx` (hand the real DirectX to the game) is untried: it would switch the desktop
-  to 640 x 480 in 256 colours.
+- **User decision, 12 December 2026: never the real DirectX.** The game's own 640 x 480 mode switch is
+  not wanted; as with HorrorLand and Shimai the picture is scaled up (`--real-dx` was removed untried).
+- **6b, 12 December 2026: our DirectDraw** (`src/host/ci/ci_ddraw.c`). IDirectDraw / IDirectDraw2 (one
+  object, two faces), surfaces, palettes, clippers; methods in ddraw.h slot order, the unneeded ones log
+  "unimplemented". Every surface is an 8-bit top-down DIB section (so the game's GDI text through GetDC
+  works). A presenter thread draws the primary, about 60 times a second when it changed, scaled with its
+  shape kept and black bars, into the game's own window; that window is made an ordinary resizable one
+  (the largest whole multiple of 640 x 480 that fits the work area: 2x = 1296 x 999 here) instead of the
+  full-screen top-most pop-up. The window class's procedure is wrapped (RegisterClassA) and GetCursorPos
+  is ours, so mouse positions reach the game in its own pixels.
+  What the game does: DirectDrawCreate, QueryInterface(IDirectDraw2), GetDisplayMode, SetCooperativeLevel
+  (0x11 = exclusive + full screen), SetDisplayMode(640, 480, 8), a primary with **2** back buffers (we make
+  1; triple buffering only changes timing), Blt, Flip, CreatePalette(0x44 = 8-bit + 256 entries),
+  SetPalette, Lock, BltFast, GetDC; it hides the cursor (ShowCursor) and captures the mouse (SetCapture).
+  **The copyright screen shows correctly** (`.tmp/ci/s015.png`). About 3 s in, it reads registry values
+  KBPS and LoVideo, sets SmackSoundUse and calls SmackOpen on a file handle (flags 0xFF040: it opens the
+  video inside the archive through the handle); our stand-in returns nothing and the game crashes (it
+  doesn't check).
+- Next: Smacker (our smackw32 with a decoder), then DirectSound.
