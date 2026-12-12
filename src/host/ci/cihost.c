@@ -173,6 +173,22 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     {0x44D262, {0x83, 0xFF, 0x42}, {0x83, 0xFF, 0x43}, 3, "frame cap also sleeps after a frame under 1 ms"},
     /* --fps N (tests so far): the cap's frame time, add edi, 0x42 (66 ms); the cmp above follows it */
     {0x44D25D, {0x83, 0xC7, 0x42}, {0x83, 0xC7, 0x42}, 3, "frame time"},
+    /* Game speed (user's choice 2026-12-12): the original reaches about 21 frames a second (measured in PCem),
+       we keep its 15-a-second cap, and the user preferred 15 fps at the old fastest pace over 30 fps (the
+       pointers animate once a frame and looked too quick at 30).  So the settings move up: the middle (default)
+       one is now the old fastest.  The world steps once every N frames, N from a table built on the stack at
+       0x420B22 (old 6,5,4,3,2; read at 0x420CCB): now 4,3,2,1,1 (a step can't be shorter than a frame). */
+    {0x420B22, {0xC7, 0x44, 0x24, 0x18, 6, 0, 0, 0}, {0xC7, 0x44, 0x24, 0x18, 4, 0, 0, 0}, 8, "game speed 0: 4 frames a step"},
+    {0x420B2A, {0xC7, 0x44, 0x24, 0x1C, 5, 0, 0, 0}, {0xC7, 0x44, 0x24, 0x1C, 3, 0, 0, 0}, 8, "game speed 1: 3 frames a step"},
+    {0x420B32, {0xC7, 0x44, 0x24, 0x20, 4, 0, 0, 0}, {0xC7, 0x44, 0x24, 0x20, 2, 0, 0, 0}, 8, "game speed 2: 2 frames a step"},
+    {0x420B3A, {0xC7, 0x44, 0x24, 0x24, 3, 0, 0, 0}, {0xC7, 0x44, 0x24, 0x24, 1, 0, 0, 0}, 8, "game speed 3: every frame"},
+    {0x420B42, {0xC7, 0x44, 0x24, 0x28, 2, 0, 0, 0}, {0xC7, 0x44, 0x24, 0x28, 1, 0, 0, 0}, 8, "game speed 4: every frame"},
+    /* Scroll speed, the same way: pixels a frame (switch at 0x420E75; old 2,4,8,16,32), now 4,8,16,32,32.  The
+       scroll code carries at most one 32-pixel tile a frame, so 32 is the most it can take. */
+    {0x420E87, {0xB8, 2, 0, 0, 0}, {0xB8, 4, 0, 0, 0}, 5, "scroll speed 0: 4 pixels a frame"},
+    {0x420E8E, {0xB8, 4, 0, 0, 0}, {0xB8, 8, 0, 0, 0}, 5, "scroll speed 1: 8 pixels a frame"},
+    {0x420E95, {0xB8, 8, 0, 0, 0}, {0xB8, 16, 0, 0, 0}, 5, "scroll speed 2: 16 pixels a frame"},
+    {0x420E9C, {0xB8, 16, 0, 0, 0}, {0xB8, 32, 0, 0, 0}, 5, "scroll speed 3: 32 pixels a frame"},
 };
 
 static void set_frame_ms(int ms)

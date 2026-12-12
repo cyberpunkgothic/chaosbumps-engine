@@ -365,3 +365,26 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   - a 3x close-up of B and C (the waterfall corner) for 44-66 s;
   - sound from B.
 - **Nothing is changed by default:** with no options the host still caps at 15 fps.
+
+### The user's choice: C, built in (12 December 2026)
+
+- **Why C:** it walks and animates as fast as B, but the mouse pointers, which animate once a frame,
+  keep a comfortable rate at 15 fps.
+- **How it fits the speed settings:** the user picked option (b), so the settings shift up and the
+  middle one (the default) has C's pace. Both changes are in `PATCHES[]` in `cihost.c`.
+
+| Setting | Frames a step, original (0x420B22) | Frames a step, ours | Scroll px a frame, original (0x420E75) | Scroll px a frame, ours |
+|---|---|---|---|---|
+| 0 | 6 | 4 | 2 | 4 |
+| 1 | 5 | 3 | 4 | 8 |
+| 2 (default) | 4 | 2 | 8 | 16 |
+| 3 | 3 | 1 | 16 | 32 |
+| 4 | 2 | 1 | 32 | 32 |
+
+- **The top two settings are the same speed:**
+  - A step can't be shorter than one frame.
+  - The scroll code carries at most one 32-pixel tile a frame, so 32 is its limit.
+- **Other readers of the settings:** xrefs to 0x47BD3A and 0x47BD3B show only these two places, the
+  registry load (0x43327A) and the options screen.
+- **Checked:** a run with no options (`.tmp/ci/fps/D.mp4`) matches run C. The team members are in the
+  same places at 40, 45 and 57 s, and the world runs at 15.0 fps.
