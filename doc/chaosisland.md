@@ -90,4 +90,21 @@ macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`)
   current (SmackOpen / NextFrame / Goto) so NewPalette is right before SmackDoFrame; interlaced videos
   report double height and fill even lines; one whole-frame rectangle; SmackWait by the clock (with a
   1 ms sleep: the game polls); no video sound yet. **The intro plays** (`.tmp/ci/v28.png`: the InGen logo).
-- Next: DirectSound (the game's own sounds and music, and the videos' soundtracks).
+- **6d, 12 December 2026: DirectSound** (`src/host/ci/ci_dsound.c`, commit `429e35c`). IDirectSound and
+  its buffers (duplicates share the data), mixed in software at 44100 Hz 16-bit stereo and played with
+  waveOut (8 blocks of 10 ms queued). Linear resampling from each buffer's rate; volume and pan in
+  hundredths of a dB as DirectSound; the sum clipped as DirectSound's mixer does. A buffer's play cursor
+  is how far the mixer has read it; the write cursor 10 ms later. `ci_stream_*`: sample queues for the
+  videos' soundtracks (pushed as each frame decodes). `--mute` (mix, play silence) and `--wav FILE` (the
+  mix, for checks) for test runs.
+  What the game does: DirectSoundCreate, SetCooperativeLevel(3 = exclusive), a primary buffer set to
+  **11025 Hz 8-bit mono** (we mix at 44100 Hz 16-bit instead: no loss to 8 bits), secondary buffers,
+  Lock, GetCurrentPosition, Play; its music streams from a multimedia timer (timeSetEvent, 250 ms).
+  **Result:** the whole intro plays with its sound (1:44) and **the main menu appears** with its music
+  (`.tmp/ci/x118.png`; `.tmp/ci/run.wav`: the intro peaks at full scale as recorded, the menu music is
+  much quieter). Without sound the game had crashed at that point.
+- The default data folder is found from the exe (`build\x86\..\..\.tmp\work\ci`), so it runs from anywhere.
+- Next: the user's play-test (mouse in the menus, sound levels), then whatever it shows; the registry
+  values not set yet (SFXVolume, MusicVolume, AudioVolume, ScrollSpeed, GameSpeed, InstallType, DisableCD,
+  SanDiego, Tile Version, KBPS, LoVideo) take the game's own defaults; saving them is still to do (in
+  memory only).
