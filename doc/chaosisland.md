@@ -231,3 +231,62 @@ The steps are:
 
 In the world, OPTIONS is at 556,372 and the power button at 612,446. The credits button is at 110,75,
 and PROGRAMMING at 100,60.
+
+## Third round (12 December 2026)
+
+### Shipwreck video specks (commit d5df4ce)
+
+- **Report:** in the user's play-through, blue specks showed on the beach and in the lightning of
+  `ship_beach.smk`.
+- **Cause:**
+  - FFmpeg's decode is clean, and our pixels are identical to it, so the fault was in the palette.
+  - On a palette change, the game builds its own palette from the video's (0x44B5C0). The copy loop runs
+    255 times, so entry 255 keeps leftover stack contents (1, 7, 234: blue).
+  - The game then calls `SmackColorRemap(smk, entries, 256, 4)`. RAD's library maps each video colour to
+    the nearest colour of that palette, so the original never shows entry 255. We ignored the call.
+  - The beach's whites use 255 (and also 246-248, 7 and 8, which are copied correctly).
+- **Fix:** we now build the remap (an exact match keeps its number; otherwise the nearest RGB) and apply it
+  as frames are copied out. One colour moves: 255 to the nearest white.
+- **Checked:** with `CI_SMKFILE=...ship_beach.smk` (a new test aid that plays the file in place of the
+  intro), the beach frame matches the user's shot without the specks, and no pixel uses 255.
+
+### Game speed, investigated (nothing changed; user's request)
+
+- **What the user saw:** the default speed feels a little slow, and the maximum feels like the game he
+  remembers.
+- **GameSpeed (registry, 0-4, default 2; Options slider):** a divider in the game's tick (0x420B10). Each
+  drawn frame increments a counter, and the simulation steps when it reaches `{6, 5, 4, 3, 2}[GameSpeed]`
+  (0x420CCB).
+
+  | GameSpeed | Frames per step | Steps a second at 15 fps | at 30 fps |
+  |---|---|---|---|
+  | 0 | 6 | 2.5 | 5 |
+  | 2 (default) | 4 | 3.75 | 7.5 |
+  | 4 (maximum) | 2 | 7.5 | 15 |
+
+- **ScrollSpeed (0-4):** 2, 4, 8, 16 or 32 px a frame (0x420E73), also per frame.
+- So everything scales with the frame rate. Our frame rate is the patched cap's 15 a second (see the
+  second round). **Our maximum equals the default at 30 fps exactly**, which fits the user's impression:
+  the original he remembers likely drew about 30 frames a second.
+- **Why the original could beat its own cap:** the cap measures each frame with GetTickCount and skips the
+  sleep on a "0 ms" frame.
+  - If GetTickCount moved in coarse steps on the user's old system (often quoted as about 55 ms on
+    Windows 95/98, not verified here), most frames measured 0 ms and didn't sleep.
+  - The rest measured one step and slept only the remainder (66 - 55 = 11 ms).
+  - A Pentium-class PC taking about 25-35 ms a frame would then run at roughly 25-35 fps, not 15.
+  - On today's PCs the same bug gives thousands of frames a second.
+- **How to measure the original:** the game writes `FPS` to its registry key when it quits (0x4336A0).
+  That's the frames drawn times 1000, divided by the ms played over the whole session, so the original's
+  real average frame rate.
+  - Play a mission for a minute or two in the PCem reference pack, quit, and read `FPS` from a copy of the
+    pack's registry.
+  - Repeat on real Windows 98 hardware if available.
+- **Options for a later decision:**
+  - (a) Set the frame cap to the measured rate. A cap byte change, e.g. 33 ms for 30 fps. Animation and
+    scrolling then run at the original's pace too.
+  - (b) Keep 15 fps and change the divider table. Only the simulation speeds up; animation and scrolling
+    stay as now.
+  - (a) is closer to how the game looked on period PCs.
+- **Fizbin:** the user spotted "Fizbin" in the THANK YOU credits pages (`credits_thank*.SPR`). It's the
+  same word as HorrorLand's maze cheat, so it's something shared by the two DreamWorks Interactive teams.
+  It may be a pet; it's also the made-up card game from Star Trek ("A Piece of the Action").
