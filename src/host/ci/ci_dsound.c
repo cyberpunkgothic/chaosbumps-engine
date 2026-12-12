@@ -58,6 +58,18 @@ static HWAVEOUT g_wo;
 static int g_mute;
 static HANDLE g_wav;
 static DWORD g_wav_bytes;
+static HWND g_coop;                     /* SetCooperativeLevel's window: its focus decides who is heard */
+
+/* DirectSound's focus rule: while the cooperative window (or one it owns) isn't the foreground window, buffers
+   made without DSBCAPS_GLOBALFOCUS or DSBCAPS_STICKYFOCUS are silent but go on playing (their cursors move).
+   The game leaves its looping stream buffers running when it loses focus, so without this the last 2 s of
+   a stream (Ian's Notes) repeats. The videos' soundtracks follow the same rule. */
+static int has_focus(void)
+{
+    if (!g_coop) return 1;
+    HWND f = GetForegroundWindow();
+    return f && (f == g_coop || GetAncestor(f, GA_ROOTOWNER) == g_coop);
+}
 
 /* --mute: mix but send silence; --wav FILE: also write the mix to FILE (tests) */
 void ci_audio_options(int mute, const char *wav)
@@ -142,13 +154,16 @@ static void mix_stream(ci_stream *s, float *out, int n)
 
 static void mix(short *dst, int n)
 {
-    float acc[2 * BLOCK];
+    float acc[2 * BLOCK], unheard[2 * BLOCK];
     memset(acc, 0, sizeof acc);
+    memset(unheard, 0, sizeof unheard);
+    int focus = has_focus();
     EnterCriticalSection(&g_cs);
     for (dsbuf *b = g_bufs; b; b = b->next)
-        if (b->playing && !b->primary) mix_buf(b, acc, n);
+        if (b->playing && !b->primary)
+            mix_buf(b, focus || (b->flags & (DSBCAPS_GLOBALFOCUS | DSBCAPS_STICKYFOCUS)) ? acc : unheard, n);
     for (ci_stream *s = g_streams; s; s = s->next)
-        if (s->on) mix_stream(s, acc, n);
+        if (s->on) mix_stream(s, focus ? acc : unheard, n);
     LeaveCriticalSection(&g_cs);
     for (int i = 0; i < 2 * n; i++) {
         float v = acc[i] * 32768.0f;
@@ -453,6 +468,7 @@ static HRESULT WINAPI d_SetCooperativeLevel(ds *d, HWND w, DWORD level)
 {
     UNUSED(d);
     lg("dsound SetCooperativeLevel(%p, %lu)", (void *)w, (unsigned long)level);
+    g_coop = w;
     return DS_OK;
 }
 

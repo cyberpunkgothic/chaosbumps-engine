@@ -12,6 +12,7 @@
 #include "ci.h"
 
 #include <ddraw.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -32,8 +33,9 @@ struct surf {
     HDC dc;
     HGDIOBJ dc_old;
     DWORD caps;
-    surf *back;                 /* primary: its back buffer (flip chain) */
-    surf *front;                /* back buffer: its primary */
+    surf *back;                 /* the flip chain: primary -> back buffer -> second back buffer ... */
+    surf *front;                /* a back buffer: its primary */
+    int nback;                  /* primary: how many back buffers */
     pal *pal;
     DWORD ckey;
     int has_ckey;
@@ -330,7 +332,7 @@ static void fill_desc(const surf *s, DDSURFACEDESC *d)
     d->ddpfPixelFormat.dwSize = sizeof d->ddpfPixelFormat;
     d->ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
     d->ddpfPixelFormat.dwRGBBitCount = 8;
-    if (s->back) { d->dwFlags |= DDSD_BACKBUFFERCOUNT; d->dwBackBufferCount = 1; }
+    if (s->nback) { d->dwFlags |= DDSD_BACKBUFFERCOUNT; d->dwBackBufferCount = (DWORD)s->nback; }
     if (s->has_ckey) { d->dwFlags |= DDSD_CKSRCBLT; d->ddckCKSrcBlt.dwColorSpaceLowValue = d->ddckCKSrcBlt.dwColorSpaceHighValue = s->ckey; }
 }
 
@@ -340,8 +342,15 @@ static ULONG WINAPI s_Release(surf *s)
 {
     LONG n = InterlockedDecrement(&s->ref);
     if (n) return (ULONG)n;
-    if (s->front) { s->front->back = NULL; }        /* a back buffer let go before its primary */
-    if (s->back) { s->back->front = NULL; if (!InterlockedDecrement(&s->back->ref)) surf_free(s->back); }
+    if (s->front) {                                 /* a back buffer let go before its primary: unlink it */
+        for (surf *p = s->front; p; p = p->back) if (p->back == s) { p->back = s->back; break; }
+        s->front->nback--;
+    } else {                                        /* a primary: the chain's buffers go with it */
+        for (surf *b = s->back, *nx; b; b = nx) {
+            nx = b->back; b->front = NULL; b->back = NULL;
+            if (!InterlockedDecrement(&b->ref)) surf_free(b);
+        }
+    }
     if (g_dd && g_dd->primary == s) { EnterCriticalSection(&g_cs); g_dd->primary = NULL; LeaveCriticalSection(&g_cs); }
     surf_free(s);
     return 0;
@@ -426,16 +435,56 @@ static HRESULT WINAPI s_BltFast(surf *d, DWORD x, DWORD y, surf *s, RECT *sr, DW
     return DD_OK;
 }
 
+/* The display's refresh, as DirectDraw's flip sees it: 60 Hz (the game's 640 x 480 mode).  A flip is shown at
+ * a refresh, one flip per refresh; a Flip call waits while an earlier flip is still waiting for its refresh
+ * (with 2 back buffers the game draws the next frame meanwhile).  So the game runs at most 60 frames a second,
+ * as on the real thing. */
+static double g_qpf, g_shown;               /* ticks per second; the refresh number the last flip is shown at */
+
+static double now_refresh(void)
+{
+    LARGE_INTEGER c;
+    if (g_qpf == 0) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); g_qpf = (double)f.QuadPart; }
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart * 60.0 / g_qpf;
+}
+
+static void wait_refresh(double until)
+{
+    for (;;) {
+        double left = (until - now_refresh()) * 1000.0 / 60.0;     /* ms */
+        if (left <= 0) return;
+        if (left > 2) Sleep((DWORD)(left - 1.5));
+        else SwitchToThread();
+    }
+}
+
 static HRESULT WINAPI s_Flip(surf *s, surf *target, DWORD flags)
 {
-    UNUSED(target); UNUSED(flags);
+    UNUSED(target);
     FIRST("Surface::Flip");
-    surf *b = s->back;
-    if (!b) return DDERR_NOTFLIPPABLE;
+    if (!s->back) return DDERR_NOTFLIPPABLE;
+    double t = now_refresh();
+    if (g_shown > t) {                                  /* the last flip still waits for its refresh */
+        if (!(flags & DDFLIP_WAIT)) return DDERR_WASSTILLDRAWING;
+        wait_refresh(g_shown);
+        t = now_refresh();
+    }
+    double next = ceil(t);
+    g_shown = next > g_shown + 1 ? next : g_shown + 1;
+    {   /* the log: the flip rate, every 10 s while the game flips */
+        static double t0; static int n;
+        if (!n) t0 = t;
+        if (++n > 1 && t - t0 >= 600) { lg("ddraw: %.1f flips a second", (n - 1) * 60.0 / (t - t0)); n = 0; }
+    }
     GdiFlush();
+    /* rotate the memory round the chain, as DirectDraw does: the primary shows what the back buffer held, each
+       back buffer takes the next one's, and the last gets the old front picture */
     EnterCriticalSection(&g_cs);
     BYTE *bits = s->bits; HBITMAP dib = s->dib;
-    s->bits = b->bits; s->dib = b->dib; b->bits = bits; b->dib = dib;
+    surf *p = s;
+    for (; p->back; p = p->back) { p->bits = p->back->bits; p->dib = p->back->dib; }
+    p->bits = bits; p->dib = dib;
     LeaveCriticalSection(&g_cs);
     dirty(s);
     return DD_OK;
@@ -444,7 +493,7 @@ static HRESULT WINAPI s_Flip(surf *s, surf *target, DWORD flags)
 static HRESULT WINAPI s_GetAttachedSurface(surf *s, DDSCAPS *caps, surf **out)
 {
     FIRST("Surface::GetAttachedSurface");
-    if ((caps->dwCaps & DDSCAPS_BACKBUFFER) && s->back) { s_AddRef(s->back); *out = s->back; return DD_OK; }
+    if ((caps->dwCaps & (DDSCAPS_BACKBUFFER | DDSCAPS_FLIP)) && s->back) { s_AddRef(s->back); *out = s->back; return DD_OK; }
     lg("ddraw Surface::GetAttachedSurface(caps %#lx): none", (unsigned long)caps->dwCaps);
     *out = NULL;
     return DDERR_NOTFOUND;
@@ -607,9 +656,15 @@ static HRESULT WINAPI dd_CreateSurface(face *f, DDSURFACEDESC *desc, surf **out,
     if (!s) return DDERR_OUTOFMEMORY;
     if (desc->dwFlags & DDSD_CKSRCBLT) { s->has_ckey = 1; s->ckey = desc->ddckCKSrcBlt.dwColorSpaceLowValue; }
     if ((caps & DDSCAPS_PRIMARYSURFACE) && (desc->dwFlags & DDSD_BACKBUFFERCOUNT) && desc->dwBackBufferCount) {
-        s->back = surf_new(w, h, (caps & ~(DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER)) | DDSCAPS_BACKBUFFER);
-        if (s->back) s->back->front = s;
-        if (desc->dwBackBufferCount > 1) lg("ddraw CreateSurface: %lu back buffers asked for; 1 made", (unsigned long)desc->dwBackBufferCount);
+        surf *last = s;
+        DWORD bcaps = (caps & ~(DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER | DDSCAPS_VISIBLE)) | DDSCAPS_FLIP;
+        for (DWORD i = 0; i < desc->dwBackBufferCount && i < 3; i++) {
+            surf *b = surf_new(w, h, bcaps | (i == 0 ? DDSCAPS_BACKBUFFER : 0));
+            if (!b) break;
+            b->front = s; last->back = b; last = b; s->nback++;
+        }
+        s->caps |= DDSCAPS_FLIP;
+        lg("ddraw CreateSurface: %d back buffer%s", s->nback, s->nback == 1 ? "" : "s");
     }
     if (caps & DDSCAPS_PRIMARYSURFACE) { EnterCriticalSection(&g_cs); d->primary = s; LeaveCriticalSection(&g_cs); }
     lg("ddraw CreateSurface(%d x %d, caps %#lx%s%s) = %p", w, h, (unsigned long)caps, s->back ? ", back buffer" : "",

@@ -368,6 +368,9 @@ int main(int argc, char **argv)
     /* what the installer would have written; the values the game reads but we don't know yet show as "not set" */
     reg_set_sz("Installed Directory", g_dir);
     reg_set_sz("Data Drive", g_dir);
+    /* the product ID Setup saves; the credits screen shows it, or "Unlicenced Copy" when there's none
+       (0x4447EC; not a licence check) */
+    reg_set_sz("PID", "ChaosBumps Engine");
 
     if (map_game()) return 1;
     lg("CIsland.exe mapped at %p; data folder %s%s", (void *)g_mod, g_dir, "");
