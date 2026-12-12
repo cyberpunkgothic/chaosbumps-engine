@@ -417,3 +417,22 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   - The user doesn't remember meeting it, or which situation it means.
   - **To do:** first reproduce it in the original (`ChaosIslandReference.bat`) and in ours. Then read
     the save and load code to find which team members are written to the save file.
+
+## Mouse lock (12 December 2026, commit 1880d86)
+
+- **Why:** the user asked for it. The map scrolls when the pointer is at an edge, and in a window it was easy
+  to overshoot onto the desktop. HorrorLand's player has the same lock (`SDL_SetWindowMouseRect`).
+- **How it works in Chaos Island** (`ci_wndproc` in `ci_ddraw.c`):
+  - While the window is active, the real pointer is clipped (`ClipCursor`) to the picture.
+  - The clip starts on the first mouse move inside the window, so a title-bar click can still drag the
+    window.
+  - It is lifted when the window loses focus, and while it is moved or sized. It follows a move or a
+    resize.
+- **Switching it:** F10 turns it off and on. F10 arrives as `WM_SYSKEYDOWN`. The choice is kept as
+  `mouselock=0/1` in `settings.ini`, and the default is on.
+- **The game never clips the pointer itself:** it has no ClipCursor or SetCursorPos imports.
+- **Tests:** scripted runs (`--click`, `--key`, `--unfocus`, `--for`, `--record`) never lock.
+- **settings.ini:** it now holds several keys, through `ci_setting_get` / `ci_setting_set` in `cihost.c`.
+  The F9 setting is stored as `interlaced`. A test that pre-set `mouselock=0` and then pressed F9 kept
+  both lines.
+- **Not tested by me:** the lock itself, because that would take over the user's real mouse.
