@@ -29,6 +29,8 @@ enum {                                      /* cb_maze_input.keys */
 typedef struct {
     int mx, my;                             /* the pointer, 640 x 480 */
     unsigned keys;
+    char typed[16];                         /* letters and digits pressed this frame, lower case, NUL-ended:
+                                               the "fizbin" cheat (0x422150) */
 } cb_maze_input;
 
 typedef struct {
@@ -58,6 +60,7 @@ int cb_maze_tokens(const cb_maze *m);       /* tokens picked up so far */
 int cb_maze_exit(const cb_maze *m);         /* the exit's number once CB_MAZE_EXIT */
 int cb_maze_won(const cb_maze *m);          /* at the end: every token taken (maze10: left by an exit) */
 int cb_maze_recentre(const cb_maze *m);     /* the last step asked for the pointer to go back to (320, 240) */
+int cb_maze_cheat(const cb_maze *m);        /* "fizbin" has been typed in this maze */
 
 /* testing: put the player somewhere */
 void cb_maze_place(cb_maze *m, int x, int y, int angle);

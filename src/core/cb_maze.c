@@ -149,6 +149,12 @@ struct cb_maze {
        (doors count as open); beasts never move outside it (see in_bounds) */
     u8 *inb;
     int gx0, gy0, gw, gh;
+    /* the "fizbin" cheat (0x422150; doc/maze.md): letters typed so far (6 = on), then its switches */
+    int cheat;
+    int safe;                       /* I: engine +0x4034, a catch does not end the maze (white square) */
+    int solid_beasts;               /* C: player +0x18, the beasts are solid (0x4211B0) */
+    int no_shade;                   /* ours L (gb.exe D, our "turn right"): engine +0x4030, distance shading */
+    int block;                      /* 1, 2, 4: engine +0x4028, the renderer's pixel size (ours starts at 1) */
 };
 
 #define CELL 64
@@ -373,9 +379,20 @@ static void sfx(cb_maze *m, int s, int vol)
 }
 
 /* 0x4211B0: the player at p touches actor a */
-static void touch(cb_maze *m, mactor *a, int *hit)
+static void touch(cb_maze *m, mactor *a, int *hit, const int *o, int *p)
 {
-    (void)hit;
+    if (m->solid_beasts && (!strncmp(a->name, "BADGUY", 6) || !strncmp(a->name, "MUMMY", 5))) {
+        /* player +0x18 (the cheat's C): slide round it as round a wall end, at its radius + 100.  Ours: the
+           "wall" faces along the line from the beast to the player; gb.exe's exact angle choice not read */
+        mline l = { a->x, a->y, p[0], p[1], 0, 0, 0, 0, 0 };
+        line_setup(&l);
+        mline pt = { a->x, a->y, a->x, a->y, 0, 0, 0, 0, 0 };
+        line_setup(&pt);
+        int unused = 0;                                     /* the caller counts the try */
+        slide(m, &pt, (l.angle + 128) & 511, m->angle, o, p, &unused, m->back, a->radius + 100);
+        *hit = 0;
+        return;
+    }
     if (!strncmp(a->name, "TOKEN", 5)) {
         a->alive = 0;
         sfx(m, CB_MS_BEEP, 0);
@@ -876,7 +893,8 @@ static int beast_step(cb_maze *m, mactor *a)
     }
     a->frame = (a->frame + 1) % 7;
     if (d < a->radius + 115 && !blocked(m, a->x, a->y, m->px, m->py)) {
-        sfx(m, CB_MS_HOWL2, 0);                             /* 0x40E4BC: the scream, 0x444A2C = mazehowl2 */
+        if (!m->safe)       /* ours: gb.exe screams every frame while the cheat's I keeps you in the maze */
+            sfx(m, CB_MS_HOWL2, 0);                         /* 0x40E4BC: the scream, 0x444A2C = mazehowl2 */
         return 1;
     }
     return 0;
@@ -900,7 +918,7 @@ static void player_move(cb_maze *m)                         /* 0x421550 */
                 mactor *a = &m->actors[i];
                 if (!a->alive || !a->solid) continue;          /* 0x426A00: +0x54 */
                 if (a->radius + 100 >= octo(p[0], p[1], a->x, a->y)) {
-                    touch(m, a, &hit);
+                    touch(m, a, &hit, o, p);
                     if (!hit) tries++;
                 }
             }
@@ -971,10 +989,43 @@ static void all_tokens(cb_maze *m)
         if (m->walls[i].kind == W_ENDDOOR && !m->walls[i].open) door_toggle(m, &m->walls[i]);
 }
 
+/* 0x422150, once a frame: "fizbin" typed a letter at a time turns the cheat on for this maze; then
+   T takes every token (counted as picked up), I = safe from catches, C = solid beasts, 1/2/4 = pixel size,
+   and gb.exe's D (shading) is our L, as D is our turn right.  gb.exe wants exactly one key down at a time;
+   ours takes key presses in order. */
+static void cheat_keys(cb_maze *m, const char *typed)
+{
+    static const char word[] = "fizbin";
+    for (const char *c = typed; *c; c++) {
+        if (m->cheat < 6) {
+            m->cheat = *c == word[m->cheat] ? m->cheat + 1 : *c == word[0];
+            continue;
+        }
+        switch (*c) {
+        case 't':
+            for (int i = 0; i < m->nactors; i++) {
+                mactor *a = &m->actors[i];
+                if (a->alive && a->kind == A_TOKEN) a->alive = 0;
+            }
+            m->picked += m->left; m->left = 0;              /* +0x40A8 += +0x40A4 */
+            break;
+        case 'i': m->safe = !m->safe; break;
+        case 'c': m->solid_beasts = !m->solid_beasts; break;
+        case 'l': m->no_shade = !m->no_shade; break;
+        case '1': m->block = 1; break;
+        case '2': m->block = 2; break;
+        case '4': m->block = 4; break;
+        }
+    }
+}
+
+int cb_maze_cheat(const cb_maze *m) { return m->cheat >= 6; }
+
 int cb_maze_step(cb_maze *m, const cb_maze_input *in, cb_maze_sfx *out, int *nout)
 {
     m->nsfx = 0;
     m->recentre = 0;
+    cheat_keys(m, in->typed);
     if (m->shake > 0) {                                     /* caught: 0x4225D0, the view shakes, then out */
         if (m->shake_step < 0) m->shake_step += m->shake;
         else m->shake_step -= m->shake;
@@ -1017,7 +1068,7 @@ int cb_maze_step(cb_maze *m, const cb_maze_input *in, cb_maze_sfx *out, int *nou
             mactor *a = &m->actors[i];
             if (!a->alive || a->kind != A_BEAST) continue;
             if (a->mum) mummy_step(m, a);
-            else if (beast_step(m, a)) {
+            else if (beast_step(m, a) && !m->safe) {        /* 0x4087E0: a 2 counts unless +0x4034 */
                 sfx(m, CB_MS_MUSIC_STOP, 0);                /* 0x422670: the music stops, red, shake */
                 m->red = 1; m->shake = 8; m->shake_step = 8;
             }
@@ -1158,6 +1209,7 @@ cb_maze *cb_maze_new(const u8 *tex, size_t texn, const u8 *maz, size_t mazn, int
     for (int i = 0; i < TRAIL; i++) { m->trail[i][0] = m->px; m->trail[i][1] = m->py; }   /* 0x407300 */
     m->trail_head = 0;
     m->seed = 1;                                            /* the host seeds it from the clock (cb_maze_seed) */
+    m->block = 1;                                           /* gb.exe 2 (0x408E40(2)); ours sharp */
     if (won) all_tokens(m);
     m->nsfx = 0;
     return m;
@@ -1190,9 +1242,9 @@ void cb_maze_where(const cb_maze *m, int *x, int *y, int *angle) { *x = m->px; *
 #define COLS_PER_RAD (CB_MAZE_W / (PI / 3.0))
 #define FOCAL_Y 470.0
 #define HORIZON 236
-static int shade_of(double dist)
+static int shade_of(const cb_maze *m, double dist)
 {
-    if (shade_div <= 0) return 0;
+    if (shade_div <= 0 || m->no_shade) return 0;
     int k = (int)(dist * dist / shade_div);
     return k < 0 ? 0 : k > 63 ? 63 : k;
 }
@@ -1213,7 +1265,7 @@ static void flat(cb_maze *m, u8 *pix, int c, int y0, int y1, double ca, double s
         double wx = m->px + ca * d, wy = m->py + sa * d;
         int u = ((int)floor(wx)) & 255, v = ((int)floor(wy)) & 255;
         u = u * t->w / 256; v = v * t->h / 256;
-        pix[y * CB_MAZE_W + c] = m->shade[shade_of(perp)][t->pix[u * t->h + v]];
+        pix[y * CB_MAZE_W + c] = m->shade[shade_of(m, perp)][t->pix[u * t->h + v]];
     }
 }
 
@@ -1230,7 +1282,7 @@ static void wall_column(cb_maze *m, u8 *pix, int c, const hit *h, int transparen
     int u = ((int)floor(h->u)) & 255;
     if (h->back) u = 255 - u;
     u = u * t->w / 256;
-    const u8 *sh = m->shade[shade_of(h->dist)];
+    const u8 *sh = m->shade[shade_of(m, h->dist)];
     for (int y = vy0; y <= vy1; y++) {
         int v = (int)((y + 0.5 - top) * t->h / (bot - top));
         if (v < 0) v = 0;
@@ -1334,7 +1386,7 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
         double ztop = a->z + t->h, top = HORIZON - (ztop - m->eye) * FOCAL_Y / d, sh = t->h * FOCAL_Y / d;
         int x0 = (int)ceil(sx - sw / 2 - 0.5), x1 = (int)ceil(sx + sw / 2 - 0.5) - 1;
         int y0 = (int)ceil(top - 0.5), y1 = (int)ceil(top + sh - 0.5) - 1;
-        const u8 *shd = m->shade[shade_of(d)];
+        const u8 *shd = m->shade[shade_of(m, d)];
         for (int x = x0 < 0 ? 0 : x0; x <= x1 && x < CB_MAZE_W; x++) {
             int u = (int)((x + 0.5 - (sx - sw / 2)) * t->w / sw);
             if (u < 0) u = 0;
@@ -1349,6 +1401,18 @@ void cb_maze_render(cb_maze *m, u8 *pix, u8 pal[768])
             }
         }
     }
+    if (m->block > 1) {                                     /* the cheat's 2 / 4: gb.exe's pixel size (ours: */
+        int b = m->block;                                   /* drawn sharp, then each b x b block takes its */
+        for (int y = 0; y < CB_MAZE_ROWS; y += b)           /* top left pixel) */
+            for (int x = 0; x < CB_MAZE_W; x += b) {
+                u8 c = pix[(CB_MAZE_TOP + y) * CB_MAZE_W + x];
+                for (int yy = y; yy < y + b && yy < CB_MAZE_ROWS; yy++)
+                    memset(pix + (CB_MAZE_TOP + yy) * CB_MAZE_W + x, c, (size_t)(x + b <= CB_MAZE_W ? b : CB_MAZE_W - x));
+            }
+    }
+    if (m->cheat >= 6)                                      /* 0x4089E0: a 10 x 10 square at (10, 10), white */
+        for (int y = 10; y < 20; y++)                       /* (0xFF) with I on, else black */
+            memset(pix + y * CB_MAZE_W + 10, m->safe ? 0xFF : 0, 10);
 }
 
 void cb_maze_debug(const cb_maze *m, char *out, size_t n)  /* tests: where the beasts are */

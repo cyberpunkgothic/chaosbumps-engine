@@ -24,7 +24,9 @@
  *                                               (RRAG frames drawn on black), seeking to each in turn
  *   cbtool maze FILE.tex FILE.maz DROP OUT.bmp [--at X,Y,ANGLE] [--keys KEYS]
  *                                               the 3D maze from PLAYER_DROP: one frame per key (u d l r =
- *                                               arrows, a = action, q = quit, . = none), then the view
+ *                                               arrows, a = action, q = quit, . = none; capitals and
+ *                                               digits are typed, e.g. FIZBINT = the cheat, all tokens),
+ *                                               then the view
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -581,7 +583,9 @@ static int maze_cmd(int argc, char **argv)
     int dbg_every = dbg_env ? atoi(dbg_env) : 0;
     if (dbg_env && dbg_every <= 1) dbg_every = 30;
     for (const char *k = keys; *k && st == CB_MAZE_PLAYING; k++, f++) {
-        cb_maze_input in = { 320, 240, 0 };
+        cb_maze_input in = { 320, 240, 0, {0} };
+        if ((*k >= 'A' && *k <= 'Z') || (*k >= '0' && *k <= '9'))      /* typed (the "fizbin" cheat) */
+            in.typed[0] = (char)(*k | (*k >= 'A' ? 0x20 : 0));
         switch (*k) {
         case 'u': in.keys = CB_MK_UP; break;
         case 'd': in.keys = CB_MK_DOWN; break;

@@ -733,17 +733,22 @@ static int run_maze(app *a)
     int state = CB_MAZE_PLAYING, frame = 0;
     while (state == CB_MAZE_PLAYING && !a->quit) {
         SDL_Event ev;
+        cb_maze_input in = {320, 240, 0, {0}};
+        size_t nt = 0;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
             else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
                      (ev.key.key == SDLK_F11 || (ev.key.key == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))))
                 toggle_fullscreen(a);
+            else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && nt + 1 < sizeof in.typed &&
+                     ((ev.key.key >= SDLK_A && ev.key.key <= SDLK_Z) || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9)))
+                in.typed[nt++] = (char)ev.key.key;          /* the "fizbin" cheat (SDL letter keycodes are lower case) */
         }
-        cb_maze_input in = {320, 240, 0};
-        if (keys) {
+        if (keys) {         /* tests: u d l r a q = a frame of that key; capitals and digits = typed (cheat) */
             char c = *keys ? *keys++ : 'q';
             in.keys = c == 'u' ? CB_MK_UP : c == 'd' ? CB_MK_DOWN : c == 'l' ? CB_MK_LEFT : c == 'r' ? CB_MK_RIGHT
                     : c == 'a' ? CB_MK_ACTION : c == 'q' ? CB_MK_QUIT : 0;
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { in.typed[0] = (char)(c | (c >= 'A' ? 0x20 : 0)); in.typed[1] = 0; }
         } else {
             float fx, fy;
             SDL_MouseButtonFlags b = SDL_GetMouseState(&fx, &fy);

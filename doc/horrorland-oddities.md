@@ -16,8 +16,11 @@ flags), and Ghidra decompiles `d_*.c`.
   (0x4065B0) returns 0 for an unknown name, so there's no disk prompt and nothing plays. Because nothing
   plays, `END_ridwall` never arrives, the wall's busy flag `$80000000` stays set, and the wall ignores
   clicks until you leave the scene. Riddle 5 is marked as seen, but when the cycle of seen riddles is
-  reset it comes up again. Our VMs do the same thing (`overlay video ... not found`). This hasn't been
-  confirmed in the running original.
+  reset it comes up again. bb200 retires the riddle (`$8000002F`) once you solve its puzzle, so the bug
+  only shows between those two events. This hasn't been confirmed in the running original.
+  **Fixed in ours** (commit `bb2cbe0`, the user's choice: skip it): the unlock flags of riddles with no
+  video are never set, including when a save is loaded, so the wall plays the next riddle as if riddle 5
+  had never been unlocked. If one is asked for anyway, `END_ridwall` is posted at once. Both VMs.
 - **ms230 checks a flag nothing sets.** `if $80000120: set $800000DA, 1` runs at scene start, but no
   script writes `$80000120`. So `$800000DA` is never set, and the scene's first branch (hide
   `#311A0B0C`) never runs.
@@ -44,13 +47,15 @@ flags), and Ghidra decompiles `d_*.c`.
 - **`fizbin`, the maze cheat** (0x422150). In a 3D maze, type f-i-z-b-i-n one key at a time. After
   that, single keys do the following:
   - **T** collects every token (counted as picked up and removed from the maze).
-  - **I** stops the beast or mummy ending the maze when it catches you. A 10x10 white square at the
-    top left shows it's on.
-  - **C** toggles a flag on the player, probably walking through walls.
-  - **D** toggles a render setting.
-  - **1, 2, 4** set the renderer's mode (2 is the default), probably the pixel size.
-  
-  The name is the made-up card game from Star Trek's "A Piece of the Action". It isn't in our port yet.
+  - **I** stops the beast ending the maze when it catches you. A 10x10 white square at the top left
+    shows it's on. The mummy's catch still costs tokens.
+  - **C** makes the beasts and the mummy solid (normally you walk through them).
+  - **D** turns distance shading off and on.
+  - **1, 2, 4** set the pixel size (2 is the original's default).
+
+  The name is the made-up card game from Star Trek's "A Piece of the Action". **Ported** (12 December
+  2026). In ours the shading key is **L**, because D is our turn-right key (WASD). Details in
+  [[maze]].
 - **The tank game** (code 1313 at the vv321 cash machine), already ported: [[tank]]. tank.3d is dated
   18 August 1996, two months older than everything else, and contains the shipped "S" bug.
 - **gb.exe version info:** Comments "I like cheese"; InternalName "GWG Story Engine".

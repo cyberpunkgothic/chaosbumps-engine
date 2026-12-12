@@ -76,7 +76,8 @@ scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles pa
   0x408470(texture file, maze file, drop, arg), then 0x408C30, 0x408E40(2).
 - Classes (MFC runtime class names): CMerlinStatic, CMerlinDynamic, CMerlinLocation, CMerlinBSP
   (0x423C3B-0x42414B), CMerlinTexture (0x42688A). A sine table at about 0x442E80.
-- 0x422150: a typed cheat, "fizbin" (0x442D68), checked letter by letter (0x421F70 = key down?).
+- 0x422150: a typed cheat, "fizbin" (0x442D68), checked letter by letter (0x421F70 = key down); see
+  "The cheat" below.
 
 ## Units and maths
 
@@ -283,8 +284,25 @@ the user: a Plaza maze gate that sits slightly out of line with its walls is the
   `--maze-keys` runs also use seed 1. `--maze FILE.maz,DROP` (tests, `cb_vm_goto_maze`) goes straight
   into a maze from the scene given, as if its script had dropped you in (no drop video), e.g.
   `chaosbumps.exe DATA vk600.gsf --maze maze10.maz,19`.
-- Not yet: the cheat (`fizbin`); the light setup's per-colour limits; the original's own shade rule;
-  its texture detail (the original draws blockier, at lower resolution).
+- Not yet: the light setup's per-colour limits; the original's own shade rule.
+- **The cheat, "fizbin"** (0x422150, ported 12 December 2026). Typing f-i-z-b-i-n turns it on for that
+  maze. A wrong letter starts the word again. gb.exe also wants exactly one key down at a time; ours
+  takes the key presses in order. Then:
+  - **T** takes every token: they're counted as picked up (+0x40A8 += +0x40A4) and removed. The
+    last-token rule then plays MAZEWIN and opens the end doors.
+  - **I** (+0x4034): a beast's catch no longer ends the maze. A 10x10 square at (10, 10) is drawn every
+    frame (0x4089E0), white (0xFF) while I is on, black otherwise. Ours draws the square only once the
+    cheat is on, and skips the scream (gb.exe would scream every frame while the beast stays on you).
+    The mummy's catch doesn't count as a 2, so it still costs tokens.
+  - **C** (player +0x18): BADGUY and MUMMY become solid, and you slide round them at radius + 100
+    (0x4211B0). Ours slides as off a point at the beast. gb.exe's exact angle choice isn't read.
+  - **D** in gb.exe (ours **L**, because D is our turn-right key) toggles +0x4030. That is bit 0 of
+    the camera mode 0x428370(+0x402C * 2 | +0x4030, size): the span routines with or without the light
+    table (0x428DA0 against 0x428E00), so it turns distance shading off and on.
+  - **1, 2, 4** (+0x4028) set the renderer's pixel size. gb.exe starts at 2, which is the original's
+    blockier look. Ours starts at 1 (sharp); 2 and 4 copy each block's top-left pixel.
+  - Tests: in `cbtool maze --keys` and the player's `--maze-keys`, capitals and digits are typed, so
+    `FIZBINT` collects every token.
 
 ## The mummy maze (maze10, drop 19 from vk600) - ported 11 December 2026
 
