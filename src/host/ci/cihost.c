@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
-/* The Chaos Island host (step 6a): runs the original CIsland.exe (The Lost World: Chaos Island, 1997) in this
+/* The Chaos Island host (step 6): runs the original CIsland.exe (The Lost World: Chaos Island, 1997) in this
  * 32-bit process, the way OpenRCT2 started out.  Notes and findings: doc/chaosisland.md.
  *
  * - CIsland.exe has no relocations, so it must sit at 0x400000.  Windows maps code-page tables there during
@@ -10,33 +10,32 @@
  * - Every import is bound by us through a small stub that logs the function's first call (all calls with
  *   --trace) and then jumps to the real function or to ours.
  * - Ours so far: the registry (an in-memory key with the values the game reads), smackw32.dll (stubs: no
- *   videos yet), DirectDrawCreate / DirectSoundCreate (fail, unless --real-dx passes them to Windows),
- *   GetModuleHandle / GetModuleFileName (the game's own module), GetCommandLine, and MessageBox (logged; shown
- *   only with --msgbox, so test runs never block).
+ *   videos yet), DirectDraw (ci_ddraw.c: scaled into the game's window, which RegisterClass / GetCursorPos
+ *   wrap for the mouse), DirectSoundCreate (fails for now: the game carries on without sound), GetModuleHandle /
+ *   GetModuleFileName (the game's own module), GetCommandLine, and MessageBox (logged; shown only with
+ *   --msgbox, so test runs never block).  The real DirectX is never used (user's decision: the game's own
+ *   640 x 480 mode switch is not wanted).
  *
- *   cihost.exe [--real-dx] [--msgbox] [--trace] [DATADIR] [-- GAME ARGS]
+ *   cihost.exe [--msgbox] [--trace] [--shot MS:FILE ...] [DATADIR] [-- GAME ARGS]
  *
  * DATADIR holds setup\CIsland.exe and data\disk1.cfs, disk2.cfs (default .tmp\work\ci); the log goes to the
  * console and to cihost.log beside cihost.exe. */
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <psapi.h>
+#include "ci.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define UNUSED(x) (void)(x)
-
 static FILE *g_log;
 static DWORD g_t0;
 static CRITICAL_SECTION g_lock;
 static char g_dir[MAX_PATH], g_exe[MAX_PATH], g_cmd[2048];
 static HMODULE g_mod;
-static int g_realdx, g_msgbox, g_trace;
+static int g_msgbox;
+int g_trace;
 
-static void lg(const char *fmt, ...)
+void lg(const char *fmt, ...)
 {
     char buf[1024];
     va_list ap;
@@ -117,13 +116,6 @@ static int WINAPI my_MessageBoxA(HWND w, LPCSTR text, LPCSTR cap, UINT type)
 
 /* --- ours: DirectX entry points ---------------------------------------------------------------------------- */
 
-static HRESULT WINAPI my_DirectDrawCreate(GUID *guid, void **dd, void *outer)
-{
-    lg("DirectDrawCreate(%p, %p, %p): not yet ours, failing", (void *)guid, (void *)dd, outer);
-    if (dd) *dd = NULL;
-    return E_FAIL;
-}
-
 static HRESULT WINAPI my_DirectSoundCreate(GUID *guid, void **ds, void *outer)
 {
     lg("DirectSoundCreate(%p, %p, %p): not yet ours, failing", (void *)guid, (void *)ds, outer);
@@ -141,8 +133,8 @@ static HMODULE WINAPI my_LoadLibraryA(LPCSTR name)
 static FARPROC WINAPI my_GetProcAddress(HMODULE h, LPCSTR name)
 {
     if ((UINT_PTR)name < 0x10000) return GetProcAddress(h, name);
-    if (!g_realdx && !strcmp(name, "DirectDrawCreate")) return (FARPROC)my_DirectDrawCreate;
-    if (!g_realdx && !strcmp(name, "DirectSoundCreate")) return (FARPROC)my_DirectSoundCreate;
+    if (!strcmp(name, "DirectDrawCreate")) return (FARPROC)ci_DirectDrawCreate;
+    if (!strcmp(name, "DirectSoundCreate")) return (FARPROC)my_DirectSoundCreate;
     FARPROC f = GetProcAddress(h, name);
     lg("GetProcAddress(%p, \"%s\") = %p", (void *)h, name, (void *)f);
     return f;
@@ -253,6 +245,8 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "LoadLibraryA", (void *)my_LoadLibraryA},
     {"kernel32.dll", "GetProcAddress", (void *)my_GetProcAddress},
     {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
+    {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
+    {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
     {"advapi32.dll", "RegOpenKeyExA", (void *)my_RegOpenKeyExA},
     {"advapi32.dll", "RegCreateKeyA", (void *)my_RegCreateKeyA},
     {"advapi32.dll", "RegCloseKey", (void *)my_RegCloseKey},
@@ -372,9 +366,13 @@ int main(int argc, char **argv)
     const char *dir = ".tmp\\work\\ci";
     int i = 1;
     for (; i < argc; i++) {
-        if (!strcmp(argv[i], "--real-dx")) g_realdx = 1;
-        else if (!strcmp(argv[i], "--msgbox")) g_msgbox = 1;
+        if (!strcmp(argv[i], "--msgbox")) g_msgbox = 1;
         else if (!strcmp(argv[i], "--trace")) g_trace = 1;
+        else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {
+            char *c = strchr(argv[++i], ':');
+            if (!c) { fprintf(stderr, "--shot MS:FILE\n"); return 2; }
+            ci_shot_at((DWORD)strtoul(argv[i], NULL, 10), c + 1);
+        }
         else if (!strcmp(argv[i], "--")) { i++; break; }
         else if (argv[i][0] == '-') { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
         else dir = argv[i];
@@ -391,7 +389,7 @@ int main(int argc, char **argv)
     reg_set_sz("Data Drive", g_dir);
 
     if (map_game()) return 1;
-    lg("CIsland.exe mapped at %p; data folder %s%s", (void *)g_mod, g_dir, g_realdx ? "; real DirectX" : "");
+    lg("CIsland.exe mapped at %p; data folder %s%s", (void *)g_mod, g_dir, "");
     if (bind_imports()) return 1;
     SetCurrentDirectoryA(g_dir);
     IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)((BYTE *)g_mod + ((IMAGE_DOS_HEADER *)g_mod)->e_lfanew);
