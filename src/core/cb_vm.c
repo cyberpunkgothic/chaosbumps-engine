@@ -26,11 +26,17 @@
 #define MAX_ARGS 64
 #define MAX_DEPTH 300
 
+/* the riddle wall's videos (gb.exe 0x442888); NULL = named in gb.exe but not on the disc (wv130r2, wv130r7,
+   wv130n4).  bb200 unlocks riddle 5 (wv130r7): the original then plays nothing and the wall stays busy until
+   you leave (doc/horrorland-oddities.md).  Ours skips those riddles: their unlock flags ($80000002 + k) are
+   never set, and an old save that has one set gets END_ridwall at once. */
 static const char *const RIDWALL[] = {
-    "wv130r1.gvd", "wv130r2.gvd", "wv130n3.gvd", "wv130r5.gvd", "wv130r6.gvd", "wv130r7.gvd", "wv130r8.gvd",
+    "wv130r1.gvd", NULL, "wv130n3.gvd", "wv130r5.gvd", "wv130r6.gvd", NULL, "wv130r8.gvd",
     "wv130r9.gvd", "wv130r10.gvd", "wv130r12.gvd", "wv130r13.gvd", "wv130r15.gvd", "wv130r19.gvd",
-    "wv130n4.gvd", "wv130n11.gvd", "wv130n14.gvd", "wv130n16.gvd", "wv130n17.gvd", "wv130n18.gvd"};
+    NULL, "wv130n11.gvd", "wv130n14.gvd", "wv130n16.gvd", "wv130n17.gvd", "wv130n18.gvd"};
 #define NRIDWALL ((int)(sizeof RIDWALL / sizeof *RIDWALL))
+#define RIDDLE_UNLOCK 0x80000002u               /* + riddle number 0-12 */
+#define NRIDDLES 13
 
 /* statement signatures (gsf.SIG): 1/2 = expression, 3 = raw u32, NULL = u32 count then count-1 expressions */
 static const char *const SIG[0x2D] = {
@@ -509,6 +515,7 @@ static void var_write(cb_vm *vm, val nv, val v)
 {
     u32 n = (u32)(u64)as_int(vm, nv), top = n & 0xE0000000;
     if (top == 0x80000000) {
+        if (n - RIDDLE_UNLOCK < NRIDDLES && !RIDWALL[n - RIDDLE_UNLOCK]) v = VI(0);   /* ours: no video, no riddle */
         val *slot = vmap_slot(&vm->bits, n & 0x1FFFFFFF, truthy(v));
         if (slot) slot->i = truthy(v);
     } else if (top == 0xC0000000) {
@@ -2526,7 +2533,11 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
         if (is0 && n > 1) {
             cb_obj *o = find(vm->view ? vm->view : sc, H_RIDWALL);
             s64 k = S32(as_int(vm, a[1]));
-            if (o && o->type == CB_T_OVERLAY && k >= 0 && k < NRIDWALL) {
+            if (o && o->type == CB_T_OVERLAY && k >= 0 && k < NRIDWALL && !RIDWALL[k]) {
+                var_write_i(vm, VI(RIDDLE_UNLOCK + (u32)k), 0);    /* ours: skip it, as if it had played */
+                post(vm, join(H_END, o->name));
+                say(vm, "ridwall video %d is not on the disc: skipped", (int)k);
+            } else if (o && o->type == CB_T_OVERLAY && k >= 0 && k < NRIDWALL) {
                 if (o->playing) mgr_stop(vm, o, 1);
                 o->ov = NULL; o->playing = 0;
                 o->video_file = RIDWALL[k];
@@ -3248,7 +3259,8 @@ static int restore_game(cb_vm *vm, const u8 *b, size_t n)
     say(vm, "restore %s scroll %d", name, scroll);
     shell_drop_game(vm);
     vmap_free(&vm->bits); vmap_free(&vm->ints);
-    for (u32 k = 0; k < nb; k++) if (bits[k >> 3] >> (k & 7) & 1) *vmap_slot(&vm->bits, k, 1) = VI(1);
+    for (u32 k = 0; k < nb; k++)            /* through var_write: drops a riddle with no video (RIDWALL) */
+        if (bits[k >> 3] >> (k & 7) & 1) var_write_i(vm, VI(0x80000000u | k), 1);
     for (u32 k = 0; k < ni; k++) { s32 v = (s32)rd_u32(ints + 4 * k); if (v) *vmap_slot(&vm->ints, k, 1) = VI(v); }
     vm->mazes = (int)mazes;
     purse_reload(vm);

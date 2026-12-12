@@ -45,9 +45,13 @@ FONTCOUNT = gbhash('fontCOUNT')
 COMBOS = [(gbhash('SCARAB'), gbhash('invHAND'), gbhash('invHANDSCARAB')),
           (gbhash('MAGNET'), gbhash('STRING'), gbhash('MAGNETSTRING'))]
 TOKENS_VAR = 0xC000000F
-RIDWALL = ['wv130r1.gvd', 'wv130r2.gvd', 'wv130n3.gvd', 'wv130r5.gvd', 'wv130r6.gvd', 'wv130r7.gvd', 'wv130r8.gvd',
+# 0x442888; None = named in gb.exe but not on the disc (wv130r2, wv130r7, wv130n4).  bb200 unlocks riddle 5
+# (wv130r7): the original plays nothing and the wall stays busy.  Ours skips them (as cb_vm.c): their unlock
+# flags ($80000002 + k) are never set, and an old save with one set gets END_ridwall at once.
+RIDWALL = ['wv130r1.gvd', None, 'wv130n3.gvd', 'wv130r5.gvd', 'wv130r6.gvd', None, 'wv130r8.gvd',
            'wv130r9.gvd', 'wv130r10.gvd', 'wv130r12.gvd', 'wv130r13.gvd', 'wv130r15.gvd', 'wv130r19.gvd',
-           'wv130n4.gvd', 'wv130n11.gvd', 'wv130n14.gvd', 'wv130n16.gvd', 'wv130n17.gvd', 'wv130n18.gvd']   # 0x442888
+           None, 'wv130n11.gvd', 'wv130n14.gvd', 'wv130n16.gvd', 'wv130n17.gvd', 'wv130n18.gvd']
+RIDDLE_UNLOCK, NRIDDLES = 0x80000002, 13
 END = gbhash('END')                     # gb.exe 0x4421A0: END_<overlay> is posted when an overlay video ends
 EVENT_NAMES = {h: n for n, h in (('ONFRAME', ONFRAME), ('BACKGROUND', BACKGROUND), ('POINTER', POINTER),
                                  ('LEAVING', LEAVING), ('DROP', DROP), ('OVER', OVER), ('EXIT', EXIT))}
@@ -89,6 +93,8 @@ class Vars:
     def write(self, n, v):
         n &= 0xFFFFFFFF; top = n & 0xE0000000
         if top == 0x80000000:
+            if 0 <= n - RIDDLE_UNLOCK < NRIDDLES and RIDWALL[n - RIDDLE_UNLOCK] is None:
+                v = 0                                   # ours: no video, no riddle
             (self.bits.add if v else self.bits.discard)(n & 0x1FFFFFFF)
         elif top == 0xC0000000:
             self.ints[n & 0x1FFFFFFF] = s32(v) if isinstance(v, int) else v
@@ -1616,7 +1622,11 @@ class VM:
             sub = a[0] if a else None
             if sub == 0 and len(a) > 1:            # 0x40C710: ridwall's video = table entry a1
                 o = (self.view or sc).find(gbhash('ridwall'))
-                if o and o['type'] == 4 and 0 <= s32(a[1]) < len(RIDWALL):
+                if o and o['type'] == 4 and 0 <= s32(a[1]) < len(RIDWALL) and RIDWALL[s32(a[1])] is None:
+                    self.vars.write(RIDDLE_UNLOCK + s32(a[1]), 0)   # ours: skip it, as if it had played
+                    self.post(join(END, o['f24']))
+                    self.say('ridwall video %d is not on the disc: skipped' % s32(a[1]))
+                elif o and o['type'] == 4 and 0 <= s32(a[1]) < len(RIDWALL):
                     if o.get('playing'):
                         self.mgr_stop(o, True)
                     o['ov'] = None; o['playing'] = False
