@@ -37,6 +37,21 @@ public class Annotate extends GhidraScript {
             if (!p[1].equals("-")) { f.setName(p[1], SourceType.USER_DEFINED); named++; }
             if (p.length > 2) { f.setCallingConvention("__" + p[2]); conv++; }
         }
+        // MSVC's __ftol converts ST0 (x87) to a 64-bit int in EDX:EAX; without this Ghidra
+        // drops the value being converted.
+        for (Function f : getGlobalFunctions("__ftol")) {
+            ghidra.program.model.lang.Register st0 = currentProgram.getRegister("ST0");
+            ghidra.program.model.listing.Parameter p = new ghidra.program.model.listing.ParameterImpl(
+                    "x", new ghidra.program.model.data.Float10DataType(), st0, currentProgram);
+            f.setCustomVariableStorage(true);
+            f.replaceParameters(Function.FunctionUpdateType.CUSTOM_STORAGE, true,
+                    SourceType.USER_DEFINED, p);
+            f.setReturn(new ghidra.program.model.data.LongLongDataType(),
+                    new ghidra.program.model.listing.VariableStorage(currentProgram,
+                            currentProgram.getRegister("EDX"), currentProgram.getRegister("EAX")),
+                    SourceType.USER_DEFINED);
+            println("__ftol at " + f.getEntryPoint() + ": ST0 -> EDX:EAX");
+        }
         if (a.length >= 3) {
             Address s = toAddr(Long.decode(a[1])), end = toAddr(Long.decode(a[2]));
             DecompInterface d = new DecompInterface();
