@@ -87,7 +87,7 @@ flags), and Ghidra decompiles `d_*.c`.
 - **Mixed-case file names** in the archives (`Vv300.gsf`, `WV810.GSF`, `Vv1_2.gvd`). These are harmless
   because lookups ignore case.
 
-## Open: the mummy's flailing at the collapse (user report, 12 December 2026)
+## The mummy's flailing at the collapse (user report, 12 December 2026; explained)
 
 - **The report:** in the original, the mummy flails while the room shakes as the ceiling comes down.
   In ours it stays in its standing pose.
@@ -131,3 +131,21 @@ flags), and Ghidra decompiles `d_*.c`.
   the end of `edge_scroll`; the parity sweep is still 258/258.
   - Check: drive the mummy back, then post `#059BA3C2`. With `CB_ANIM_DEBUG=2` its sequence steps
     through frames 4-15 during the pan.
+- **Follow-up, same day: flail or attack depends on a click.** The user's next run in ours showed the
+  attack (frames 32-41) during the pan, while the original showed the recoil (frames 0-15). This is the
+  script, in both:
+  - The third hit sets `$800000F3` = 1. `#119CF4C8`'s tail then sets it back to 0, unless the 1-in-7 roll
+    plays `ring` (`ring` is the mummy using the ring to put the torch out, as the user corrected).
+  - The push that posted the hit (a52) goes on to a11, the attack in place.
+  - The pillar posts the collapse two ticks after the hit (about 130 ms). The collapse runs the pan at once,
+    and gb.exe's pan takes no input (no message pump; a click goes straight through 0x4108F0 -> 0x4108A0,
+    as ours).
+  - So the recoil plays through the pan only if a click with the torch lands in those ~130 ms and restarts
+    the push. The user was most likely clicking fast in the original.
+  - Shown in ours with a scripted fight (`cbtool --seed 907` dodges the ring roll for 32 rolls; drive with
+    `--click 300,300` every 1300 ms plus `--pan -8,6` 1100 ms after each until the first hit; third hit at
+    34300 ms). With no click the mummy steps a11 -> a20 through the pan. With `--click 300,300@34340` it
+    plays a38-a52, frames 1-15, through the pan. Logs: `.tmp/mummy/d6.log`, `d7.log`.
+  - `cbtool --seed N` (new) sets the script's random numbers (default 1). Inputs must be given in time order.
+  - Kept as the original. A forgiving option (keep a click made during the push and use it when the push
+    ends) would change the fight's rules, so it waits for the user's decision.

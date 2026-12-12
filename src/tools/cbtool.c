@@ -367,6 +367,7 @@ static int vm_run(int argc, char **argv)
     sibling(argv[2], "gvd", d.gvd, sizeof d.gvd);
     sibling(argv[2], "pcm", d.pcm, sizeof d.pcm);
     int scroll = 0, follow = 0, nset = 0;
+    unsigned long seed = 1;
     unsigned long long sets[32][2];
     double ms = 0, fps = 30, headroom = 6;
     const char *wav = NULL, *blob_out = NULL;
@@ -387,6 +388,7 @@ static int vm_run(int argc, char **argv)
         if (!strcmp(o, "--scroll")) scroll = atoi(v);
         else if (!strcmp(o, "--ms")) ms = atof(v);
         else if (!strcmp(o, "--fps")) fps = atof(v);
+        else if (!strcmp(o, "--seed")) seed = strtoul(v, NULL, 0);   /* the script's random numbers (default 1) */
         else if (!strcmp(o, "--wav")) wav = v;
         else if (!strcmp(o, "--headroom")) headroom = atof(v);
         else if (!strcmp(o, "--gvd")) snprintf(d.gvd, sizeof d.gvd, "%s", v);
@@ -435,6 +437,7 @@ static int vm_run(int argc, char **argv)
     cb_vm *vm = cb_vm_new(open_game_file, &d, fps);
     if (saves[0]) cb_vm_set_slots(vm, tool_slot_read, tool_slot_write, saves);
     for (int k = 0; k < nset; k++) cb_vm_set_var(vm, (u32)sets[k][0], (long long)sets[k][1]);
+    cb_vm_set_seed(vm, (u32)seed);
     int r;
     if (follow) {
         /* as the player: gotos go through their transitions to the next scene; the input is sent at its time

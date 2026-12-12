@@ -3769,6 +3769,7 @@ static int follow_once(cb_vm *vm, int r)
 void cb_vm_set_follow(cb_vm *vm, int on) { vm->follow = on; }
 
 void cb_vm_set_var(cb_vm *vm, u32 var, long long v) { var_write_i(vm, VI(var), v); }   /* tests: before the start */
+void cb_vm_set_seed(cb_vm *vm, u32 seed) { vm->rand_s = seed; }
 
 int cb_vm_start(cb_vm *vm, const char *name, int scroll)
 {
