@@ -85,6 +85,7 @@ void cb_vm_hidden(cb_vm *vm, char *out, size_t outsz);
  * scene) plays, then its destination loads.  They return CB_VM_STOP only for what is left (shell requests,
  * stop, a video scene that ends with nowhere to go). */
 void cb_vm_set_follow(cb_vm *vm, int on);
+void cb_vm_set_var(cb_vm *vm, u32 var, long long v);   /* a variable, before the start (tests) */
 int cb_vm_start(cb_vm *vm, const char *name, int scroll);    /* a scene, or a .gvd as a bare video */
 int cb_vm_step(cb_vm *vm);                                   /* one turn of the loop (one drawn frame) */
 int cb_vm_send(cb_vm *vm, const cb_vm_input *e);           /* input now (as in cb_vm_run_for) */

@@ -318,6 +318,10 @@ struct cb_vm {
     jmp_buf *jb;
     char msg[1024];
     int depth;
+    /* the handlers running now (run(), depth 1..), and what is left of them after a goto (see run_cont) */
+    struct { const cb_script *s; size_t *p; int overlay; } fr[MAX_DEPTH + 2];
+    struct { cb_script s; u32 pc; cb_file *f; } cont[16];
+    int ncont;
     cb_arena arena;             /* strings */
     blob *blobs;
     int nblobs, blobcap;
@@ -879,6 +883,7 @@ static void collect(cb_vm *vm)
     }
     for (int i = 0; i < vm->carried.n; i++) mark(vm->carried.v[i]);
     mark(vm->held); mark(vm->pointer_obj);
+    for (int i = 0; i < vm->ncont; i++) vm->cont[i].f->mark = 1;   /* the handlers a goto left (run_cont) */
     for (int k = 0; k < vm->nmenu; k++) {       /* what the menus parked */
         cb_park *pk = &vm->park[k];
         if (pk->scene) {
@@ -2340,6 +2345,7 @@ static void run(cb_vm *vm, const cb_script *s, u32 pc, cb_obj *overlay)
 {
     if (++vm->depth > MAX_DEPTH) vm_err(vm, "RecursionError: events nested too deep");
     size_t end = s->cs + s->cl, p = s->cs + pc;
+    vm->fr[vm->depth].s = s; vm->fr[vm->depth].p = &p; vm->fr[vm->depth].overlay = overlay != NULL;
     long steps = 0;
     while (p < end) {
         if (++steps > 100000) vm_err(vm, "Bad: script runs away at 0x%zX", p - s->cs);
@@ -2381,6 +2387,41 @@ static void run(cb_vm *vm, const cb_script *s, u32 pc, cb_obj *overlay)
     vm->depth--;
 }
 
+/* A goto in gb.exe (op 21 -> 0x411C50) is an ordinary call: it plays the transition, loads the destination and
+ * runs its start-up, then returns, and the handler that called it goes on with its next statement, now finding
+ * objects in the new scene (0x40FF33 loop; checked 12 December 2026).  vk710 relies on it: it takes the ring,
+ * goes to vk700, then plays #320C0FFA, vk700's key-item jingle; hp140, vk600, vv200, dc400 and wv800 hide,
+ * set or test things after coming back.  Ours stops at a goto, so keep_rest notes the handlers' remaining code
+ * (innermost first, scene scripts only) and, in follow mode, run_cont runs it once the destination is in. */
+static cb_file *file_of(cb_vm *vm, const u8 *d)
+{
+    for (cb_file *f = vm->files; f; f = f->next) if (f->g.file == d) return f;
+    return NULL;
+}
+
+static void keep_rest(cb_vm *vm)
+{
+    /* leftovers still waiting belong to a goto this one is nested in (the destination's start-up or its
+       transition did this goto): in gb.exe they run after ours, so they stay behind the new ones */
+    int old = vm->ncont;
+    struct { cb_script s; u32 pc; cb_file *f; } was[16];
+    memcpy(was, vm->cont, sizeof vm->cont);
+    vm->ncont = 0;
+    for (int d = vm->depth; d >= 1 && vm->ncont < 16; d--) {
+        const cb_script *s = vm->fr[d].s;
+        cb_file *f = file_of(vm, s->d);
+        if (vm->fr[d].overlay || !f) break;         /* an overlay's or a video block's code: not kept */
+        vm->cont[vm->ncont].s = *s;
+        vm->cont[vm->ncont].pc = (u32)(*vm->fr[d].p - s->cs);
+        vm->cont[vm->ncont].f = f;
+        vm->ncont++;
+    }
+    for (int i = 0; i < old && vm->ncont < 16; i++) {
+        vm->cont[vm->ncont].s = was[i].s; vm->cont[vm->ncont].pc = was[i].pc; vm->cont[vm->ncont].f = was[i].f;
+        vm->ncont++;
+    }
+}
+
 static void stop_tuple(cb_vm *vm, const char *kind, const val *a, int n, int list)
 {
     sb b = {0};
@@ -2404,7 +2445,13 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
     switch (code) {
     case 0x01: case 0x02:
         if (!obj) break;
-        if (obj->type == CB_T_ANIM) anim_named(obj, (u32)(as_int(vm, a[1]) & 0xFFFFFFFF));
+        if (obj->type == CB_T_ANIM) {
+            u32 nm = (u32)(as_int(vm, a[1]) & 0xFFFFFFFF);
+            anim_named(obj, nm);
+            static int dbg = -1;                    /* CB_ANIM_DEBUG=1: log animation changes (tests) */
+            if (dbg < 0) dbg = getenv("CB_ANIM_DEBUG") != NULL;
+            if (dbg) say(vm, "anim #%08X -> #%08X = sequence %d frame %d at %d,%d", obj->name, nm, obj->seq, obj->cur, obj->x, obj->y);
+        }
         else if (obj->type == CB_T_OVERLAY) overlay_play(vm, obj, as_int(vm, a[1]));
         else if (obj->type == CB_T_SOUND || obj->type == CB_T_STREAM) sound_play(vm, obj, as_int(vm, a[1]));
         else if (obj->type == CB_T_BASE_D) tank_key(vm, obj, (u32)(as_int(vm, a[1]) & 0xFFFFFFFF));
@@ -2601,6 +2648,7 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
         if (a[0].s) snprintf(vm->stop.video, sizeof vm->stop.video, "%s", a[0].s);
         if (a[1].s) snprintf(vm->stop.scene, sizeof vm->stop.scene, "%s", a[1].s);
         vm->stop.scroll = (int)S32(a[3].i);
+        keep_rest(vm);
         vm_stop(vm, vm->line);
         break;
     }
@@ -3287,6 +3335,7 @@ static int restore_game(cb_vm *vm, const u8 *b, size_t n)
         o->flags = rd_u16(e + 8);
     }
     scene_free(keep);
+    vm->ncont = 0;                              /* a restore is not a goto's destination */
     load(vm, name, scroll);
     if (vm->scene->has_video)                   /* no install remap there: into the purse's colours as before */
         for (int i = 0; i < vm->scene->objs.n; i++)
@@ -3306,6 +3355,7 @@ static void new_game(cb_vm *vm)                 /* options request 4 (0x42073B) 
     vmap_free(&vm->bits); vmap_free(&vm->ints);
     vm->mazes = 0;
     purse_reload(vm);
+    vm->ncont = 0;
     load(vm, "ENTRY.GSF", 0);
 }
 
@@ -3628,7 +3678,40 @@ int cb_vm_maze_end(cb_vm *vm, int exitno, int won, int tokens)
     return vm->follow ? follow(vm, r) : r;
 }
 
+/* the rest of the handlers a goto left (keep_rest), in the destination scene, innermost first */
+static int run_cont(cb_vm *vm)
+{
+    int n = vm->ncont;
+    struct { cb_script s; u32 pc; } c[16];
+    for (int i = 0; i < n; i++) { c[i].s = vm->cont[i].s; c[i].pc = vm->cont[i].pc; }
+    vm->ncont = 0;
+    vm->stop.kind = CB_STOP_NONE;
+    jmp_buf jb;
+    jmp_buf *prev = vm->jb;
+    vm->jb = &jb;
+    int r = setjmp(jb);
+    if (r) { vm->jb = prev; vm->depth = 0; return r; }
+    for (int i = 0; i < n; i++) {
+        say(vm, "after the goto: the handler goes on at 0x%X", c[i].pc);
+        run(vm, &c[i].s, c[i].pc, NULL);
+    }
+    vm->jb = prev;
+    return CB_VM_OK;
+}
+
+static int follow_once(cb_vm *vm, int r);
+
 static int follow(cb_vm *vm, int r)
+{
+    for (int guard = 0; guard < 16; guard++) {
+        r = follow_once(vm, r);
+        if (r != CB_VM_OK || !vm->ncont || vm->has_dest) return r;     /* not while a transition plays */
+        r = run_cont(vm);
+    }
+    return r;
+}
+
+static int follow_once(cb_vm *vm, int r)
 {
     for (int guard = 0; r == CB_VM_STOP && guard < 16; guard++) {
         if (vm->stop.kind == CB_STOP_GOTO) {
@@ -3665,9 +3748,12 @@ static int follow(cb_vm *vm, int r)
 
 void cb_vm_set_follow(cb_vm *vm, int on) { vm->follow = on; }
 
+void cb_vm_set_var(cb_vm *vm, u32 var, long long v) { var_write_i(vm, VI(var), v); }   /* tests: before the start */
+
 int cb_vm_start(cb_vm *vm, const char *name, int scroll)
 {
     vm->has_dest = 0;
+    vm->ncont = 0;
     int r = guarded_load(vm, name, scroll);
     return vm->follow ? follow(vm, r) : r;
 }

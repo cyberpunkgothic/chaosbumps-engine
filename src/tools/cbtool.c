@@ -19,6 +19,7 @@
  *              [--wav OUT.wav [--headroom DB]] ... the run's sound, as hlvm mixes it (6 dB headroom default)
  *              [--pan DX,FRAMES@MS]            ... scroll DX a frame for FRAMES frames (as a player's pan)
  *              [--follow]                      ... or as the player: through gotos and their transitions
+ *              [--set VAR=VALUE]               ... a variable before the start (CB_ANIM_DEBUG=1 logs animations)
  *   cbtool smoke GSFDIR [FILE...] [--list]      start every scene and run 10 s (as hlvm.py smoke)
  *   cbtool vrgb FILE.gvd OUT.rgb [FIRST [LAST]] every frame's picture as raw rgb24 in the video's frame size
  *                                               (RRAG frames drawn on black), seeking to each in turn
@@ -365,7 +366,8 @@ static int vm_run(int argc, char **argv)
     snprintf(d.gsf, sizeof d.gsf, "%s", argv[2]);
     sibling(argv[2], "gvd", d.gvd, sizeof d.gvd);
     sibling(argv[2], "pcm", d.pcm, sizeof d.pcm);
-    int scroll = 0, follow = 0;
+    int scroll = 0, follow = 0, nset = 0;
+    unsigned long long sets[32][2];
     double ms = 0, fps = 30, headroom = 6;
     const char *wav = NULL, *blob_out = NULL;
     static char saves[1024];
@@ -374,6 +376,12 @@ static int vm_run(int argc, char **argv)
     for (int i = 4; i + 1 < argc + 1; i++) {
         const char *o = argv[i];
         if (!strcmp(o, "--follow")) { follow = 1; continue; }
+        if (!strcmp(o, "--set") && i + 1 < argc) {      /* VAR=VALUE (hex names, e.g. 0xC000001E=2), before the start */
+            char *e = strchr(argv[++i], '=');
+            if (!e || nset == 32) { fprintf(stderr, "--set VAR=VALUE\n"); return 2; }
+            sets[nset][0] = strtoull(argv[i], NULL, 0); sets[nset][1] = strtoull(e + 1, NULL, 0); nset++;
+            continue;
+        }
         if (i + 1 >= argc) { fprintf(stderr, "%s: needs a value\n", o); return 2; }
         const char *v = argv[++i];
         if (!strcmp(o, "--scroll")) scroll = atoi(v);
@@ -426,17 +434,21 @@ static int vm_run(int argc, char **argv)
     }
     cb_vm *vm = cb_vm_new(open_game_file, &d, fps);
     if (saves[0]) cb_vm_set_slots(vm, tool_slot_read, tool_slot_write, saves);
+    for (int k = 0; k < nset; k++) cb_vm_set_var(vm, (u32)sets[k][0], (long long)sets[k][1]);
     int r;
     if (follow) {
-        /* as the player: gotos go through their transitions to the next scene (input is not used) */
+        /* as the player: gotos go through their transitions to the next scene; the input is sent at its time
+           (from the start), between frames, as the player does */
         cb_vm_set_follow(vm, 1);
         r = cb_vm_start(vm, argv[3], scroll);
         cb_vm_view v;
         cb_vm_view_info(vm, &v);
-        double end = v.t + ms, shell_t = -1;
+        double t0 = v.t, end = v.t + ms, shell_t = -1;
+        int ni = 0;
         while (r == CB_VM_OK || (r == CB_VM_STOP && cb_vm_stop_info(vm)->kind == CB_STOP_SHELL)) {
             cb_vm_view_info(vm, &v);
             if (v.t >= end) break;
+            if (r == CB_VM_OK && ni < nin && v.t >= t0 + in[ni].ms) { r = cb_vm_send(vm, &in[ni++]); continue; }
             if (r == CB_VM_STOP) {                  /* a shell request asked again at once (ms210's game): stop */
                 if (v.t == shell_t) break;
                 shell_t = v.t;
