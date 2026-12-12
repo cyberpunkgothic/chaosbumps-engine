@@ -113,3 +113,14 @@ flags), and Ghidra decompiles `d_*.c`.
   - `cbtool run ... --set VAR=VALUE`, and `CB_ANIM_DEBUG=1` to log animation changes.
   - The torch is lit by `#52439C80`-`87`, which sets `$80000000` and `$8000011D`. The start-up resets
     both.
+- **More findings, same day:**
+  - The mummy's frames: 0-15 are the arms-up recoil from the torch (the flailing), 16-31 are on fire
+    (`ring`), 32-41 are walking and attacking, and frame 32 is the standing pose.
+  - You drive it back by clicking with the lit torch. That is BACKGROUND `#12A0D7D7`: the torch box
+    against the mummy, then `#554D4DA6`. It starts `#5DD6E1E6` (dx -3), or `#56E1E70F` at the pillar.
+    Those end by posting the hit check.
+  - Our type-2 tick matches gb.exe 0x41AFF0 / 0x41AEF0 step for step: the post is on the entry's last
+    tick, and the next sequence follows on the next tick.
+  - Test recipe so far:
+    `CB_ANIM_DEBUG=1 cbtool run GSF vk700.gsf --scroll 2536 --follow --set 0x80000119=1 --event 0x52439C80@1000 --click 300,300@2000 ...`
+    drives it back from x -435, 48 px per drive.
