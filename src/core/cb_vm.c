@@ -287,6 +287,7 @@ struct cb_vm {
     u32 tank_keys;              /* held keys for it (CB_TANK_*; cb_vm_set_keys) */
     vmap bits, ints;
     u32 rand_s;
+    cb_obj *recoil_hold;        /* our fix: the mummy recoils on through the collapse (collapse_recoil) */
     cb_file *files;
     cb_scene *scene, *purse, *view;
     int purse_tried;
@@ -690,7 +691,9 @@ static void tick(cb_vm *vm, cb_obj *o)
             o->count = 0;
             o->cur = (s64)o->cur + 1 < (s64)o->nframes ? o->cur + 1 : 0;
         } else {
-            start_seq(o, (s16)o->seq_a[o->seq][2]);
+            s16 next = (s16)o->seq_a[o->seq][2];
+            if (o == vm->recoil_hold && (next == 11 || next == 0)) next = 37;   /* our fix (collapse_recoil) */
+            start_seq(o, next);
             o->count++;
             static int dbg = -1;                    /* CB_ANIM_DEBUG=2: every sequence step too (tests) */
             if (dbg < 0) { const char *e = getenv("CB_ANIM_DEBUG"); dbg = e && atoi(e) >= 2; }
@@ -1530,6 +1533,26 @@ static int overlay_op(cb_vm *vm, cb_obj *o, u32 op, val *a, int n, u32 *to)
 
 /* --- events ----------------------------------------------------------------------------------------------------------- */
 
+/* Our fix, not the original's (asked for by the user, 12 December 2026).  vk700: the ceiling's collapse
+ * (#059BA3C2, posted by the pillar two ticks after the third hit) pans away from the mummy.  In gb.exe the mummy
+ * then recoils from the torch (frames 0-15) only if a torch click lands in those ~130 ms; otherwise the push that
+ * scored the hit has gone on to the attack (a11).  The recoil is what fits, so it always plays: the mummy
+ * #554D4DA6, unless already being pushed (a21-a52), starts its in-place push #56E1E70F, and while the collapse
+ * runs (its pan) the push's end goes round to its start (a52 -> a37) instead of on to the attack (a11). */
+#define COLLAPSE_EVENT 0x059BA3C2u
+#define MUMMY_OBJ 0x554D4DA6u
+#define MUMMY_RECOIL 0x56E1E70Fu
+static void collapse_recoil(cb_vm *vm, u32 h)
+{
+    if (h != COLLAPSE_EVENT) return;
+    cb_obj *m = find(vm->scene, MUMMY_OBJ);
+    if (!m || m->type != CB_T_ANIM) return;
+    vm->recoil_hold = m;
+    if (m->seq >= 21 && m->seq <= 52) return;
+    anim_named(m, MUMMY_RECOIL);
+    say(vm, "anim %s -> %s at the collapse (our fix)", nm(MUMMY_OBJ), nm(MUMMY_RECOIL));
+}
+
 static int raise_event(cb_vm *vm, u32 h)
 {
     int done = 0;
@@ -1542,8 +1565,10 @@ static int raise_event(cb_vm *vm, u32 h)
     }
     cb_scene *sc = vm->scene;
     if (!sc->has_script || !entry(&sc->script, h, &off)) return done;
+    collapse_recoil(vm, h);
     cb_script s = sc->script;
     run(vm, &s, off, NULL);
+    vm->recoil_hold = NULL;
     return 1;
 }
 
@@ -1690,6 +1715,7 @@ static void leave_scene(cb_vm *vm)
 {
     cb_scene *sc = vm->scene;
     if (!sc) return;
+    vm->recoil_hold = NULL;
     for (int i = 0; i < sc->objs.n;) {
         cb_obj *o = sc->objs.v[i];
         if ((o->flags & 0x2000) && o != vm->held && o != vm->pointer_obj) { l_remove_at(&sc->objs, i); l_push(&vm->carried, o); }

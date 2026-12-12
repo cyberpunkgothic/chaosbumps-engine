@@ -147,5 +147,12 @@ flags), and Ghidra decompiles `d_*.c`.
     34300 ms). With no click the mummy steps a11 -> a20 through the pan. With `--click 300,300@34340` it
     plays a38-a52, frames 1-15, through the pan. Logs: `.tmp/mummy/d6.log`, `d7.log`.
   - `cbtool --seed N` (new) sets the script's random numbers (default 1). Inputs must be given in time order.
-  - Kept as the original. A forgiving option (keep a click made during the push and use it when the push
-    ends) would change the fight's rules, so it waits for the user's decision.
+  - **Our fix (user's decision, same day): the mummy always recoils at the collapse.** When `#059BA3C2`
+    runs in a scene with the mummy `#554D4DA6`, the mummy starts `#56E1E70F` (in-place push, frames 0-15),
+    unless it is already in a push (a21-a52). While that handler runs (its 2-6 s pan), a push's end goes
+    round to a37 instead of on to the attack (a11) or the walk (a0), so it recoils for the whole pan.
+    Then the handler hides it. C: `collapse_recoil` + `recoil_hold` (cleared after the handler and on
+    leaving the scene). Python: `VM.collapse_recoil` + `recoil_hold`. The log says "(our fix)".
+    - Checked: the scripted fight with no click recoils a37-a52 twice through the pan (`.tmp/mummy/d9.log`).
+      A forced collapse (`--set 0x80000119=1 --event 0x059BA3C2@500`) recoils in both VMs. The parity
+      sweep is 258/258.

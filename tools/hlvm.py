@@ -540,8 +540,30 @@ class VM:
             return done
         if self.trace and h:
             self.say('event', EVENT_NAMES.get(h, gsf.name(h)))
-        self.run(s, s.entries[h])
+        self.collapse_recoil(h)
+        try:
+            self.run(s, s.entries[h])
+        finally:
+            self.recoil_hold = None
         return True
+
+    def collapse_recoil(self, h):
+        """Our fix, not the original's (asked for by the user, 12 December 2026; as cb_vm.c).  vk700: at the
+        ceiling's collapse (#059BA3C2) the mummy #554D4DA6 always recoils from the torch.  In gb.exe that needs
+        a torch click in the ~130 ms between the third hit and the collapse; otherwise it is attacking.  Unless
+        already being pushed (a21-a52) it starts its in-place push #56E1E70F, and while the collapse runs (its
+        pan) a push's end goes round to a37 instead of on to the attack or the walk (tick)."""
+        if h != 0x059BA3C2:
+            return
+        m = self.scene.find(0x554D4DA6)
+        if not m or m['type'] != 2:
+            return
+        self.recoil_hold = m
+        if 21 <= m['seq'] <= 52:
+            return
+        self.anim_named(m, 0x56E1E70F)
+        if self.trace:
+            self.say('anim #554D4DA6 -> #56E1E70F at the collapse (our fix)')
 
     # --- clicks at a position (gb.exe 0x410CF9 with the hit tests below) -------------------------------------
     def hit(self, o, x, y, scrolled=True):
@@ -1790,6 +1812,8 @@ def tick(vm, o):
             o['cur'] = o['cur'] + 1 if o['cur'] + 1 < len(o['frames']) else 0
         else:
             nxt = struct.unpack('<h', struct.pack('<H', o['a'][o['seq']][2]))[0]
+            if o is getattr(vm, 'recoil_hold', None) and nxt in (11, 0):
+                nxt = 37                            # our fix: the recoil again (collapse_recoil)
             start_seq(o, nxt)
             o['count'] += 1
     if o['a']:
