@@ -277,17 +277,59 @@ static void to_game(LONG *x, LONG *y)
     *y = gy < 0 ? 0 : gy >= CI_H ? CI_H - 1 : gy;
 }
 
+/* Mouse lock (ours, user's request 2026-12-12): the map scrolls when the pointer is at an edge, and in a window
+ * it was easy to overshoot onto the desktop.  While the window is active the real pointer is kept inside the
+ * picture.  It starts once the pointer is in the window (so a click on the title bar can still drag it), is
+ * lifted while the window is moved or sized and when it loses focus; F10 switches it, kept in settings.ini.
+ * Scripted test runs never lock. */
+int g_scripted;
+static int g_lock = -1, g_clipped, g_moving;
+
+static void unclip(void)
+{
+    if (g_clipped) { ClipCursor(NULL); g_clipped = 0; }
+}
+
+static void lock_pointer(HWND w)
+{
+    if (g_lock < 0) g_lock = ci_setting_get("mouselock", 1) != 0;
+    if (!g_lock || g_scripted || g_moving || GetForegroundWindow() != w) { unclip(); return; }
+    layout(w);
+    POINT a = {g_ox, g_oy}, b = {g_ox + g_sw, g_oy + g_sh};
+    ClientToScreen(w, &a);
+    ClientToScreen(w, &b);
+    RECT r = {a.x, a.y, b.x, b.y};
+    if (r.right > r.left && r.bottom > r.top) { ClipCursor(&r); g_clipped = 1; }
+}
+
 static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK) {
+        if (!g_clipped && m == WM_MOUSEMOVE) lock_pointer(w);
         LONG x = (short)LOWORD(lp), y = (short)HIWORD(lp);
         to_game(&x, &y);
         lp = MAKELPARAM(x, y);
     } else if (m == WM_KEYDOWN && wp == VK_F9) {     /* ours: the cinematics' line doubling on / off */
         if (!(lp & 0x40000000)) ci_video_toggle_lines();
         return 0;
-    } else if (m == WM_SIZE) {
-        InterlockedExchange(&g_dirty, 1);
+    } else if (m == WM_SYSKEYDOWN && wp == VK_F10) { /* ours: mouse lock on / off (F10 is a "system" key) */
+        if (!(lp & 0x40000000)) {
+            if (g_lock < 0) g_lock = ci_setting_get("mouselock", 1) != 0;
+            g_lock = !g_lock;
+            ci_setting_set("mouselock", g_lock);
+            lg("F10: mouse lock %s", g_lock ? "on" : "off");
+            if (g_lock) lock_pointer(w); else unclip();
+        }
+        return 0;
+    } else if (m == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) {
+        unclip();
+    } else if (m == WM_ENTERSIZEMOVE) {
+        g_moving = 1; unclip();
+    } else if (m == WM_EXITSIZEMOVE) {
+        g_moving = 0;                                /* locks again when the pointer next moves in the window */
+    } else if (m == WM_SIZE || m == WM_MOVE) {
+        if (m == WM_SIZE) InterlockedExchange(&g_dirty, 1);
+        if (g_clipped) lock_pointer(w);
     } else if (m == WM_ERASEBKGND) {
         return 1;
     }
@@ -355,6 +397,7 @@ void ci_input_at(DWORD ms, int key, int x, int y)
     int i = g_nin;                              /* kept in time order (all are given before the game starts) */
     for (; i > 0 && g_in[i - 1].ms > ms; i--) g_in[i] = g_in[i - 1];
     g_in[i].ms = ms; g_in[i].key = key; g_in[i].x = x; g_in[i].y = y;
+    g_scripted = 1;
     if (g_nin++ == 0) CloseHandle(CreateThread(NULL, 0, input_thread, NULL, 0, NULL));
 }
 

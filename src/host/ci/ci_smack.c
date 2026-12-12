@@ -57,28 +57,16 @@ typedef struct smk {
 
 static volatile LONG g_orig_lines;               /* 1 = every other line left as the buffer had it (black) */
 
-static void settings_path(char *out, size_t n) { ci_settings_file("settings.ini", out, n); }
-
 void ci_video_settings_load(void)
 {
-    char p[MAX_PATH + 64], line[128];
-    settings_path(p, sizeof p);
-    FILE *f = p[0] ? fopen(p, "r") : NULL;
-    if (f) {
-        while (fgets(line, sizeof line, f))
-            if (!_strnicmp(line, "interlaced=", 11)) g_orig_lines = atoi(line + 11) != 0;
-        fclose(f);
-    }
-    lg("settings: cinematics %s (F9 switches; %s)", g_orig_lines ? "interlaced as the original" : "line-doubled", p);
+    g_orig_lines = ci_setting_get("interlaced", 0) != 0;
+    lg("settings: cinematics %s (F9 switches)", g_orig_lines ? "interlaced as the original" : "line-doubled");
 }
 
 void ci_video_toggle_lines(void)
 {
     g_orig_lines = !g_orig_lines;
-    char p[MAX_PATH + 64];
-    settings_path(p, sizeof p);
-    FILE *f = p[0] ? fopen(p, "w") : NULL;
-    if (f) { fprintf(f, "interlaced=%d\n", (int)g_orig_lines); fclose(f); }
+    ci_setting_set("interlaced", (int)g_orig_lines);
     lg("F9: cinematics now %s", g_orig_lines ? "interlaced as the original" : "line-doubled");
 }
 

@@ -302,6 +302,41 @@ void ci_settings_file(const char *name, char *out, size_t n)
     _snprintf(out, n, "%s\\ChaosBumps\\ChaosIsland\\%s", app, name);
 }
 
+/* settings.ini: NAME=NUMBER lines, ours (interlaced, mouselock); a set rewrites the file keeping the others */
+int ci_setting_get(const char *name, int def)
+{
+    char p[MAX_PATH + 64], line[256];
+    size_t n = strlen(name);
+    ci_settings_file("settings.ini", p, sizeof p);
+    FILE *f = p[0] ? fopen(p, "r") : NULL;
+    if (!f) return def;
+    while (fgets(line, sizeof line, f))
+        if (!_strnicmp(line, name, n) && line[n] == '=') def = atoi(line + n + 1);
+    fclose(f);
+    return def;
+}
+
+void ci_setting_set(const char *name, int value)
+{
+    char p[MAX_PATH + 64], line[256], keep[4096] = "";
+    size_t n = strlen(name), k = 0;
+    ci_settings_file("settings.ini", p, sizeof p);
+    if (!p[0]) return;
+    FILE *f = fopen(p, "r");
+    if (f) {
+        while (fgets(line, sizeof line, f)) {
+            size_t l = strlen(line);
+            if ((!_strnicmp(line, name, n) && line[n] == '=') || k + l >= sizeof keep) continue;
+            memcpy(keep + k, line, l + 1); k += l;
+        }
+        fclose(f);
+    }
+    f = fopen(p, "w");
+    if (!f) { lg("settings: can't write %s", p); return; }
+    fprintf(f, "%s%s=%d\n", keep, name, value);
+    fclose(f);
+}
+
 /* The values the game writes (options, volumes, the next tip, ...) are kept in registry.reg in the settings
  * folder, in REGEDIT4 form under the key the original used, so an export from an original install reads too.
  * Saved after every write; the host's own values (paths, PID) are never saved or loaded. */
@@ -647,6 +682,7 @@ int main(int argc, char **argv)
     if (map_game()) return 1;
     if (frame_ms) set_frame_ms(frame_ms);
     patch_game();
+    if (record || run_for) g_scripted = 1;      /* test runs: no mouse lock */
     if (record) ci_record(record);
     if (run_for) CloseHandle(CreateThread(NULL, 0, quit_thread, (void *)(UINT_PTR)run_for, 0, NULL));
     ci_video_settings_load();

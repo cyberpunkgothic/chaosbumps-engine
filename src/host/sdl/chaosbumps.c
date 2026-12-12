@@ -405,32 +405,70 @@ static void render(app *a)
     SDL_SetWindowTitle(a->win, t);
 }
 
-/* --- settings: settings.ini beside the saves (the user's folder, or --saves), so far only fullscreen=0/1 */
+/* --- settings: settings.ini beside the saves (the user's folder, or --saves): fullscreen=0/1, mouselock=0/1 */
 
 static char save_dir[1024];
+static int set_fullscreen, set_mouselock = 1;              /* the defaults */
 
-static int setting_fullscreen(void)
+static void settings_load(void)
 {
-    char path[1100];
+    char path[1100], line[128];
     snprintf(path, sizeof path, "%ssettings.ini", save_dir);
     FILE *f = fopen(path, "r");
-    int on = 0;
-    if (!f) return 0;
-    char line[128];
-    while (fgets(line, sizeof line, f))
-        if (!SDL_strncasecmp(line, "fullscreen=", 11)) on = atoi(line + 11) != 0;
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        if (!SDL_strncasecmp(line, "fullscreen=", 11)) set_fullscreen = atoi(line + 11) != 0;
+        if (!SDL_strncasecmp(line, "mouselock=", 10)) set_mouselock = atoi(line + 10) != 0;
+    }
     fclose(f);
-    return on;
 }
 
-static void toggle_fullscreen(app *a)                       /* F11, Alt+Enter: switched and remembered */
+static void settings_save(void)
 {
-    int on = !(SDL_GetWindowFlags(a->win) & SDL_WINDOW_FULLSCREEN);
-    SDL_SetWindowFullscreen(a->win, on);
     char path[1100];
     snprintf(path, sizeof path, "%ssettings.ini", save_dir);
     FILE *f = fopen(path, "w");
-    if (f) { fprintf(f, "fullscreen=%d\n", on); fclose(f); }
+    if (f) { fprintf(f, "fullscreen=%d\nmouselock=%d\n", set_fullscreen, set_mouselock); fclose(f); }
+}
+
+/* Mouse lock (ours, user's request 2026-12-12): while the window has focus the pointer is kept inside the
+ * picture, so it can sit right on the edge, where the pan is fastest, instead of leaving the window and
+ * stopping the pan.  Windows lifts it when the window loses focus (Alt+Tab); F10 switches it, remembered. */
+static void mouse_lock_update(app *a)
+{
+    if (!set_mouselock || !(SDL_GetWindowFlags(a->win) & SDL_WINDOW_INPUT_FOCUS)) {
+        SDL_SetWindowMouseRect(a->win, NULL);
+        return;
+    }
+    float x0, y0, x1, y1;
+    SDL_RenderCoordinatesToWindow(a->ren, 0, 0, &x0, &y0);
+    SDL_RenderCoordinatesToWindow(a->ren, W, H, &x1, &y1);
+    SDL_Rect r = {(int)SDL_ceilf(x0), (int)SDL_ceilf(y0), 0, 0};
+    r.w = (int)x1 - r.x; r.h = (int)y1 - r.y;
+    if (r.w > 0 && r.h > 0) SDL_SetWindowMouseRect(a->win, &r);
+}
+
+/* the window events and keys both loops share: F11 / Alt+Enter full screen, F10 mouse lock */
+static int window_event(app *a, const SDL_Event *ev)
+{
+    if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
+        SDL_Keycode k = ev->key.key;
+        if (k == SDLK_F11 || (k == SDLK_RETURN && (ev->key.mod & SDL_KMOD_ALT))) {
+            set_fullscreen = !(SDL_GetWindowFlags(a->win) & SDL_WINDOW_FULLSCREEN);
+            SDL_SetWindowFullscreen(a->win, set_fullscreen);
+            settings_save();
+            return 1;
+        }
+        if (k == SDLK_F10) {
+            set_mouselock = !set_mouselock;
+            settings_save();
+            mouse_lock_update(a);
+            return 1;
+        }
+        return 0;
+    }
+    if (ev->type >= SDL_EVENT_WINDOW_FIRST && ev->type <= SDL_EVENT_WINDOW_LAST) mouse_lock_update(a);
+    return 0;
 }
 
 static void present(app *a)
@@ -496,6 +534,7 @@ static void events(app *a)
             to_screen(a, ev.button.x, ev.button.y, &x, &y);
             queue_input(a, ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? CB_IN_DOWN : CB_IN_UP, x, y);
         } else if (ev.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) queue_input(a, CB_IN_LEAVE, 0, 0);
+        else if (window_event(a, &ev)) continue;
         else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
             SDL_Keycode k = ev.key.key;
             int vk = to_vk(k);
@@ -503,8 +542,6 @@ static void events(app *a)
             else if (k == SDLK_PAGEDOWN || k == SDLK_PAGEUP) {
                 a->cur = (a->cur + (k == SDLK_PAGEDOWN ? 1 : a->nscenes - 1)) % a->nscenes;
                 a->want_scene = a->cur; a->want_scroll = 0;
-            } else if (k == SDLK_F11 || (k == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
-                toggle_fullscreen(a);
             } else if (vk) queue_input(a, CB_IN_KEY, vk, 0);        /* the game's keys (0x410EE0) */
         }
     }
@@ -720,7 +757,7 @@ static int run_maze(app *a)
         int nnone = 0;
         for (int f = 0; f < frames && !a->quit; f++) {
             SDL_Event ev;
-            while (SDL_PollEvent(&ev)) if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
+            while (SDL_PollEvent(&ev)) { if (ev.type == SDL_EVENT_QUIT) a->quit = 1; else window_event(a, &ev); }
             present(a);
             maze_audio(a, none, &nnone, RATE / 15, &scene_i);
             next += SDL_NS_PER_SECOND / 15;
@@ -737,9 +774,7 @@ static int run_maze(app *a)
         size_t nt = 0;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
-            else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
-                     (ev.key.key == SDLK_F11 || (ev.key.key == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT))))
-                toggle_fullscreen(a);
+            else if (window_event(a, &ev)) continue;
             else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && nt + 1 < sizeof in.typed &&
                      ((ev.key.key >= SDLK_A && ev.key.key <= SDLK_Z) || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9)))
                 in.typed[nt++] = (char)ev.key.key;          /* the "fizbin" cheat (SDL letter keycodes are lower case) */
@@ -809,7 +844,7 @@ static int run_maze(app *a)
         frames += fade;
         for (int f = 0; f < frames && !a->quit; f++) {
             SDL_Event ev;
-            while (SDL_PollEvent(&ev)) if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
+            while (SDL_PollEvent(&ev)) { if (ev.type == SDL_EVENT_QUIT) a->quit = 1; else window_event(a, &ev); }
             int left_f = frames - f;
             float g = left_f >= fade ? 1.0f : (float)(left_f - 1) / fade;
             for (int i = 0; i < W * H; i++) {
@@ -943,8 +978,12 @@ int main(int argc, char **argv)
         char *pref = SDL_GetPrefPath("ChaosBumps", "HorrorLand");
         if (pref) { snprintf(save_dir, sizeof save_dir, "%s", pref); SDL_free(pref); }
     }
-    if (want_full < 0) want_full = setting_fullscreen();    /* as it was left last time */
+    settings_load();
+    if (want_full < 0) want_full = set_fullscreen;    /* as it was left last time */
     if (want_full) SDL_SetWindowFullscreen(a.win, true);
+    if (a.npans || a.nclicks || a.maze_keys || a.dump_dir || a.raw)
+        set_mouselock = 0;                          /* scripted test runs never hold the user's mouse (not saved) */
+    mouse_lock_update(&a);
     cb_vm_set_slots(a.vm, slot_read, slot_write, NULL);
     for (int s = 0; s < a.nscenes; s++)
         if (!SDL_strcasecmp(a.scenes[s], first)) a.cur = s;
