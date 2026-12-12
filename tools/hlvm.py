@@ -550,20 +550,34 @@ class VM:
     def collapse_recoil(self, h):
         """Our fix, not the original's (asked for by the user, 12 December 2026; as cb_vm.c).  vk700: at the
         ceiling's collapse (#059BA3C2) the mummy #554D4DA6 always recoils from the torch.  In gb.exe that needs
-        a torch click in the ~130 ms between the third hit and the collapse; otherwise it is attacking.  Unless
-        already being pushed (a21-a52) it starts its in-place push #56E1E70F, and while the collapse runs (its
-        pan) a push's end goes round to a37 instead of on to the attack or the walk (tick)."""
+        a torch click in the ~130 ms between the third hit and the collapse; otherwise it is attacking.  It goes
+        into its in-place push #56E1E70F (a37-a52, frames 0-15), from the frame it is on if already being
+        pushed, else from 0; while the collapse runs its ticks stop and the pan sets its frame by how far the
+        pan has got (recoil_step), so the recoil plays once and ends with the pan."""
         if h != 0x059BA3C2:
             return
         m = self.scene.find(0x554D4DA6)
         if not m or m['type'] != 2:
             return
         self.recoil_hold = m
-        if 21 <= m['seq'] <= 52:
-            return
+        q = m['seq']
+        f = q - 21 if 21 <= q <= 36 else q - 37 if 37 <= q <= 52 else 0
         self.anim_named(m, 0x56E1E70F)
+        start_seq(m, 37 + f)
+        self.recoil_from = f
         if self.trace:
-            self.say('anim #554D4DA6 -> #56E1E70F at the collapse (our fix)')
+            self.say('anim #554D4DA6 -> #56E1E70F frame %d at the collapse, slowed to the pan (our fix)' % f)
+
+    def recoil_step(self, left, total):
+        """The pan's part of collapse_recoil: frame from + (15 - from) x the share of the way done."""
+        m = getattr(self, 'recoil_hold', None)
+        if m is None or total <= 0:
+            return
+        if left > total:                        # past the target round the wrap
+            left = 0
+        f = min(15, self.recoil_from + int((15 - self.recoil_from) * (total - left) / total + 0.5))
+        if m['seq'] != 37 + f:
+            start_seq(m, 37 + f)
 
     # --- clicks at a position (gb.exe 0x410CF9 with the hit tests below) -------------------------------------
     def hit(self, o, x, y, scrolled=True):
@@ -1754,12 +1768,19 @@ class VM:
         half = int(R / 2)
         step = -8 if cur > target and cur - target < half else -8 if target - cur > half else 8 if cur != target else 0
         steps = 0
+
+        def left():                             # the way still to go, in the pan's direction (collapse_recoil)
+            if not sc.wrap:
+                return abs(target - sc.scroll)
+            return (sc.scroll - target) % R if step < 0 else (target - sc.scroll) % R
+        total = left() if step else 0
         while step and abs(sc.scroll - target) >= 8 and steps < int(R / 8):
             steps += 1
             if self.pointer is not None:         # SetCursorPos(320, 0): the edge scroll can't fight the pan
                 self.pointer = (320, 0)
             self.edge_scroll()
             sc.scroll_by(step)
+            self.recoil_step(left(), total)
             self.t += self.frame_ms                # one drawn frame per step (no timer in the original)
             if self.on_frame:
                 self.on_frame(self)
@@ -1805,6 +1826,8 @@ def tick(vm, o):
         return
     if o['type'] != 2 or not o['frames']:
         return
+    if o is getattr(vm, 'recoil_hold', None):   # our fix: the collapse's pan sets its frame (collapse_recoil)
+        return
     o['count'] += 1
     if o['ticks'] <= o['count']:
         if not o['a']:
@@ -1812,8 +1835,6 @@ def tick(vm, o):
             o['cur'] = o['cur'] + 1 if o['cur'] + 1 < len(o['frames']) else 0
         else:
             nxt = struct.unpack('<h', struct.pack('<H', o['a'][o['seq']][2]))[0]
-            if o is getattr(vm, 'recoil_hold', None) and nxt in (11, 0):
-                nxt = 37                            # our fix: the recoil again (collapse_recoil)
             start_seq(o, nxt)
             o['count'] += 1
     if o['a']:

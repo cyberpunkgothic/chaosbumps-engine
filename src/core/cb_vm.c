@@ -287,7 +287,8 @@ struct cb_vm {
     u32 tank_keys;              /* held keys for it (CB_TANK_*; cb_vm_set_keys) */
     vmap bits, ints;
     u32 rand_s;
-    cb_obj *recoil_hold;        /* our fix: the mummy recoils on through the collapse (collapse_recoil) */
+    cb_obj *recoil_hold;        /* our fix: the mummy recoils through the collapse's pan (collapse_recoil) */
+    int recoil_from;            /* its first frame then */
     cb_file *files;
     cb_scene *scene, *purse, *view;
     int purse_tried;
@@ -685,15 +686,14 @@ static void tick(cb_vm *vm, cb_obj *o)
         return;
     }
     if (o->type != CB_T_ANIM || !o->nframes) return;
+    if (o == vm->recoil_hold) return;           /* our fix: the collapse's pan sets its frame (collapse_recoil) */
     o->count++;
     if (o->ticks <= o->count) {
         if (!o->na) {
             o->count = 0;
             o->cur = (s64)o->cur + 1 < (s64)o->nframes ? o->cur + 1 : 0;
         } else {
-            s16 next = (s16)o->seq_a[o->seq][2];
-            if (o == vm->recoil_hold && (next == 11 || next == 0)) next = 37;   /* our fix (collapse_recoil) */
-            start_seq(o, next);
+            start_seq(o, (s16)o->seq_a[o->seq][2]);
             o->count++;
             static int dbg = -1;                    /* CB_ANIM_DEBUG=2: every sequence step too (tests) */
             if (dbg < 0) { const char *e = getenv("CB_ANIM_DEBUG"); dbg = e && atoi(e) >= 2; }
@@ -1537,8 +1537,10 @@ static int overlay_op(cb_vm *vm, cb_obj *o, u32 op, val *a, int n, u32 *to)
  * (#059BA3C2, posted by the pillar two ticks after the third hit) pans away from the mummy.  In gb.exe the mummy
  * then recoils from the torch (frames 0-15) only if a torch click lands in those ~130 ms; otherwise the push that
  * scored the hit has gone on to the attack (a11).  The recoil is what fits, so it always plays: the mummy
- * #554D4DA6, unless already being pushed (a21-a52), starts its in-place push #56E1E70F, and while the collapse
- * runs (its pan) the push's end goes round to its start (a52 -> a37) instead of on to the attack (a11). */
+ * #554D4DA6 goes into its in-place push #56E1E70F (a37-a52, frames 0-15, no move), from the frame it is on if
+ * already being pushed (a21-a52), else from frame 0.  While the collapse runs, its ticks stop and the pan sets its
+ * frame by how far the pan has got, so the recoil plays once and ends with the pan (the user's choice: in the
+ * original the collapse's slowness stretched it so).  Then the handler hides it. */
 #define COLLAPSE_EVENT 0x059BA3C2u
 #define MUMMY_OBJ 0x554D4DA6u
 #define MUMMY_RECOIL 0x56E1E70Fu
@@ -1548,9 +1550,25 @@ static void collapse_recoil(cb_vm *vm, u32 h)
     cb_obj *m = find(vm->scene, MUMMY_OBJ);
     if (!m || m->type != CB_T_ANIM) return;
     vm->recoil_hold = m;
-    if (m->seq >= 21 && m->seq <= 52) return;
+    int f = m->seq >= 21 && m->seq <= 36 ? m->seq - 21 : m->seq >= 37 && m->seq <= 52 ? m->seq - 37 : 0;
     anim_named(m, MUMMY_RECOIL);
-    say(vm, "anim %s -> %s at the collapse (our fix)", nm(MUMMY_OBJ), nm(MUMMY_RECOIL));
+    start_seq(m, 37 + f);
+    vm->recoil_from = f;
+    say(vm, "anim %s -> %s frame %d at the collapse, slowed to the pan (our fix)", nm(MUMMY_OBJ), nm(MUMMY_RECOIL), f);
+}
+
+/* the pan's part of collapse_recoil: frame from + (15 - from) x the share of the way done */
+static void recoil_step(cb_vm *vm, int left, int total)
+{
+    cb_obj *m = vm->recoil_hold;
+    if (!m || total <= 0) return;
+    if (left > total) left = 0;                 /* past the target round the wrap */
+    int f = vm->recoil_from + (int)((15 - vm->recoil_from) * (double)(total - left) / total + 0.5);
+    if (f > 15) f = 15;
+    if (m->seq == 37 + f) return;
+    start_seq(m, 37 + f);
+    const char *e = getenv("CB_ANIM_DEBUG");        /* 2: as tick's sequence steps (tests) */
+    if (e && atoi(e) >= 2) say(vm, "step #%08X sequence %d frame %d (pan)", m->name, m->seq, m->cur);
 }
 
 static int raise_event(cb_vm *vm, u32 h)
@@ -2145,6 +2163,10 @@ static void pan(cb_vm *vm, val tv)
     if (target < 8 && sc->wrap) target = R;
     int half = R / 2, step = cur > target && cur - target < half ? -8 : target - cur > half ? -8 : cur != target ? 8 : 0;
     int steps = 0;
+    /* the way still to go, in the pan's direction (for collapse_recoil) */
+    #define PAN_LEFT() (!sc->wrap ? abs(target - sc->scroll) \
+                        : step < 0 ? ((sc->scroll - target) % R + R) % R : ((target - sc->scroll) % R + R) % R)
+    int total = step ? PAN_LEFT() : 0;
     while (step && abs(sc->scroll - target) >= 8 && steps < R / 8) {
         steps++;
         /* each step parks the mouse at (320, 0) first (SetCursorPos), so the edge scroll can't fight the pan */
@@ -2152,9 +2174,11 @@ static void pan(cb_vm *vm, val tv)
         vm->warp = 1; vm->warp_x = SCREEN_W / 2; vm->warp_y = 0;
         edge_scroll(vm);
         scroll_by(sc, step);
+        recoil_step(vm, PAN_LEFT(), total);
         vm->t += vm->frame_ms;
         frame_hook(vm);
     }
+    #undef PAN_LEFT
     say(vm, "pan to %d (%d steps)", target, steps);
 }
 

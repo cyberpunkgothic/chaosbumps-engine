@@ -153,6 +153,13 @@ flags), and Ghidra decompiles `d_*.c`.
     round to a37 instead of on to the attack (a11) or the walk (a0), so it recoils for the whole pan.
     Then the handler hides it. C: `collapse_recoil` + `recoil_hold` (cleared after the handler and on
     leaving the scene). Python: `VM.collapse_recoil` + `recoil_hold`. The log says "(our fix)".
+  - **Slowed to the pan (user, same day).** Looping the recoil made a "little dance" on long pans (from the
+    far right, 175 steps, 5.8 s). The user thinks the original's collapse lagged the game enough to stretch
+    the recoil over the pan. Now, while the collapse runs, the mummy's ticks stop and the pan sets its frame
+    by the share of the way done (`recoil_step`, both VMs): frames 0-15 (or from the frame it was on, if it
+    was already being pushed) play once and reach 15 as the pan ends. That is 0.4 s a frame on the longest
+    pan and 0.13 s on a 62-step one. `CB_ANIM_DEBUG=2` logs these as "step ... (pan)".
+    - The first version looped a52 -> a37 instead; the earlier check below was of that version.
     - Checked: the scripted fight with no click recoils a37-a52 twice through the pan (`.tmp/mummy/d9.log`).
       A forced collapse (`--set 0x80000119=1 --event 0x059BA3C2@500`) recoils in both VMs. The parity
       sweep is 258/258.
