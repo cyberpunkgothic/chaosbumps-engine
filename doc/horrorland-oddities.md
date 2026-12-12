@@ -86,3 +86,30 @@ flags), and Ghidra decompiles `d_*.c`.
   - The readme calls the option "High Performance video mode"; the dialog says "High Performance Mode".
 - **Mixed-case file names** in the archives (`Vv300.gsf`, `WV810.GSF`, `Vv1_2.gvd`). These are harmless
   because lookups ignore case.
+
+## Open: the mummy's flailing at the collapse (user report, 12 December 2026)
+
+- **The report:** in the original, the mummy flails while the room shakes as the ceiling comes down.
+  In ours it stays in its standing pose.
+- **How vk700 runs the end of the fight** (sequence tables from `gsf.walk`):
+  - The mummy's driven-back sequences post `#119CF4C8` at their end. These are `#5DD6E1E6`
+    (a21-a36, dx -3) and `#56E1E70F` (a37-a52, at the pillar).
+  - That handler is the hit count: x 1600-1700 counts as a hit.
+  - On the third hit the pillar `#1AD74746` plays `#6DC5DEDA` (its a3). Its a4 posts `#059BA3C2`,
+    two ticks later.
+  - `#059BA3C2` does, in order: fade 5 (shake, 14 ticks), the rumble sound, a pan to 936, the rubble,
+    and *hide the mummy*.
+  - Its a6 posts `#5ECCDEDE`.
+- **What gb.exe does:**
+  - Its pan (0x411B50) does no animation or fade ticks. Each step runs only the edge scroll, the scroll,
+    0x4048E0 (vfunc +0x24 = 0x4014F0, the wrap fix), the bands, the draw and the flip. The ticks are in
+    0x404920.
+  - So in gb.exe the mummy is frozen during the pan and hidden before the shake runs.
+  - The mummy's other sequence, `ring` (a53-a68, frames 16-31), is started only by `#119CF4C8`'s tail,
+    1 time in 7.
+- **The open question:** these readings don't explain the flailing yet. It needs a look at the original
+  (MazeReference.bat, slot 4 "MUMMY FIGHT") to see when it flails, and which frames.
+- **Test aids for it:**
+  - `cbtool run ... --set VAR=VALUE`, and `CB_ANIM_DEBUG=1` to log animation changes.
+  - The torch is lit by `#52439C80`-`87`, which sets `$80000000` and `$8000011D`. The start-up resets
+    both.
