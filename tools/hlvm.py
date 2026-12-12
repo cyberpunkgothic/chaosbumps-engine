@@ -538,6 +538,9 @@ class VM:
         s = self.scene.script
         if s is None or h not in s.entries:
             return done
+        if self.sunglasses_covered(h):
+            self.say('sunglasses on a covered statue: kept (ours)')
+            return done
         if self.trace and h:
             self.say('event', EVENT_NAMES.get(h, gsf.name(h)))
         self.collapse_recoil(h)
@@ -546,6 +549,17 @@ class VM:
         finally:
             self.recoil_hold = None
         return True
+
+    def sunglasses_covered(self, h):
+        """Our fix, not the original's (asked for by the user, 12 December 2026; Microsoft KB Q158339; as
+        cb_vm.c).  hp340's sunglasses drops (#56D1EE5E/5F left statue, #56D1EE60/61 right) remove the pair
+        before checking whether that statue is already covered ($80000087 / $80000088), so a second pair was
+        destroyed and the scarab refused for good.  Ours skips the drop: the pair stays in the hand."""
+        if h in (0x56D1EE5E, 0x56D1EE5F):
+            return bool(self.vars.read(0x80000087))
+        if h in (0x56D1EE60, 0x56D1EE61):
+            return bool(self.vars.read(0x80000088))
+        return False
 
     def collapse_recoil(self, h):
         """Our fix, not the original's (asked for by the user, 12 December 2026; as cb_vm.c).  vk700: at the
@@ -1966,7 +1980,7 @@ def main():
         gdir, f = a[1], a[2]
         opt = {'--scroll': '0', '--ms': '0', '--shot': None, '--gvd': None, '--pcm': None, '--wav': None,
                '--headroom': str(HEADROOM_DB), '--fps': str(FPS)}
-        events = []; trace = False; i = 3
+        events = []; sets = []; trace = False; i = 3
         while i < len(a):
             if a[i] in ('--event', '--click'):
                 events.append(parse_event(a[i + 1])); i += 2
@@ -1974,9 +1988,13 @@ def main():
                 (x, y), ms = parse_event(a[i + 1]); events.append(((a[i][2:], x, y), ms)); i += 2
             elif a[i] == '--trace':
                 trace = True; i += 1
+            elif a[i] == '--set':                   # VAR=VALUE (hex names, e.g. 0x80000087=1), before the start
+                k, _, v = a[i + 1].partition('='); sets.append((int(k, 0), int(v, 0))); i += 2
             else:
                 opt[a[i]] = a[i + 1]; i += 2
         vm = VM(gdir, trace, gvddir=opt['--gvd'], pcmdir=opt['--pcm'], fps=float(opt['--fps']))
+        for k, v in sets:
+            vm.vars.write(k, v)
         try:
             vm.load(f, int(opt['--scroll']))
             vm.run_for(float(opt['--ms']), events)

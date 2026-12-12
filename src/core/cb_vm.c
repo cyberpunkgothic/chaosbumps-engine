@@ -1571,6 +1571,18 @@ static void recoil_step(cb_vm *vm, int left, int total)
     if (e && atoi(e) >= 2) say(vm, "step #%08X sequence %d frame %d (pan)", m->name, m->seq, m->cur);
 }
 
+/* Our fix, not the original's (asked for by the user, 12 December 2026; Microsoft KB Q158339).  hp340's sunglasses
+   drops (#56D1EE5E/5F = a pair on the left statue, #56D1EE60/61 = on the right) remove the pair first and only then
+   (gosub #14878A79 / #14878A7A) end if that statue already has a pair ($80000087 / $80000088).  So a second pair on
+   a covered statue was destroyed, the other statue could never be covered and the scarab (#41529485) refused for
+   good.  Ours skips those drops on a covered statue: nothing happens and the pair stays in the hand. */
+static int sunglasses_covered(cb_vm *vm, u32 h)
+{
+    if (h == 0x56D1EE5Eu || h == 0x56D1EE5Fu) return truthy(var_read(vm, 0x80000087));
+    if (h == 0x56D1EE60u || h == 0x56D1EE61u) return truthy(var_read(vm, 0x80000088));
+    return 0;
+}
+
 static int raise_event(cb_vm *vm, u32 h)
 {
     int done = 0;
@@ -1583,6 +1595,7 @@ static int raise_event(cb_vm *vm, u32 h)
     }
     cb_scene *sc = vm->scene;
     if (!sc->has_script || !entry(&sc->script, h, &off)) return done;
+    if (sunglasses_covered(vm, h)) { say(vm, "sunglasses on a covered statue: kept (ours)"); return done; }
     collapse_recoil(vm, h);
     cb_script s = sc->script;
     run(vm, &s, off, NULL);

@@ -10,7 +10,11 @@ flags), and Ghidra decompiles `d_*.c`.
 
 - **The museum sunglasses softlock** (found 12 December 2026 from Microsoft's KB Q158339; details in
   [known-bugs.md](known-bugs.md)). In hp340 a second pair of sunglasses dropped on an already-covered statue is
-  destroyed, so the scarab can never be taken. Either statue; still in ours; not fixed yet.
+  destroyed, so the scarab can never be taken. Either statue.
+  - **Fixed in ours (user, same day).** A drop of either pair on a statue that is already covered is skipped
+    (`sunglasses_covered`, both VMs): nothing happens and the pair stays in the hand. The log says
+    "sunglasses on a covered statue: kept (ours)". Checked: all four drops with each statue flag set
+    (`--set 0x80000087=1 --event 0x56D1EE5E@500`; `hlvm.py run` now takes `--set` too) match in both VMs.
 
 - **Riddle 5 has no video.** The riddle wall (wv130, op 1E sub 0 at 0x40C710) plays riddle *n* from a
   19-name table in gb.exe (0x442888). Entries 1 (`wv130r2.gvd`), 5 (`wv130r7.gvd`) and 13
