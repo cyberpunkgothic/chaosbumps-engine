@@ -436,3 +436,19 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   The F9 setting is stored as `interlaced`. A test that pre-set `mouselock=0` and then pressed F9 kept
   both lines.
 - **Not tested by me:** the lock itself, because that would take over the user's real mouse.
+
+## Full screen (12 December 2026)
+
+- **Why:** the user asked for it. The host only had a window: the game's own request for a 640 x 480
+  full-screen mode is kept as a scaled window, and a real mode switch stays ruled out.
+- **How:** F11 or Alt+Enter (`ci_wndproc` -> `set_fullscreen` in `ci_ddraw.c`). The window becomes a
+  border-less `WS_POPUP` covering its monitor (`MonitorFromWindow`), and the presenter scales the picture
+  into it, keeping its 4:3 shape with black bars. Going back restores the window's last place and size
+  (`GetWindowPlacement` / `SetWindowPlacement`). Alt+Enter's `WM_SYSCHAR` is swallowed (no beep), and the
+  game never sees either key. The mouse lock follows the new size.
+- **Remembered:** `fullscreen=0/1` in `settings.ini`, applied when the window is made. The default is a
+  window.
+- **Checked:** `cihost --settings .tmp/ci/full --key 5000:122 --key 7000:122 --for 9000` with
+  `fullscreen=1` preset. The log shows full screen on at start (client 2560 x 1440, picture 1920 x 1440 at
+  320,0), off at 5 s (1280 x 960), and on again at 7 s; the setting was saved. The mouse in full screen
+  goes through the same `to_game` mapping as in a window.

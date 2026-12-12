@@ -302,6 +302,39 @@ static void lock_pointer(HWND w)
     if (r.right > r.left && r.bottom > r.top) { ClipCursor(&r); g_clipped = 1; }
 }
 
+/* Full screen (ours, user's request 2026-12-12): F11 or Alt+Enter, kept in settings.ini as fullscreen=0/1.  Not
+ * a display mode change (never a real 640 x 480 switch): the window becomes a border-less pop-up covering its
+ * monitor and the presenter scales the picture into it, keeping its shape, as in a window.  Going back restores
+ * the window's last place and size. */
+static int g_full;
+static WINDOWPLACEMENT g_place = {sizeof(WINDOWPLACEMENT)};
+static const DWORD WIN_STYLE = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+
+static void set_fullscreen(HWND w, int on)
+{
+    if (on == g_full) return;
+    if (on) {
+        MONITORINFO mi = {sizeof mi};
+        GetWindowPlacement(w, &g_place);
+        GetMonitorInfoA(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi);
+        SetWindowLongA(w, GWL_STYLE, (LONG)(WS_POPUP | WS_VISIBLE));
+        SetWindowPos(w, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    } else {
+        SetWindowLongA(w, GWL_STYLE, (LONG)WIN_STYLE);
+        SetWindowPlacement(w, &g_place);
+        SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    }
+    g_full = on;
+    layout(w);
+    InterlockedExchange(&g_dirty, 1);
+    if (g_clipped) lock_pointer(w);
+    RECT r;
+    GetClientRect(w, &r);
+    lg("full screen %s: client %ld x %ld, picture %ld x %ld at %ld,%ld", on ? "on" : "off", r.right, r.bottom,
+       (long)g_sw, (long)g_sh, (long)g_ox, (long)g_oy);
+}
+
 static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK) {
@@ -311,6 +344,14 @@ static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         lp = MAKELPARAM(x, y);
     } else if (m == WM_KEYDOWN && wp == VK_F9) {     /* ours: the cinematics' line doubling on / off */
         if (!(lp & 0x40000000)) ci_video_toggle_lines();
+        return 0;
+    } else if ((m == WM_KEYDOWN && wp == VK_F11) || (m == WM_SYSKEYDOWN && wp == VK_RETURN && (lp & (1 << 29)))) {
+        if (!(lp & 0x40000000)) {                    /* ours: full screen on / off */
+            set_fullscreen(w, !g_full);
+            ci_setting_set("fullscreen", g_full);
+        }
+        return 0;
+    } else if (m == WM_SYSCHAR && wp == '\r') {      /* Alt+Enter: no beep */
         return 0;
     } else if (m == WM_SYSKEYDOWN && wp == VK_F10) { /* ours: mouse lock on / off (F10 is a "system" key) */
         if (!(lp & 0x40000000)) {
@@ -427,7 +468,7 @@ static void make_window(HWND w)
 {
     RECT wa;
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
-    DWORD style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+    DWORD style = WIN_STYLE;
     int k = 1;
     for (;;) {
         RECT r = {0, 0, CI_W * (k + 1), CI_H * (k + 1)};
@@ -443,6 +484,7 @@ static void make_window(HWND w)
     SetWindowPos(w, HWND_NOTOPMOST, wa.left + (wa.right - wa.left - ww) / 2, wa.top + (wa.bottom - wa.top - wh) / 2,
                  ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     lg("window made %d x %d (picture %dx)", ww, wh, k);
+    if (ci_setting_get("fullscreen", 0)) set_fullscreen(w, 1);    /* as it was left last time */
 }
 
 /* --- stubs for what isn't needed yet ------------------------------------------------------------------------ */
