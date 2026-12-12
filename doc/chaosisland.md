@@ -154,4 +154,80 @@ What doesn't, and what the exe and the run's log (`build\x86\cihost.log`) say:
   buffers made. The intro and the menu call Flip only once, so the pacing only comes into play in the game
   world, which is still untried.
 - Video looks for the interlaced cinematics: `build/preview/ci/chaosisland_video_comparison.mp4`
-  (made by `.tmp/ci/cmp/make.sh`). The user's choice is still to come.
+  (made by `.tmp/ci/cmp/make.sh`).
+- **User play-test:** the PID showed correctly. Nothing else changed, and Ian's Notes now went quiet
+  but repeated 1-2 s when focus came back.
+
+## Second round (12 December 2026, commit b0e57c8)
+
+What the user's log and the new test aids showed. The game world never calls Flip: it draws into back
+buffer 1 (3 Locks a frame) and BltFasts all of it to the screen. So the flip chain and the pacing were never
+the cause. They stay, as they're right for DirectDraw.
+
+- **Speed.** The main loop (0x44D200) caps a frame at 66 ms: `left = 66 - (GetTickCount after -
+  before)`, and Sleep(left) only if 1 <= left <= 65. A frame measured as 0 ms never sleeps. Today a frame
+  takes well under 1 ms, and GetTickCount moves in 15.6 ms steps, so the world ran at about **5,000 frames
+  a second**. Fix: `PATCHES[]` in `cihost.c` changes `cmp edi, 0x42` at 0x44D262 to `0x43`, checked
+  against the original bytes first, so a 0 ms frame sleeps 66 ms. The game's GetTickCount is now
+  `timeGetTime` (1 ms steps). Result: exactly 15 frames a second, the same rate as the videos and,
+  presumably, as designed.
+- **GetWindowRect.** The game asks for its own window's rectangle and uses it as the drawing area of:
+  - the mission screen (0x447C7D);
+  - the credits pages (0x445221, 0x4452A4).
+
+  In full screen it's (0,0)-(640,480). Ours returned the window's place on the desktop, which caused two
+  faults:
+  - The credits pages drew off screen, so their buttons seemed dead. The click did work: it loaded
+    `credits_program.SPR` and so on, and changed the palette.
+  - The map wasn't blanked behind the options, quit and tips boxes. Those boxes bring their own palette
+    for colours 1-124, so the map showed through as speckles.
+
+  Now answered as full screen (`ci_GetWindowRect`, game window only). The credits pages show their
+  names, and the map is black behind the boxes.
+- **Dialog palette switch (0x4129A0), for the record:** it blacks out the palette, BltFasts the frame,
+  waits on GetBltStatus, then sets the new palette (from 0x412826, which only marks it changed if it
+  differs).
+- **Focus, second try.** Ian's Notes is a 2 s looping 11 kHz 8-bit buffer, topped up with 2,756 bytes
+  every 250 ms at the game's own write position (it never reads the play cursor). While unfocused, the
+  game stops topping it up. A buffer that plays on unheard (DirectSound's rule, our first fix) runs ahead
+  of the writes, so after focus returns up to 2 s of old sound plays. Now non-global buffers **pause**
+  while unfocused. Video soundtracks still run on unheard, because they follow the video clock.
+  - Checked with `--unfocus 24000:27000 --wav`: the 3 s gap is silent, and the 0.5 s after it matches
+    nothing in the 2.5 s before it (`.tmp/ci/repeat_check.py`, correlation 0.22).
+- **Cinematics (user's choice):** line doubling is the default, and the original black lines are an
+  option. F9 switches between them (swallowed by our window procedure), and the choice is kept in
+  `%APPDATA%\ChaosBumps\ChaosIsland\settings.ini` (`interlaced=0/1`). Switching to the original look
+  blacks the in-between lines again. There is no smoothing filter.
+- **WM_ACTIVATEAPP** goes to the current page's method +0xA8. The briefing page doesn't Stop its
+  buffer.
+
+### Test aids (cihost)
+
+| Option | What it does |
+|---|---|
+| `--stats` | Every 10 s, the busiest imports and the DirectDraw calls, as calls a second |
+| `--click MS:X,Y`, `--key MS:VK` | Scripted input in game pixels. From the first one on, the game's GetCursorPos sees the scripted pointer |
+| `--unfocus FROM:TO` | Posts WM_ACTIVATE / WM_ACTIVATEAPP and makes the mixer see no focus |
+| `CI_TRACE=MS` (environment) | Traces imports from MS on (budget 20,000 calls) |
+| `CI_DDTRACE=MS` (environment) | Traces Blt, BltFast, Lock, Flip, palette calls (400 lines) |
+| `CI_DSTRACE=MS` (environment) | Traces buffer Play, Stop, Lock, positions (600 lines) |
+| `--shot` | Also writes `PATH.back1.bmp`, `PATH.back2.bmp` |
+
+Route to the game world (timings from the host's start; scripted runs sometimes slip, so check the shots):
+
+```
+--key 5000:27 --click 8000:510,390 --click 10000:171,120 --key 15000:27 --click 19000:360,367 --click 22000:133,153 --click 23000:345,153 --click 24000:133,285 --click 26000:360,375 --click 29000:290,380
+```
+
+The steps are:
+1. Escape skips the intro.
+2. PLAY.
+3. EASY.
+4. Escape skips the briefing video.
+5. OK on the briefing (Ian's Notes is at 276,367).
+6. Pick Ian, Nick and Eddie.
+7. Click the helicopter.
+8. OK on the tips box.
+
+In the world, OPTIONS is at 556,372 and the power button at 612,446. The credits button is at 110,75,
+and PROGRAMMING at 100,60.
