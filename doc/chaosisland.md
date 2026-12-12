@@ -67,6 +67,27 @@ macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`)
   SetPalette, Lock, BltFast, GetDC; it hides the cursor (ShowCursor) and captures the mouse (SetCapture).
   **The copyright screen shows correctly** (`.tmp/ci/s015.png`). About 3 s in, it reads registry values
   KBPS and LoVideo, sets SmackSoundUse and calls SmackOpen on a file handle (flags 0xFF040: it opens the
-  video inside the archive through the handle); our stand-in returns nothing and the game crashes (it
-  doesn't check).
-- Next: Smacker (our smackw32 with a decoder), then DirectSound.
+  video inside the archive through the handle); our stand-in returned nothing and the game crashed later
+  (it does check SmackOpen's result; the crash came after).
+- **6c, 12 December 2026: Smacker** (user's choice: FFmpeg's decoder as source, as Indeo 3 for HorrorLand;
+  `src/core/ffmpeg/README.md`). `smacker.c` from FFmpeg n9.1 (= master), `cb_smk.c` reads the container as
+  FFmpeg's demuxer. `cbtool smk` output = ffmpeg 9.0.2's for all 25 videos (pictures and sound).
+  The videos (all in disk1.cfs): `intro`, `ingen`, `pplant`, `ship_beach`, `tvst`, `ending`, `Tutorial`,
+  `brief1`-`brief12`, and an `a` version of the cinematics (introa ...: smaller files, same frames; the
+  game picks them by the registry's LoVideo, a speed test, or under 1 MB of video memory). SMK2, 15 fps
+  (66.66 ms), 11025 Hz mono 8-bit packed audio. The cinematics are **interlaced** (header flag 2: stored
+  640 x 240 or 172, shown at twice that with every other line left as it was, normally black); briefings
+  and Tutorial are full 640 x 480.
+  **How the game plays one** (CIsland.exe 0x44B860, Ghidra `GAME=ci tools/re/ghidra.sh`, scratch
+  `.tmp/ci_re/smack.c`): SmackSoundUseDirectSound, SmackOpen(file handle inside the archive, 0xFF040 =
+  SMACKTRACKS + SMACKFILEHANDLE + SMACKNEEDVOLUME, extra -1), SmackVolumePan(all tracks, volume from its
+  setting), centred at (320 - Width / 2, 240 - Height / 2); then until done: PeekMessage, else if
+  !SmackWait and not minimised: 0x44B680 = (if NewPalette: Smack->Palette (8-bit RGB at +0x6C) into its
+  palette + SmackColorRemap to it) SmackToBuffer(its locked surface), SmackDoFrame, copy every
+  SmackToBufferRect rectangle (LastRect +0x380..+0x38C) on, SmackNextFrame until FrameNum (+0x374) ==
+  Frames - 1. 0x44B810: SmackSoundOnOff(0) / SmackGoto / SmackSoundOnOff(1) to resume.
+  **Ours** (`src/host/ci/ci_smack.c`): RAD's `Smack` struct layout; a frame is decoded when it becomes
+  current (SmackOpen / NextFrame / Goto) so NewPalette is right before SmackDoFrame; interlaced videos
+  report double height and fill even lines; one whole-frame rectangle; SmackWait by the clock (with a
+  1 ms sleep: the game polls); no video sound yet. **The intro plays** (`.tmp/ci/v28.png`: the InGen logo).
+- Next: DirectSound (the game's own sounds and music, and the videos' soundtracks).

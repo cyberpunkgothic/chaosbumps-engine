@@ -10,15 +10,15 @@
  * - Every import is bound by us through a small stub that logs the function's first call (all calls with
  *   --trace) and then jumps to the real function or to ours.
  * - Ours so far: the registry (an in-memory key with the values the game reads), smackw32.dll (ci_smack.c, on FFmpeg's
- *   Smacker decoder; no video sound yet), DirectDraw (ci_ddraw.c: scaled into the game's window, which RegisterClass / GetCursorPos
- *   wrap for the mouse), DirectSoundCreate (fails for now: the game carries on without sound), GetModuleHandle /
+ *   Smacker decoder, sound included), DirectDraw (ci_ddraw.c: scaled into the game's window, which RegisterClass / GetCursorPos
+ *   wrap for the mouse), DirectSound (ci_dsound.c: a software mixer on waveOut), GetModuleHandle /
  *   GetModuleFileName (the game's own module), GetCommandLine, and MessageBox (logged; shown only with
  *   --msgbox, so test runs never block).  The real DirectX is never used (user's decision: the game's own
  *   640 x 480 mode switch is not wanted).
  *
- *   cihost.exe [--msgbox] [--trace] [--shot MS:FILE ...] [DATADIR] [-- GAME ARGS]
+ *   cihost.exe [--msgbox] [--trace] [--shot MS:FILE ...] [--mute] [--wav FILE] [DATADIR] [-- GAME ARGS]
  *
- * DATADIR holds setup\CIsland.exe and data\disk1.cfs, disk2.cfs (default .tmp\work\ci); the log goes to the
+ * DATADIR holds setup\CIsland.exe and data\disk1.cfs, disk2.cfs (default: .tmp\work\ci of the project cihost.exe was built in); the log goes to the
  * console and to cihost.log beside cihost.exe. */
 #include "ci.h"
 
@@ -116,13 +116,6 @@ static int WINAPI my_MessageBoxA(HWND w, LPCSTR text, LPCSTR cap, UINT type)
 
 /* --- ours: DirectX entry points ---------------------------------------------------------------------------- */
 
-static HRESULT WINAPI my_DirectSoundCreate(GUID *guid, void **ds, void *outer)
-{
-    lg("DirectSoundCreate(%p, %p, %p): not yet ours, failing", (void *)guid, (void *)ds, outer);
-    if (ds) *ds = NULL;
-    return E_FAIL;
-}
-
 static HMODULE WINAPI my_LoadLibraryA(LPCSTR name)
 {
     HMODULE h = LoadLibraryA(name);
@@ -134,7 +127,7 @@ static FARPROC WINAPI my_GetProcAddress(HMODULE h, LPCSTR name)
 {
     if ((UINT_PTR)name < 0x10000) return GetProcAddress(h, name);
     if (!strcmp(name, "DirectDrawCreate")) return (FARPROC)ci_DirectDrawCreate;
-    if (!strcmp(name, "DirectSoundCreate")) return (FARPROC)my_DirectSoundCreate;
+    if (!strcmp(name, "DirectSoundCreate")) return (FARPROC)ci_DirectSoundCreate;
     FARPROC f = GetProcAddress(h, name);
     lg("GetProcAddress(%p, \"%s\") = %p", (void *)h, name, (void *)f);
     return f;
@@ -340,11 +333,14 @@ int main(int argc, char **argv)
     strcpy(sl ? sl + 1 : logp, "cihost.log");
     g_log = fopen(logp, "w");
 
-    const char *dir = ".tmp\\work\\ci";
+    const char *dir = NULL, *wav = NULL;
+    int mute = 0;
     int i = 1;
     for (; i < argc; i++) {
         if (!strcmp(argv[i], "--msgbox")) g_msgbox = 1;
         else if (!strcmp(argv[i], "--trace")) g_trace = 1;
+        else if (!strcmp(argv[i], "--mute")) mute = 1;
+        else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {
             char *c = strchr(argv[++i], ':');
             if (!c) { fprintf(stderr, "--shot MS:FILE\n"); return 2; }
@@ -353,6 +349,14 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--")) { i++; break; }
         else if (argv[i][0] == '-') { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
         else dir = argv[i];
+    }
+    ci_audio_options(mute, wav);
+    if (!dir) {                     /* default: the project's .tmp\work\ci, found from build\x86\ (any current folder) */
+        static char def[MAX_PATH];
+        strcpy(def, self);
+        char *e = strrchr(def, '\\');
+        strcpy(e ? e + 1 : def, "..\\..\\.tmp\\work\\ci");
+        dir = def;
     }
     GetFullPathNameA(dir, sizeof g_dir, g_dir, NULL);
     size_t n = strlen(g_dir);

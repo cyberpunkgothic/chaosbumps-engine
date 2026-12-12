@@ -21,6 +21,17 @@ void ci_shot_at(DWORD ms, const char *path);    /* --shot MS:FILE (from the host
 ATOM WINAPI ci_RegisterClassA(const WNDCLASSA *wc);
 BOOL WINAPI ci_GetCursorPos(POINT *p);
 
+/* ci_dsound.c: our DirectSound, mixed in software and played with waveOut; streams = queues of samples
+ * (the videos' soundtracks) */
+HRESULT WINAPI ci_DirectSoundCreate(GUID *guid, void **ds, void *outer);
+void ci_audio_options(int mute, const char *wav);   /* --mute, --wav FILE */
+typedef struct ci_stream ci_stream;
+ci_stream *ci_stream_new(int rate, int ch, int bits);
+void ci_stream_push(ci_stream *s, const void *data, int frames);
+void ci_stream_volume(ci_stream *s, float vol, int on);
+void ci_stream_clear(ci_stream *s);
+void ci_stream_free(ci_stream *s);
+
 /* ci_smack.c: our smackw32.dll */
 void *WINAPI ci_SmackOpen(const char *name, DWORD flags, DWORD extra);
 void WINAPI ci_SmackClose(void *p);

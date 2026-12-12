@@ -13,7 +13,8 @@
  * SmackGoto), its palette is in Smack->Palette with NewPalette set before SmackDoFrame, and SmackDoFrame
  * writes it into the buffer.  Interlaced videos (header flag 2: the cinematics, 640 x 240 / 172) report
  * twice their stored height and fill every other line, leaving the rest as the buffer had it; doubled
- * ones (flag 4) fill both.  No sound yet (DirectSound is the next step). */
+ * ones (flag 4) fill both.  The sound goes to a ci_stream as each frame is decoded (Smacker files carry
+ * their sound ahead of the pictures), so it plays from the start of the video. */
 #include "ci.h"
 #include "../../core/ffmpeg/cb_smk.h"
 
@@ -42,6 +43,8 @@ typedef struct smk {
     int rect_pending;
     DWORD t0;                   /* when frame 0 was due */
     int sound_on;
+    ci_stream *snd;             /* track 0's sound (the only one the videos have) */
+    float vol;
 } smk;
 
 #define SMACKFILEHANDLE 0x1000
@@ -62,6 +65,7 @@ static void advance(smk *m)
     uint32_t i = m->v->cur;
     int newpal = i < m->v->frames && ((m->v->frm_flags[i] & 1) || i == 0);
     if (cb_smk_next(m->v) < 0) lg("smack: frame %u didn't decode", (unsigned)i);
+    if (m->snd && m->v->audio[0]) ci_stream_push(m->snd, m->v->audio[0], m->v->audio_samples[0]);
     m->s.NewPalette = (DWORD)newpal;
     if (newpal) take_palette(m);
 }
@@ -125,6 +129,8 @@ void *WINAPI ci_SmackOpen(const char *name, DWORD flags, DWORD extra)
     }
     m->s.OpenFlags = flags;
     m->sound_on = 1;
+    m->vol = 1.0f;
+    if (v->track[0].rate) m->snd = ci_stream_new((int)v->track[0].rate, v->track[0].channels, v->track[0].bits);
     advance(m);
     m->t0 = GetTickCount();
     lg("SmackOpen: %lu x %lu (stored %lu high%s), %lu frames, %lu ms a frame", (unsigned long)m->s.Width,
@@ -137,6 +143,7 @@ void WINAPI ci_SmackClose(void *p)
 {
     smk *m = p;
     if (!m) return;
+    ci_stream_free(m->snd);
     cb_smk_close(m->v);
     free(m->file);
     free(m);
@@ -144,7 +151,14 @@ void WINAPI ci_SmackClose(void *p)
 
 DWORD WINAPI ci_SmackSoundUseDirectSound(void *ds) { UNUSED(ds); return 1; }
 
-void WINAPI ci_SmackVolumePan(void *p, DWORD tracks, DWORD vol, DWORD pan) { UNUSED(p); UNUSED(tracks); UNUSED(vol); UNUSED(pan); }
+/* RAD: volume 32768 = as recorded (up to 65536 = twice); pan 32768 = centre (one track, mono: ignored) */
+void WINAPI ci_SmackVolumePan(void *p, DWORD tracks, DWORD vol, DWORD pan)
+{
+    UNUSED(tracks); UNUSED(pan);
+    smk *m = p;
+    m->vol = vol / 32768.0f;
+    ci_stream_volume(m->snd, m->vol, m->sound_on);
+}
 
 /* nonzero while it isn't time for the current frame yet */
 DWORD WINAPI ci_SmackWait(void *p)
@@ -161,12 +175,19 @@ void WINAPI ci_SmackColorRemap(void *p, const void *pal, DWORD n, DWORD type)
     UNUSED(p); UNUSED(pal); UNUSED(n); UNUSED(type);   /* the game remaps to the video's own palette */
 }
 
-DWORD WINAPI ci_SmackSoundOnOff(void *p, DWORD on) { ((smk *)p)->sound_on = (int)on; return 1; }
+DWORD WINAPI ci_SmackSoundOnOff(void *p, DWORD on)
+{
+    smk *m = p;
+    m->sound_on = (int)on;
+    ci_stream_volume(m->snd, m->vol, m->sound_on);
+    return 1;
+}
 
 DWORD WINAPI ci_SmackGoto(void *p, DWORD frame)
 {
     smk *m = p;
     cb_smk_rewind(m->v);
+    ci_stream_clear(m->snd);
     if (frame >= m->s.Frames) frame = m->s.Frames ? m->s.Frames - 1 : 0;
     BYTE pal[772];
     int newpal = 0;
