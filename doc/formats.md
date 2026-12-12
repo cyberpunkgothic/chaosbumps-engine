@@ -7,6 +7,15 @@ Working notes. Little-endian throughout.
 Used by Goosebumps: Escape from HorrorLand (`disk1.cfs`, `disk2.cfs`) and The Lost World: Chaos Island
 (`disk1.cfs`, `disk2.cfs`). Attack of the Mutant does not use it (loose files).
 
+**No disc swap in ours (the user's decision, 12 December 2026).** gb.exe opens one disc's archive at a
+time, and when a file is on the other disc it draws "Please insert disk %i into the drive. Press Enter
+when ready..." (0x4065B0, using `index.mdi` and `diskid.N`). It does this even on the fan-merged disc,
+which has both archives; the first time is between the forest and Vampire Village (bb310, `xx_vv.gvd`,
+then vv200 from disk 2). Our engine opens both archives at start-up and looks every name up in both,
+so there's no prompt and no pause: bb310 goes straight through `xx_vv.gvd` into vv200. The planned
+frontend will import the games into the engine (from an ISO, from ripped files, or from the original
+discs, as Shimai Engine does), copying both discs' archives, so play never needs a disc.
+
 Header:
 
 | Offset | Size | Meaning |
