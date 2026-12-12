@@ -45,6 +45,8 @@ typedef struct smk {
     DWORD t0;                   /* when frame 0 was due */
     int sound_on;
     int filled_both;            /* the last frame filled the in-between lines too (line doubling) */
+    int remap_on;               /* SmackColorRemap: the frame's colours go through remap[] */
+    BYTE remap[256];
     ci_stream *snd;             /* track 0's sound (the only one the videos have) */
     float vol;
 } smk;
@@ -140,7 +142,15 @@ void *WINAPI ci_SmackOpen(const char *name, DWORD flags, DWORD extra)
 {
     BYTE *d = NULL;
     DWORD n = 0;
-    if (flags & SMACKFILEHANDLE) {
+    static int swapped;
+    char swap[MAX_PATH];
+    if (!swapped && GetEnvironmentVariableA("CI_SMKFILE", swap, sizeof swap)) {   /* tests: play this file in place of the first video */
+        swapped = 1;
+        HANDLE h = CreateFileA(swap, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) { d = read_all(h, &n); CloseHandle(h); lg("SmackOpen: CI_SMKFILE %s in its place", swap); }
+    }
+    if (d) {
+    } else if (flags & SMACKFILEHANDLE) {
         d = read_all((HANDLE)name, &n);
     } else {
         HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -211,9 +221,32 @@ DWORD WINAPI ci_SmackWait(void *p)
     return 1;
 }
 
+/* The game calls this on every palette change, with its own palette built from the video's (PALETTEENTRY
+ * r, g, b, flags).  Its copy loop (0x44B5D0) fills only entries 0-254, so entry 255 is whatever the stack held:
+ * on screen, every pure white pixel of a video (the shipwreck's beach and lightning) took that leftover colour.
+ * RAD's library maps each of the video's colours to the nearest colour of the palette given, which moves
+ * those pixels to the nearest proper white; we do the same (an exact match keeps its own number). */
 void WINAPI ci_SmackColorRemap(void *p, const void *pal, DWORD n, DWORD type)
 {
-    UNUSED(p); UNUSED(pal); UNUSED(n); UNUSED(type);   /* the game remaps to the video's own palette */
+    UNUSED(type);
+    smk *m = p;
+    const PALETTEENTRY *e = pal;
+    if (!m || !e || !n) return;
+    if (n > 256) n = 256;
+    int moved = 0;
+    for (int i = 0; i < 256; i++) {
+        int r = m->s.Palette[i * 3], g = m->s.Palette[i * 3 + 1], b = m->s.Palette[i * 3 + 2];
+        int best = 0, bd = 1 << 30;
+        if ((DWORD)i < n && e[i].peRed == r && e[i].peGreen == g && e[i].peBlue == b) best = i, bd = 0;
+        for (DWORD j = 0; bd && j < n; j++) {
+            int dr = e[j].peRed - r, dg = e[j].peGreen - g, db = e[j].peBlue - b, d = dr * dr + dg * dg + db * db;
+            if (d < bd) { bd = d; best = (int)j; }
+        }
+        m->remap[i] = (BYTE)best;
+        moved += best != i;
+    }
+    m->remap_on = moved != 0;
+    if (moved) { static int said; if (!said) { said = 1; lg("SmackColorRemap: %d colour%s moved (first seen)", moved, moved == 1 ? "" : "s"); } }
 }
 
 DWORD WINAPI ci_SmackSoundOnOff(void *p, DWORD on)
@@ -271,7 +304,10 @@ DWORD WINAPI ci_SmackDoFrame(void *p)
             if (dy >= m->bh) break;
             DWORD w = m->v->width;
             if (m->left + w > m->pitch) w = m->left < m->pitch ? m->pitch - m->left : 0;
-            memcpy(m->buf + (size_t)dy * m->pitch + m->left, px + (size_t)y * stride, w);
+            BYTE *o = m->buf + (size_t)dy * m->pitch + m->left;
+            const BYTE *in = px + (size_t)y * stride;
+            if (m->remap_on) for (DWORD x = 0; x < w; x++) o[x] = m->remap[in[x]];
+            else memcpy(o, in, w);
         }
     }
     m->rect_pending = 1;
