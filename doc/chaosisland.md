@@ -108,3 +108,30 @@ macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`)
   values not set yet (SFXVolume, MusicVolume, AudioVolume, ScrollSpeed, GameSpeed, InstallType, DisableCD,
   SanDiego, Tile Version, KBPS, LoVideo) take the game's own defaults; saving them is still to do (in
   memory only).
+
+## First play-test and findings (12 December 2026)
+
+What works: the mouse, the menus, the guided tour, a new game, Ian's Notes, choosing the team, quitting.
+What doesn't, and what the exe and the run's log (`build\x86\cihost.log`) say:
+
+- **"Unlicenced Copy" on the credits screen** (0x4447EC). The credits page finds its `PID` control and
+  fills it with the registry string `PID` (0x43B9A0 = read a string with a default); "Unlicenced Copy"
+  (0x477B6C) is the default. It's the product ID Setup saves, so this is not a licence check. Ours
+  should set `PID`.
+- **Super speed; boxes half drawn (tips, options, quit); game screen spoiled; credits buttons dead.**
+  The game creates the primary with **2 back buffers** (caps 0x4218, triple buffering); we make 1. Its
+  display object (constructor 0x412180) keeps surfaces at +0x3C onwards with a count at +0x4C, and
+  clears them all with colour-fill Blts (0x412CB0). Our Flip swaps two buffers and returns at once,
+  where real DirectDraw's flip waits for the refresh. The game measures its own rate (it saves `FPS`
+  when it quits; 0x4336C6). The planned fix: a real flip chain with as many back buffers as asked for,
+  rotated on each Flip, with Flip waiting for a 60 Hz refresh. Then re-test the boxes and credits.
+- **Ian's Notes repeats its last 2 seconds when the window loses focus.** DirectSound silences the
+  buffers of a cooperative window that isn't in front (unless they're made with GLOBALFOCUS or
+  STICKYFOCUS). The game stops filling its streaming buffer but doesn't stop it; ours keeps playing
+  the ring. The fix: the mixer skips non-global-focus buffers while the game's window is inactive.
+- `GameSpeed` and `ScrollSpeed` default to 2 when unset (0x43326A), so they aren't the cause.
+- **Videos:** Smacker frames are 256-colour, so (unlike HorrorLand's Indeo) there's no extra colour to
+  recover. `Tutorial.smk` and the briefings are soft 640x480 screen recordings, and FFmpeg decodes the
+  tour with the same speckles and smears (`build/preview/ci/tutorial_ffmpeg_2x.mp4`, user-checked).
+  Interlaced (header flag 2, every other line): intro, ending, pplant, ship_beach, tvst, and their
+  `...a` copies. The `...a` files (8MB mode) have the same frame counts, at a lower data rate.
