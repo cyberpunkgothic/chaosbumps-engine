@@ -310,3 +310,26 @@ and PROGRAMMING at 100,60.
   3. Shut Windows down.
   4. Read the value from the disk copy's registry, as was done for HorrorLand: DOS-mode
      `regedit /L /R /E` in DOSBox-X on the image.
+
+### Result: the original runs at about 21 fps (12 December 2026)
+
+- **Measured:** the user played mission 1 in PCem with the default GameSpeed 2 and ScrollSpeed 2.
+  The registry then held `FPS = 0x15`, which is **21 fps** averaged over the session.
+- **How it was read:** `.tmp/ciref_read/export.conf` is a DOSBox-X config. It mounts a copy of the
+  image (`imgmount -size 512,63,16,511`), runs `ver set 7 10`, and runs
+  `regedit /L /R /E e:\all.reg`. The exported registry is in `host/ALL.REG`.
+- **Compared with ours:** our patched cap holds 15 fps.
+  - At the default speed (one sim step every 4 frames) the original makes 5.25 steps a second.
+    Ours makes 3.75, so ours runs at 71 % of the original.
+  - Our fastest speed (every 2 frames, 7.5 steps a second) is about 1.4 times the original
+    default. This agrees with the user's "max feels like what I'm used to".
+- **What the user saw:** speed in PCem drifted up and down now and again. This fits the original's
+  broken cap: whether a frame sleeps depends on timer granularity and how long the frame took.
+  The waterfall at the top left of mission 1 also animated more smoothly. That fits the extra
+  frames, because animation runs once a frame, not once a sim step.
+- **Caveat:** this is one emulated machine. A real Pentium of the day could differ.
+- **Options (not changed; awaiting the user's decision):**
+  - (a) Cap at about 21 fps by patching the loop's 66 ms frame time (and the 0x43 bound) to about 48 ms. Speed and smoothness
+    would both match.
+  - (b) Keep 15 fps and change only the divider table. Speed would match, but animation would
+    still be coarser.
