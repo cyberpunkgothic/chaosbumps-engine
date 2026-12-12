@@ -8,6 +8,10 @@ flags), and Ghidra decompiles `d_*.c`.
 
 ## Shipped bugs
 
+- **The museum sunglasses softlock** (found 12 December 2026 from Microsoft's KB Q158339; details in
+  [known-bugs.md](known-bugs.md)). In hp340 a second pair of sunglasses dropped on an already-covered statue is
+  destroyed, so the scarab can never be taken. Either statue; still in ours; not fixed yet.
+
 - **Riddle 5 has no video.** The riddle wall (wv130, op 1E sub 0 at 0x40C710) plays riddle *n* from a
   19-name table in gb.exe (0x442888). Entries 1 (`wv130r2.gvd`), 5 (`wv130r7.gvd`) and 13
   (`wv130n4.gvd`) are not on the disc. Riddle 1 is never unlocked (flag `$80000003` is never set) and
