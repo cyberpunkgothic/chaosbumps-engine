@@ -7,6 +7,8 @@
  *   cbtool walk FILE.gsf ...                    parse every object; report problems only
  *   cbtool view FILE.gsf SCROLL OUT.bmp         the 640-wide screen view (links applied, nothing hidden)
  *   cbtool views GSFDIR OUTDIR SCROLL...        view every scene at each scroll (OUTDIR/NAME_SCROLL.bmp)
+ *   cbtool smk FILE.smk OUT.rgb [OUT.pcm]       decode a Smacker video: every frame as raw rgb24 (and track
+ *                                               0's audio), as ffmpeg decodes it (Chaos Island, Mutant)
  *   cbtool iv3 FILE.gvd OUT.yuv                 decode an Indeo 3 video: every picture as raw yuv410p
  *                                               (as ffmpeg -f rawvideo -pix_fmt yuv410p -fps_mode passthrough)
  *   cbtool run GSFDIR SCENE.gsf [--scroll X] [--ms N] [--fps N] [--gvd DIR] [--pcm DIR]
@@ -34,6 +36,7 @@
 #include "cb_view.h"
 #include "cb_gvd.h"
 #include "ffmpeg/cb_indeo3.h"
+#include "ffmpeg/cb_smk.h"
 #include "cb_vm.h"
 #include "cb_maze.h"
 #include "cb_slots.h"
@@ -120,6 +123,62 @@ static const char *base_name(const char *p)
         if (*p == '/' || *p == '\\')
             b = p + 1;
     return b;
+}
+
+/* every frame as rgb24 (as ffmpeg -i F.smk -map 0:v -f rawvideo -pix_fmt rgb24 -fps_mode passthrough), and
+ * optionally every audio track 0 chunk's samples as they decode (as ffmpeg -map 0:a:0 -f u8 / s16le) */
+static int smk(const char *in, const char *outp, const char *aoutp)
+{
+    size_t n;
+    u8 *d = cb_read_file(in, &n);
+    cb_smk *s = d ? cb_smk_open(d, n) : NULL;
+    if (!s) {
+        fprintf(stderr, "%s: not a Smacker file we can play\n", in);
+        free(d);
+        return 1;
+    }
+    FILE *f = fopen(outp, "wb"), *af = aoutp ? fopen(aoutp, "wb") : NULL;
+    if (!f || (aoutp && !af)) {
+        fprintf(stderr, "cannot write\n");
+        return 1;
+    }
+    u8 *rgb = malloc((size_t)s->width * s->height * 3);
+    int errs = 0;
+    long long samples = 0;
+    for (u32 i = 0; i < s->frames; i++) {
+        if (cb_smk_next(s) < 0) {
+            printf("frame %u: decode error\n", i);
+            errs++;
+        }
+        int stride;
+        const u8 *px = cb_smk_pixels(s, &stride);
+        const u32 *pal = cb_smk_palette(s);
+        for (u32 y = 0; y < s->height; y++)
+            for (u32 x = 0; x < s->width; x++) {
+                u32 c = pal[px[(size_t)y * stride + x]];
+                u8 *o = rgb + ((size_t)y * s->width + x) * 3;
+                o[0] = (u8)(c >> 16); o[1] = (u8)(c >> 8); o[2] = (u8)c;
+            }
+        fwrite(rgb, 1, (size_t)s->width * s->height * 3, f);
+        if (af && s->audio[0]) {
+            fwrite(s->audio[0], (size_t)s->track[0].channels * (s->track[0].bits / 8), (size_t)s->audio_samples[0], af);
+            samples += s->audio_samples[0];
+        }
+    }
+    printf("%s: %s %ux%u, %u frames, %.2f ms a frame, flags %#x, %d errors", in, s->tag == 0x324B4D53 ? "SMK2" : "SMK4",
+           s->width, s->height, s->frames, s->ms_per_frame, s->flags, errs);
+    for (int t = 0; t < 7; t++)
+        if (s->track[t].rate)
+            printf("; track %d: %u Hz, %d ch, %d bit%s", t, s->track[t].rate, s->track[t].channels, s->track[t].bits,
+                   s->track[t].packed ? ", packed" : "");
+    if (af) printf("; %lld samples", samples);
+    printf("\n");
+    fclose(f);
+    if (af) fclose(af);
+    free(rgb);
+    cb_smk_close(s);
+    free(d);
+    return errs != 0;
 }
 
 static int iv3(const char *in, const char *outp)
@@ -562,6 +621,8 @@ int main(int argc, char **argv)
         return vm_run(argc, argv);
     if (argc >= 3 && !strcmp(argv[1], "smoke"))
         return vm_smoke(argc, argv);
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "smk"))
+        return smk(argv[2], argv[3], argc == 5 ? argv[4] : NULL);
     if (argc == 4 && !strcmp(argv[1], "iv3"))
         return iv3(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "list")) {

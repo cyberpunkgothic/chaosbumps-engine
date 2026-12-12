@@ -1,0 +1,229 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
+/* Our smackw32.dll for the Chaos Island host (doc/chaosisland.md): the 12 functions CIsland.exe imports, on
+ * FFmpeg's Smacker decoder (src/core/ffmpeg/cb_smk.c).
+ *
+ * What the game does with them (gb.exe-style reading with Ghidra, CIsland.exe 0x44B5C0-0x44BD40): it opens
+ * the video through a file handle inside its archive (flags 0xFF040 = all audio tracks, file handle, need
+ * volume), centres it with Width / Height, and loops: PeekMessage, else if !SmackWait: (NewPalette? take
+ * Smack->Palette into its own palette, SmackColorRemap to the same) SmackToBuffer(its locked buffer),
+ * SmackDoFrame, copy each SmackToBufferRect rectangle on, and SmackNextFrame until FrameNum == Frames - 1.
+ *
+ * So, as RAD's library does, a frame is decoded when it becomes current (SmackOpen, SmackNextFrame,
+ * SmackGoto), its palette is in Smack->Palette with NewPalette set before SmackDoFrame, and SmackDoFrame
+ * writes it into the buffer.  Interlaced videos (header flag 2: the cinematics, 640 x 240 / 172) report
+ * twice their stored height and fill every other line, leaving the rest as the buffer had it; doubled
+ * ones (flag 4) fill both.  No sound yet (DirectSound is the next step). */
+#include "ci.h"
+#include "../../core/ffmpeg/cb_smk.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* RAD's struct, as smack.h lays it out (the game reads +4, +8, +0xC, +0x68, +0x6C, +0x374, +0x380-0x38C) */
+typedef struct Smack {
+    DWORD Version, Width, Height, Frames, MSPerFrame, SmackerType;
+    DWORD LargestInTrack[7], tablesize, codesize, absize, detailsize, typesize;
+    DWORD TrackType[7];
+    DWORD extra, NewPalette;
+    BYTE Palette[772];
+    DWORD PalType, FrameNum, FrameSize, SndSize;
+    LONG LastRectx, LastRecty, LastRectw, LastRecth;
+    DWORD OpenFlags, LeftOfs, TopOfs, LargestFrameSize, Highest1SecRate, Highest1SecFrame, ReadError, addr32;
+} Smack;
+
+typedef struct smk {
+    Smack s;                    /* first: the game's pointer is ours */
+    cb_smk *v;
+    BYTE *file;
+    int yscale;                 /* 1, or 2 for interlaced / doubled */
+    BYTE *buf;                  /* SmackToBuffer */
+    DWORD left, top, pitch, bh, bflags;
+    int rect_pending;
+    DWORD t0;                   /* when frame 0 was due */
+    int sound_on;
+} smk;
+
+#define SMACKFILEHANDLE 0x1000
+
+static void take_palette(smk *m)
+{
+    const uint32_t *p = cb_smk_palette(m->v);
+    for (int i = 0; i < 256; i++) {
+        m->s.Palette[i * 3 + 0] = (BYTE)(p[i] >> 16);
+        m->s.Palette[i * 3 + 1] = (BYTE)(p[i] >> 8);
+        m->s.Palette[i * 3 + 2] = (BYTE)p[i];
+    }
+}
+
+/* decode the next frame and make it current; Smacker frames carry their own palette changes */
+static void advance(smk *m)
+{
+    uint32_t i = m->v->cur;
+    int newpal = i < m->v->frames && ((m->v->frm_flags[i] & 1) || i == 0);
+    if (cb_smk_next(m->v) < 0) lg("smack: frame %u didn't decode", (unsigned)i);
+    m->s.NewPalette = (DWORD)newpal;
+    if (newpal) take_palette(m);
+}
+
+static BYTE *read_all(HANDLE h, DWORD *out)
+{
+    BYTE head[104];
+    DWORD got;
+    LONG hi = 0;
+    DWORD start = SetFilePointer(h, 0, &hi, FILE_CURRENT);
+    if (!ReadFile(h, head, sizeof head, &got, NULL) || got != sizeof head) return NULL;
+    DWORD frames = head[12] | head[13] << 8 | head[14] << 16 | (DWORD)head[15] << 24;
+    DWORD flags = head[20] | head[21] << 8 | head[22] << 16 | (DWORD)head[23] << 24;
+    DWORD tree = head[52] | head[53] << 8 | head[54] << 16 | (DWORD)head[55] << 24;
+    if (flags & 1) frames++;
+    if (frames > 0xFFFFFF || tree > 0x4000000) return NULL;
+    DWORD *sizes = malloc(frames * 4 + 4);
+    if (!sizes || !ReadFile(h, sizes, frames * 4, &got, NULL) || got != frames * 4) { free(sizes); return NULL; }
+    unsigned long long total = 104 + (unsigned long long)frames * 5 + tree;
+    for (DWORD i = 0; i < frames; i++) total += sizes[i] & ~3u;
+    free(sizes);
+    if (total > 0x20000000) return NULL;
+    BYTE *d = malloc((size_t)total);
+    SetFilePointer(h, (LONG)start, &hi, FILE_BEGIN);
+    if (!d || !ReadFile(h, d, (DWORD)total, &got, NULL) || got != total) { free(d); return NULL; }
+    *out = (DWORD)total;
+    return d;
+}
+
+void *WINAPI ci_SmackOpen(const char *name, DWORD flags, DWORD extra)
+{
+    BYTE *d = NULL;
+    DWORD n = 0;
+    if (flags & SMACKFILEHANDLE) {
+        d = read_all((HANDLE)name, &n);
+    } else {
+        HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) { d = read_all(h, &n); CloseHandle(h); }
+    }
+    cb_smk *v = d ? cb_smk_open(d, n) : NULL;
+    if (!v) {
+        lg("SmackOpen(%s, %#lx, %#lx): can't read it", (flags & SMACKFILEHANDLE) ? "a file handle" : name,
+           (unsigned long)flags, (unsigned long)extra);
+        free(d);
+        return NULL;
+    }
+    smk *m = calloc(1, sizeof *m);
+    if (!m) { cb_smk_close(v); free(d); return NULL; }
+    m->v = v; m->file = d;
+    m->yscale = (v->flags & (CB_SMK_Y_INTERLACE | CB_SMK_Y_DOUBLE)) ? 2 : 1;
+    m->s.Version = v->tag;
+    m->s.Width = v->width;
+    m->s.Height = v->height * (DWORD)m->yscale;
+    m->s.Frames = v->frames;
+    m->s.MSPerFrame = (DWORD)(v->ms_per_frame + 0.5);
+    m->s.SmackerType = v->flags;
+    for (int i = 0; i < 7; i++) {
+        m->s.LargestInTrack[i] = v->track[i].largest;
+        m->s.TrackType[i] = v->track[i].rate ? (v->track[i].rate | (v->track[i].packed ? 0x80000000u : 0) |
+                            (v->track[i].bits == 16 ? 0x20000000u : 0) | (v->track[i].channels == 2 ? 0x10000000u : 0)) : 0;
+    }
+    m->s.OpenFlags = flags;
+    m->sound_on = 1;
+    advance(m);
+    m->t0 = GetTickCount();
+    lg("SmackOpen: %lu x %lu (stored %lu high%s), %lu frames, %lu ms a frame", (unsigned long)m->s.Width,
+       (unsigned long)m->s.Height, (unsigned long)v->height, m->yscale == 2 ? ", interlaced" : "",
+       (unsigned long)m->s.Frames, (unsigned long)m->s.MSPerFrame);
+    return m;
+}
+
+void WINAPI ci_SmackClose(void *p)
+{
+    smk *m = p;
+    if (!m) return;
+    cb_smk_close(m->v);
+    free(m->file);
+    free(m);
+}
+
+DWORD WINAPI ci_SmackSoundUseDirectSound(void *ds) { UNUSED(ds); return 1; }
+
+void WINAPI ci_SmackVolumePan(void *p, DWORD tracks, DWORD vol, DWORD pan) { UNUSED(p); UNUSED(tracks); UNUSED(vol); UNUSED(pan); }
+
+/* nonzero while it isn't time for the current frame yet */
+DWORD WINAPI ci_SmackWait(void *p)
+{
+    smk *m = p;
+    double due = m->t0 + m->s.FrameNum * m->v->ms_per_frame;
+    if ((double)GetTickCount() >= due) return 0;
+    Sleep(1);                                   /* ours: the game polls in a tight loop */
+    return 1;
+}
+
+void WINAPI ci_SmackColorRemap(void *p, const void *pal, DWORD n, DWORD type)
+{
+    UNUSED(p); UNUSED(pal); UNUSED(n); UNUSED(type);   /* the game remaps to the video's own palette */
+}
+
+DWORD WINAPI ci_SmackSoundOnOff(void *p, DWORD on) { ((smk *)p)->sound_on = (int)on; return 1; }
+
+DWORD WINAPI ci_SmackGoto(void *p, DWORD frame)
+{
+    smk *m = p;
+    cb_smk_rewind(m->v);
+    if (frame >= m->s.Frames) frame = m->s.Frames ? m->s.Frames - 1 : 0;
+    BYTE pal[772];
+    int newpal = 0;
+    for (DWORD i = 0; i <= frame; i++) {
+        advance(m);
+        if (m->s.NewPalette) { newpal = 1; memcpy(pal, m->s.Palette, sizeof pal); }
+    }
+    if (newpal) { memcpy(m->s.Palette, pal, sizeof pal); m->s.NewPalette = 1; }
+    m->s.FrameNum = frame;
+    m->t0 = GetTickCount() - (DWORD)(frame * m->v->ms_per_frame);
+    return 0;
+}
+
+void WINAPI ci_SmackToBuffer(void *p, DWORD left, DWORD top, DWORD pitch, DWORD h, void *buf, DWORD flags)
+{
+    smk *m = p;
+    m->left = left; m->top = top; m->pitch = pitch; m->bh = h; m->buf = buf; m->bflags = flags;
+}
+
+DWORD WINAPI ci_SmackDoFrame(void *p)
+{
+    smk *m = p;
+    int stride;
+    const BYTE *px = cb_smk_pixels(m->v, &stride);
+    if (!m->buf || !px) return 0;
+    int dbl = m->v->flags & CB_SMK_Y_DOUBLE;
+    for (DWORD y = 0; y < m->v->height; y++) {
+        DWORD dy = m->top + y * (DWORD)m->yscale;
+        for (int k = 0; k < (dbl ? 2 : 1); k++, dy++) {
+            if (dy >= m->bh) break;
+            DWORD w = m->v->width;
+            if (m->left + w > m->pitch) w = m->left < m->pitch ? m->pitch - m->left : 0;
+            memcpy(m->buf + (size_t)dy * m->pitch + m->left, px + (size_t)y * stride, w);
+        }
+    }
+    m->rect_pending = 1;
+    m->s.LastRectx = (LONG)m->left; m->s.LastRecty = (LONG)m->top;
+    m->s.LastRectw = (LONG)m->s.Width; m->s.LastRecth = (LONG)m->s.Height;
+    if (m->s.LastRecty + m->s.LastRecth > (LONG)m->bh) m->s.LastRecth = (LONG)m->bh - m->s.LastRecty;
+    m->s.NewPalette = 0;
+    return 0;
+}
+
+/* the changed rectangles since SmackDoFrame, one per call: we give the whole frame once */
+DWORD WINAPI ci_SmackToBufferRect(void *p, DWORD flags)
+{
+    UNUSED(flags);
+    smk *m = p;
+    if (!m->rect_pending) return 0;
+    m->rect_pending = 0;
+    return 1;
+}
+
+void WINAPI ci_SmackNextFrame(void *p)
+{
+    smk *m = p;
+    if (m->s.FrameNum + 1 >= m->s.Frames) return;
+    m->s.FrameNum++;
+    advance(m);
+}

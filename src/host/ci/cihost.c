@@ -9,8 +9,8 @@
  *   LoadAccelerators with hInstance 0x400000) work on that copy as they are.
  * - Every import is bound by us through a small stub that logs the function's first call (all calls with
  *   --trace) and then jumps to the real function or to ours.
- * - Ours so far: the registry (an in-memory key with the values the game reads), smackw32.dll (stubs: no
- *   videos yet), DirectDraw (ci_ddraw.c: scaled into the game's window, which RegisterClass / GetCursorPos
+ * - Ours so far: the registry (an in-memory key with the values the game reads), smackw32.dll (ci_smack.c, on FFmpeg's
+ *   Smacker decoder; no video sound yet), DirectDraw (ci_ddraw.c: scaled into the game's window, which RegisterClass / GetCursorPos
  *   wrap for the mouse), DirectSoundCreate (fails for now: the game carries on without sound), GetModuleHandle /
  *   GetModuleFileName (the game's own module), GetCommandLine, and MessageBox (logged; shown only with
  *   --msgbox, so test runs never block).  The real DirectX is never used (user's decision: the game's own
@@ -213,29 +213,6 @@ static LONG WINAPI my_RegSetValueExA(HKEY k, LPCSTR name, DWORD res, DWORD type,
     return ERROR_SUCCESS;
 }
 
-/* --- ours: smackw32.dll (stubs; Smacker playback comes later) --------------------------------------------- */
-
-static void *WINAPI my_SmackOpen(const char *name, DWORD flags, DWORD extra)
-{
-    lg("SmackOpen(\"%s\", %#lx, %#lx): no Smacker yet", name ? name : "(handle)", (unsigned long)flags,
-       (unsigned long)extra);
-    return NULL;
-}
-static void WINAPI my_SmackClose(void *s) { UNUSED(s); }
-static DWORD WINAPI my_SmackSoundUseDirectSound(void *ds) { UNUSED(ds); return 1; }
-static void WINAPI my_SmackVolumePan(void *s, DWORD a, DWORD b, DWORD c) { UNUSED(s); UNUSED(a); UNUSED(b); UNUSED(c); }
-static DWORD WINAPI my_SmackWait(void *s) { UNUSED(s); return 0; }
-static void WINAPI my_SmackColorRemap(void *s, const void *p, DWORD n, DWORD t) { UNUSED(s); UNUSED(p); UNUSED(n); UNUSED(t); }
-static DWORD WINAPI my_SmackSoundOnOff(void *s, DWORD on) { UNUSED(s); UNUSED(on); return 0; }
-static DWORD WINAPI my_SmackGoto(void *s, DWORD f) { UNUSED(s); UNUSED(f); return 0; }
-static void WINAPI my_SmackToBuffer(void *s, DWORD l, DWORD t, DWORD p, DWORD h, const void *b, DWORD f)
-{
-    UNUSED(s); UNUSED(l); UNUSED(t); UNUSED(p); UNUSED(h); UNUSED(b); UNUSED(f);
-}
-static DWORD WINAPI my_SmackDoFrame(void *s) { UNUSED(s); return 0; }
-static DWORD WINAPI my_SmackToBufferRect(void *s, DWORD f) { UNUSED(s); UNUSED(f); return 0; }
-static void WINAPI my_SmackNextFrame(void *s) { UNUSED(s); }
-
 /* --- binding ------------------------------------------------------------------------------------------------- */
 
 static const struct { const char *dll, *name; void *fn; } OURS[] = {
@@ -252,18 +229,18 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"advapi32.dll", "RegCloseKey", (void *)my_RegCloseKey},
     {"advapi32.dll", "RegQueryValueExA", (void *)my_RegQueryValueExA},
     {"advapi32.dll", "RegSetValueExA", (void *)my_RegSetValueExA},
-    {"smackw32.dll", "_SmackOpen@12", (void *)my_SmackOpen},
-    {"smackw32.dll", "_SmackClose@4", (void *)my_SmackClose},
-    {"smackw32.dll", "_SmackSoundUseDirectSound@4", (void *)my_SmackSoundUseDirectSound},
-    {"smackw32.dll", "_SmackVolumePan@16", (void *)my_SmackVolumePan},
-    {"smackw32.dll", "_SmackWait@4", (void *)my_SmackWait},
-    {"smackw32.dll", "_SmackColorRemap@16", (void *)my_SmackColorRemap},
-    {"smackw32.dll", "_SmackSoundOnOff@8", (void *)my_SmackSoundOnOff},
-    {"smackw32.dll", "_SmackGoto@8", (void *)my_SmackGoto},
-    {"smackw32.dll", "_SmackToBuffer@28", (void *)my_SmackToBuffer},
-    {"smackw32.dll", "_SmackDoFrame@4", (void *)my_SmackDoFrame},
-    {"smackw32.dll", "_SmackToBufferRect@8", (void *)my_SmackToBufferRect},
-    {"smackw32.dll", "_SmackNextFrame@4", (void *)my_SmackNextFrame},
+    {"smackw32.dll", "_SmackOpen@12", (void *)ci_SmackOpen},
+    {"smackw32.dll", "_SmackClose@4", (void *)ci_SmackClose},
+    {"smackw32.dll", "_SmackSoundUseDirectSound@4", (void *)ci_SmackSoundUseDirectSound},
+    {"smackw32.dll", "_SmackVolumePan@16", (void *)ci_SmackVolumePan},
+    {"smackw32.dll", "_SmackWait@4", (void *)ci_SmackWait},
+    {"smackw32.dll", "_SmackColorRemap@16", (void *)ci_SmackColorRemap},
+    {"smackw32.dll", "_SmackSoundOnOff@8", (void *)ci_SmackSoundOnOff},
+    {"smackw32.dll", "_SmackGoto@8", (void *)ci_SmackGoto},
+    {"smackw32.dll", "_SmackToBuffer@28", (void *)ci_SmackToBuffer},
+    {"smackw32.dll", "_SmackDoFrame@4", (void *)ci_SmackDoFrame},
+    {"smackw32.dll", "_SmackToBufferRect@8", (void *)ci_SmackToBufferRect},
+    {"smackw32.dll", "_SmackNextFrame@4", (void *)ci_SmackNextFrame},
 };
 
 static void *ours(const char *dll, const char *name)

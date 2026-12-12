@@ -21,4 +21,18 @@ void ci_shot_at(DWORD ms, const char *path);    /* --shot MS:FILE (from the host
 ATOM WINAPI ci_RegisterClassA(const WNDCLASSA *wc);
 BOOL WINAPI ci_GetCursorPos(POINT *p);
 
+/* ci_smack.c: our smackw32.dll */
+void *WINAPI ci_SmackOpen(const char *name, DWORD flags, DWORD extra);
+void WINAPI ci_SmackClose(void *p);
+DWORD WINAPI ci_SmackSoundUseDirectSound(void *ds);
+void WINAPI ci_SmackVolumePan(void *p, DWORD tracks, DWORD vol, DWORD pan);
+DWORD WINAPI ci_SmackWait(void *p);
+void WINAPI ci_SmackColorRemap(void *p, const void *pal, DWORD n, DWORD type);
+DWORD WINAPI ci_SmackSoundOnOff(void *p, DWORD on);
+DWORD WINAPI ci_SmackGoto(void *p, DWORD frame);
+void WINAPI ci_SmackToBuffer(void *p, DWORD left, DWORD top, DWORD pitch, DWORD h, void *buf, DWORD flags);
+DWORD WINAPI ci_SmackDoFrame(void *p);
+DWORD WINAPI ci_SmackToBufferRect(void *p, DWORD flags);
+void WINAPI ci_SmackNextFrame(void *p);
+
 #endif

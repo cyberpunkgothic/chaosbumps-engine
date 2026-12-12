@@ -1,0 +1,4 @@
+# CIsland.exe (The Lost World: Chaos Island) function names for Ghidra: GAME=ci tools/re/ghidra.sh annotate
+# ADDR NAME [thiscall|stdcall|cdecl]   - names are ours, from reading the code (see doc/chaosisland.md)
+0x456690 __ftol
+0x44B680 smk_frame
