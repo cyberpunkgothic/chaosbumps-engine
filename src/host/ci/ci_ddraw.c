@@ -335,6 +335,19 @@ static void set_fullscreen(HWND w, int on)
        (long)g_sw, (long)g_sh, (long)g_ox, (long)g_oy);
 }
 
+/* The window's X (ours, user's request 2026-12-12).  The game greys out Close in the system menu right after
+ * making its window (0x433xxx: EnableMenuItem(GetSystemMenu, SC_CLOSE, MF_GRAYED)) and its window procedure
+ * ignores WM_CLOSE: on the real thing the window was a title-less full-screen pop-up.  Ours is an ordinary
+ * window, so Close is enabled again, and WM_CLOSE (the X, Alt+F4) asks first, then ends the run as --for does.
+ * Not through the game: its WM_COMMAND 0x9C47 only posts WM_QUIT, which its page loops ignore; the menu's QUIT
+ * ends the page loop (0x433850, next page -1) and then 0x433620 tears down: it stores an FPS figure, restores
+ * the display mode (ours: nothing) and exits.  Settings are already saved as they change and a mission isn't
+ * saved on quitting, so nothing is lost by leaving at once.  Scripted runs don't ask. */
+static void enable_close(HWND w)
+{
+    EnableMenuItem(GetSystemMenu(w, FALSE), SC_CLOSE, MF_BYCOMMAND | MF_ENABLED);
+}
+
 static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK) {
@@ -362,8 +375,20 @@ static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             if (g_lock) lock_pointer(w); else unclip();
         }
         return 0;
+    } else if (m == WM_CLOSE) {
+        if (!g_scripted) {
+            unclip();
+            if (MessageBoxA(w, "Quit Chaos Island?\n\nAnything since your last save will be lost.", "Chaos Island",
+                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+                return 0;
+        }
+        lg("close: quitting");
+        ci_record_stop();
+        ExitProcess(0);                              /* never returns */
     } else if (m == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) {
         unclip();
+    } else if (m == WM_ACTIVATE) {
+        enable_close(w);
     } else if (m == WM_ENTERSIZEMOVE) {
         g_moving = 1; unclip();
     } else if (m == WM_EXITSIZEMOVE) {
@@ -404,6 +429,11 @@ static DWORD WINAPI input_thread(void *arg)
     for (int i = 0; i < g_nin; i++) {
         while (ci_ms() < g_in[i].ms || !g_hwnd) Sleep(5);
         HWND w = g_hwnd;
+        if (g_in[i].key == CI_CLOSE) {
+            PostMessageA(w, WM_CLOSE, 0, 0);
+            lg("test: close");
+            continue;
+        }
         if (g_in[i].key < 0) {                  /* --unfocus: what Windows sends a window that loses / gets focus */
             int on = g_in[i].key == CI_REFOCUS;
             g_test_unfocused = !on;
@@ -484,6 +514,9 @@ static void make_window(HWND w)
     SetWindowPos(w, HWND_NOTOPMOST, wa.left + (wa.right - wa.left - ww) / 2, wa.top + (wa.bottom - wa.top - wh) / 2,
                  ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     lg("window made %d x %d (picture %dx)", ww, wh, k);
+    enable_close(w);
+    lg("Close in the system menu: %s", GetMenuState(GetSystemMenu(w, FALSE), SC_CLOSE, MF_BYCOMMAND) & MF_GRAYED
+       ? "still greyed" : "enabled");
     if (ci_setting_get("fullscreen", 0)) set_fullscreen(w, 1);    /* as it was left last time */
 }
 

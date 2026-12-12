@@ -452,3 +452,20 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   `fullscreen=1` preset. The log shows full screen on at start (client 2560 x 1440, picture 1920 x 1440 at
   320,0), off at 5 s (1280 x 960), and on again at 7 s; the setting was saved. The mouse in full screen
   goes through the same `to_game` mapping as in a window.
+
+## The window's X (12 December 2026)
+
+- **Why it was greyed:** the game does it. Right after making its window it calls
+  `EnableMenuItem(GetSystemMenu(w), SC_CLOSE, MF_GRAYED)` (0x43315E), and its window procedure returns 0 for
+  `WM_CLOSE`. On the real thing the window was a title-less full-screen pop-up, so it had no X to offer.
+- **Ours:** `make_window` enables Close again (`enable_close`, also on every activation). The log says
+  "Close in the system menu: enabled" (the game greys it at 47 ms, we enable it at 109 ms). `WM_CLOSE` (the X
+  or Alt+F4) asks "Quit Chaos Island? Anything since your last save will be lost." (No is the default), then
+  ends the run the way `--for` does (`ci_record_stop`, `ExitProcess(0)`).
+- **Why not through the game:** its `WM_COMMAND 0x9C47` only calls `PostQuitMessage`, and its page loops ignore
+  WM_QUIT (tried: the game kept running). The menu's QUIT ends the page loop instead (0x433850: next page -1).
+  0x433620 then tears down: it stores an FPS figure (`RegSetValueEx("FPS")`), `DestroyWindow`, and
+  `ExitProcess(1)`. Settings are saved as they change, and a mission isn't saved on quitting, so leaving at
+  once loses nothing the menu's QUIT would keep.
+- **Test aid:** `--close MS` sends `WM_CLOSE`. Scripted runs don't ask. Checked in the intro (6 s) and on
+  the main menu (12 s): exit 0 at once both times.

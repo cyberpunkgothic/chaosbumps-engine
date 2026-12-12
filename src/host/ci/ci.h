@@ -29,6 +29,7 @@ void ci_input_at(DWORD ms, int key, int x, int y);   /* key 0 = a left click at 
                                                        CI_UNFOCUS / CI_REFOCUS: as if the window lost / got focus */
 #define CI_UNFOCUS (-1)
 #define CI_REFOCUS (-2)
+#define CI_CLOSE (-3)                                       /* --close: the window's X (WM_CLOSE) */
 extern volatile LONG g_test_unfocused;          /* --unfocus: the focus the sound mixer sees */
 
 /* ci_ddraw.c: our DirectDraw, drawn scaled into the game's window */

@@ -642,6 +642,9 @@ int main(int argc, char **argv)
             if (sscanf(argv[++i], "%u:%u", &ms, &vk) != 2) { fprintf(stderr, "--key MS:VK\n"); return 2; }
             ci_input_at(ms, (int)vk, 0, 0);
         }
+        else if (!strcmp(argv[i], "--close") && i + 1 < argc) {      /* the window's X at MS (tests) */
+            ci_input_at((DWORD)strtoul(argv[++i], NULL, 10), CI_CLOSE, 0, 0);
+        }
         else if (!strcmp(argv[i], "--unfocus") && i + 1 < argc) {
             unsigned a, b;
             if (sscanf(argv[++i], "%u:%u", &a, &b) != 2 || b < a) { fprintf(stderr, "--unfocus FROM_MS:TO_MS\n"); return 2; }
