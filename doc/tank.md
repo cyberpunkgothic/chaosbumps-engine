@@ -76,7 +76,10 @@ mountain copies at +-15000 / 20000, **12 `S`**. **Shipped bug**: `S` (a dark gre
 goes through the enemy reader but the file has no direction / speed after its colour, so it reads
 `C 12 / -1500 0 4700` as direction (0, 12, -1500) and speed **4700**, then stops at the next `F`: the 7
 later copies (4 buildings, 3 yellow `M`s) never load and the building is a type 2 "enemy" moving 4700 a
-tick. To be checked against the original (radar: 4 enemy blips, one gone at once).
+tick. **Seen in the original** (user, 12 December 2026): a green shape flies across the screen in the
+distance (always there); too fast to see on the radar. **USER DECISION: fix it in our port.** Planned fix
+(pending the user's OK): read `S` as a still building (like `M`: no direction / speed, no AI, not on the
+radar), so the file reads to the end and the 4 building and 3 yellow copies appear.
 
 ## The game object (type 0x0D, 0x70 bytes, vtable 0x43F460)
 
