@@ -1,0 +1,83 @@
+# HorrorLand: bugs, oversights, leftovers and easter eggs
+
+A once-over of the shipped files (12 December 2026), from the fan-merged disc in `.tmp/work/hl`, whose
+`disk1.cfs`, `disk2.cfs`, `index.mdi` and `gb.exe` match the original two discs byte for byte. Scratch
+work (not in git) is in `.tmp/audit/`: `dis_all.txt` (every script disassembled), `refs.py` (archive
+entries against the names that scripts and gb.exe use), `dead.py` (unreachable code and one-sided
+flags), and Ghidra decompiles `d_*.c`.
+
+## Shipped bugs
+
+- **Riddle 5 has no video.** The riddle wall (wv130, op 1E sub 0 at 0x40C710) plays riddle *n* from a
+  19-name table in gb.exe (0x442888). Entries 1 (`wv130r2.gvd`), 5 (`wv130r7.gvd`) and 13
+  (`wv130n4.gvd`) are not on the disc. Riddle 1 is never unlocked (flag `$80000003` is never set) and
+  entry 13 is never asked for, but **bb200 unlocks riddle 5** (`$80000007 = 1`,
+  `$C0000051 = 5`, at bb200 0x08A0). Back at the wall, the load fails quietly: the file lookup
+  (0x4065B0) returns 0 for an unknown name, so there's no disk prompt and nothing plays. Because nothing
+  plays, `END_ridwall` never arrives, the wall's busy flag `$80000000` stays set, and the wall ignores
+  clicks until you leave the scene. Riddle 5 is marked as seen, but when the cycle of seen riddles is
+  reset it comes up again. Our VMs do the same thing (`overlay video ... not found`). This hasn't been
+  confirmed in the running original.
+- **ms230 checks a flag nothing sets.** `if $80000120: set $800000DA, 1` runs at scene start, but no
+  script writes `$80000120`. So `$800000DA` is never set, and the scene's first branch (hide
+  `#311A0B0C`) never runs.
+
+## Cut or disabled content
+
+- **Three riddle videos were cut** (above). wv130 also holds unreachable code (0x03F0 to 0x0531,
+  after an `end`) listing the riddle videos in 19 numbered slots, with slots 2, 4 and 7 left empty. It
+  looks like the older version of the table that gb.exe now holds.
+- **A developer shortcut in Vv300 (Space).** The `KEY_SPACE` handler (`#20CDCC89`) starts with `end`.
+  The code after it would set `$8000008F` and `$800000A9` and show `#0F8E9BAC`, the item you normally
+  get in vv420 and use in dc400. That is a skip-ahead someone disabled with an `end` and never removed.
+- **`profile1.gsf`, "Finding Optimal Drawing Mode".** It's in both archives, but no script or gb.exe
+  names it. It's a 3088x348 panorama of a HorrorLand street under a flat blue sky, with that caption
+  and two looping sounds. Probably an early speed-test scene: gb.exe instead times the CPU itself on
+  first run (0x40A830, saved as `CPU_PROFILE`) and picks `LowMode`. The street art looks like an early
+  version. Preview: `build/preview/profile1_unused_test_scene.png`.
+- **Template leftovers.** About 40 scenes carry the hover handler that sets the "back" pointer with no
+  entry point, so it can never run (the scene has no left hot spot). spray.gsf ships its own source
+  (below), which shows the template: `OVER_hotspotR` = right, `OVER_hotspotL` = back.
+
+## Easter eggs and hidden things
+
+- **`fizbin`, the maze cheat** (0x422150). In a 3D maze, type f-i-z-b-i-n one key at a time. After
+  that, single keys do the following:
+  - **T** collects every token (counted as picked up and removed from the maze).
+  - **I** stops the beast or mummy ending the maze when it catches you. A 10x10 white square at the
+    top left shows it's on.
+  - **C** toggles a flag on the player, probably walking through walls.
+  - **D** toggles a render setting.
+  - **1, 2, 4** set the renderer's mode (2 is the default), probably the pixel size.
+  
+  The name is the made-up card game from Star Trek's "A Piece of the Action". It isn't in our port yet.
+- **The tank game** (code 1313 at the vv321 cash machine), already ported: [[tank]]. tank.3d is dated
+  18 August 1996, two months older than everything else, and contains the shipped "S" bug.
+- **gb.exe version info:** Comments "I like cheese"; InternalName "GWG Story Engine".
+- **A developer path in gb.exe:** `D:\Dev\bits\zeckdec.cpp` (an assert message for the picture
+  decompressor).
+- **spray.gsf contains its own script source**, as plain text in the file: comments, the template
+  note "; replace wv100.gsf with correct destination / and 1000 with the scroll position to go to", a
+  sound called `Spray.wav`, and the pointer animation source (`label coin`, `knocking`, `back`...).
+
+## Oversights in the files
+
+- **34 videos only exist in the small (320-wide) version**, for example `wolfrun`, `wv100v1`,
+  `vv420r1`, `ms200*rail`, `xx_vv`, `dc2_1`. So High Performance mode still shows them at half size,
+  doubled. 104 videos come in only the full version; the rest come in both.
+- **AUTORUN.INF** runs `SETUP95.EXE` and names `setup\hland.ico` and `setup\dxinstall.exe`, none of
+  which is on the fan-merged disc (not checked on the original two discs).
+- **readme.txt:**
+  - "meeet" and "constrast".
+  - "If you are using Notepad to read file" is missing a word.
+  - The contents list section 4.4 as "OTHER PROBLEMS", but the heading says "OTHER ISSUES
+    TROUBLESHOOTING".
+  - "set to less than high color (16-, 24- and 32-bit color)" reads backwards.
+  - A double space in "make it  easier".
+- **gboption.exe help text:**
+  - "If your video performance is poor. Make sure that this option is not checked." is two halves of
+    one sentence.
+  - "a 4X CD-ROM drive, and fast Pentium processor" is missing an "a".
+  - The readme calls the option "High Performance video mode"; the dialog says "High Performance Mode".
+- **Mixed-case file names** in the archives (`Vv300.gsf`, `WV810.GSF`, `Vv1_2.gvd`). These are harmless
+  because lookups ignore case.
