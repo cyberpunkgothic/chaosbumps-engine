@@ -194,6 +194,10 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     {0x420E9C, {0xB8, 16, 0, 0, 0}, {0xB8, 32, 0, 0, 0}, 5, "scroll speed 3: 32 pixels a frame"},
     /* music off stays off: push -1; push 0x46251B -> jmp music_play_hook (target filled in by set_music_hook) */
     {0x40BFD0, {0x6A, 0xFF, 0x68, 0x1B, 0x25, 0x46, 0x00}, {0xE9, 0, 0, 0, 0, 0x90, 0x90}, 7, "music off stays off"},
+    /* sub esp, 8; push ebx; push esi; push edi -> jmp sfx_play_hook (sample play: trace, voices) */
+    {0x425D60, {0x83, 0xEC, 0x08, 0x53, 0x56, 0x57}, {0xE9, 0, 0, 0, 0, 0x90}, 6, "sample play hook"},
+    /* sub esp, 0xC; mov al, [ecx + 0x24] -> jmp sfx_play3d_hook (positional sample play) */
+    {0x425E30, {0x83, 0xEC, 0x0C, 0x8A, 0x41, 0x24}, {0xE9, 0, 0, 0, 0, 0x90}, 6, "positional sample play hook"},
 };
 
 /* Music switched off came back (Laprad's review, 1997; our fix, 13 December 2026).  The one music player is
@@ -219,13 +223,64 @@ static __declspec(naked) void music_play_hook(void)
     }
 }
 
-static void set_music_hook(void)
+/* Every non-positional sample goes through 0x425D60 (thiscall game, sample; sample[0] = its DirectSound
+ * buffer).  sfx_seen runs first: CI_SNDTRACE=1 logs who asked for what (voice hunting, 13 December 2026). */
+#define CI_SFX_PLAY 0x425D60
+static int g_sndtrace = -1;
+static void __cdecl sfx_seen(DWORD from, void **sample)
+{
+    if (g_sndtrace < 0) g_sndtrace = getenv("CI_SNDTRACE") != NULL;
+    if (g_sndtrace) lg("sfx from %08lX sample %p buffer %p", (unsigned long)(from - 5), (void *)sample, sample ? sample[0] : NULL);
+}
+static __declspec(naked) void sfx_play_hook(void)
+{
+    __asm {
+        pushad                          ; 32 bytes: the return address is now at esp+32, the sample at esp+36
+        push dword ptr [esp + 36]
+        push dword ptr [esp + 36]       ; (esp moved by 4: this is the return address)
+        call sfx_seen
+        add esp, 8
+        popad
+        sub esp, 8                      ; the three instructions the jump replaced
+        push ebx
+        push esi
+        push edi
+        push CI_SFX_PLAY + 6
+        ret
+    }
+}
+
+#define CI_SFX_PLAY3D 0x425E30
+static __declspec(naked) void sfx_play3d_hook(void)
+{
+    __asm {
+        pushad
+        push dword ptr [esp + 36]
+        push dword ptr [esp + 36]
+        call sfx_seen
+        add esp, 8
+        popad
+        sub esp, 0xC                    ; the two instructions the jump replaced
+        mov al, byte ptr [ecx + 0x24]
+        push CI_SFX_PLAY3D + 6
+        ret
+    }
+}
+
+static void set_jump(DWORD at, void *to)
 {
     for (size_t i = 0; i < sizeof PATCHES / sizeof PATCHES[0]; i++)
-        if (PATCHES[i].at == CI_MUSIC_PLAY) {
-            DWORD rel = (DWORD)(UINT_PTR)music_play_hook - (CI_MUSIC_PLAY + 5);
+        if (PATCHES[i].at == at) {
+            DWORD rel = (DWORD)(UINT_PTR)to - (at + 5);
             memcpy(PATCHES[i].now + 1, &rel, 4);
         }
+}
+
+static void set_music_hook(void)
+{
+    set_jump(CI_MUSIC_PLAY, music_play_hook);
+    set_jump(CI_SFX_PLAY, sfx_play_hook);
+    set_jump(CI_SFX_PLAY3D, sfx_play3d_hook);
 }
 
 static void set_frame_ms(int ms)

@@ -13,6 +13,7 @@
 
 #include <mmsystem.h>
 #include <dsound.h>
+#include <intrin.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -373,7 +374,7 @@ static HRESULT WINAPI b_Play(dsbuf *b, DWORD r1, DWORD prio, DWORD flags)
     UNUSED(r1); UNUSED(prio);
     FIRST("Buffer::Play");
     if (b->primary) return DS_OK;
-    if (dst()) lg("ds %p Play flags %#lx (pos %.0f)", (void *)b, (unsigned long)flags, b->pos);
+    if (dst()) lg("ds %p Play flags %#lx (pos %.0f) from %p", (void *)b, (unsigned long)flags, b->pos, _ReturnAddress());
     EnterCriticalSection(&g_cs);
     b->playing = 1;
     b->looping = (flags & DSBPLAY_LOOPING) != 0;
