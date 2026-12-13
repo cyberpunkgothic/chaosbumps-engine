@@ -720,8 +720,9 @@ request that op 1E sub 1 left in game +4 after each one. At the end it unloads, 
 (0x404F80; a held item goes back to the scene list) and calls 0x412000(2).
 
 **Options** (`options.gsf`; switch 0x42083C): the menu reads SAVE GAME, LOAD GAME, CONTINUE, RESTART, SCORE, ABOUT, QUIT. 0 = **quit** (+0x54 = 1, the
-quit flag); 1 = continue (back); 2 = save (a held
-item is put in the purse first, 0x40F850); 3 = restore; 4 = new game (clear every variable 0x40BCE0, mazes
+quit flag); 1 = continue (back); 2 = save (calls the stow 0x40F850 first, but the options menu has already parked the game's held object and
+holds its own pointer, so it does nothing: a held item stays held in the save; user-tested with the chalk,
+13 December 2026); 3 = restore; 4 = new game (clear every variable 0x40BCE0, mazes
 won = 0, drop a held item, reload `purse.gsf`, go to `ENTRY.GSF`); 5 = show the page named in a2
 (`score.gsf`, `about.gsf`; 0x420860 runs it the same way).
 
