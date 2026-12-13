@@ -4,7 +4,8 @@
 
     xref.py EXE xref ADDR...      every place the 32-bit value ADDR appears in the code
     xref.py EXE dis ADDR [N]      disassemble N instructions from ADDR
-    xref.py EXE calls ADDR...     every call to ADDR, with the 6 instructions before it"""
+    xref.py EXE calls ADDR...     every call to ADDR, with the 6 instructions before it
+    xref.py EXE callers ADDR...   every E8 call to ADDR by byte scan (gets past data; may include false hits)"""
 import pefile, sys, struct
 from capstone import Cs, CS_ARCH_X86, CS_MODE_32
 if len(sys.argv) < 3:
@@ -37,3 +38,10 @@ elif sys.argv[2] == 'calls':        # calls TARGET...: every call site, with the
             print('--', ins.op_str, 'from', hex(ins.address))
             for w in win:
                 print('  %08x %-6s %s' % (w.address, w.mnemonic, w.op_str))
+elif sys.argv[2] == 'callers':      # callers TARGET...: every E8 rel32 that lands on TARGET (a byte scan, so
+    tg = {int(a, 16) for a in sys.argv[3:]}     # it gets past data that stops 'calls'; may include false hits)
+    for p in range(len(code) - 4):
+        if code[p] == 0xE8:
+            to = (va0 + p + 5 + struct.unpack_from('<i', code, p + 1)[0]) & 0xFFFFFFFF
+            if to in tg:
+                print('%08x calls %08x' % (va0 + p, to))
