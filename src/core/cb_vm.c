@@ -334,6 +334,9 @@ struct cb_vm {
     double hold_until;          /* > 0: its last frame is held until this time (our fix) */
     char dest[64];
     int dest_scroll;
+    char dest_from[64];         /* the scene that started the transition, and its scroll then (0x411C50 local_24) */
+    int dest_from_scroll;
+    int dest_cancelled;         /* Space while the transition played: back to dest_from instead (0x411E52) */
     char maze_from[64];         /* the scene a drop into a maze left, and its scroll: where quitting returns */
     int maze_from_scroll, maze_drop;
     /* the shell */
@@ -2260,6 +2263,13 @@ static void video_scene_step(cb_vm *vm)
     if (!p->is_paused && ov_position(p, vm->t) >= (s64)p->g.n) {
         mgr_stop(vm, p, 1);
         say(vm, "video scene: video ended at frame %lld", (long long)p->cur);
+        /* 0x411B03: the scene loop's end raises LEAVING in the video scene (dc850r1 and wolfrun drop what the
+         * hand holds) */
+        {
+            u32 loff;
+            if (vm->scene->has_script && entry(&vm->scene->script, H_LEAVING, &loff)) say(vm, "LEAVING");
+        }
+        raise_event(vm, H_LEAVING);
         if (vm->has_dest && !p->skipped && p->g.n > 0) {
             vm->hold_until = vm->t + TRANSITION_HOLD_MS;
             say(vm, "video scene: last frame held %.0f ms (our fix)", TRANSITION_HOLD_MS);
@@ -2952,6 +2962,7 @@ cb_vm *cb_vm_new(cb_vm_open_fn open, void *ctx, double fps)
     vm->open = open; vm->ctx = ctx;
     vm->frame_ms = 1000 / fps;
     vm->rand_s = 1;
+    vm->f5c = VI(1);            /* game +0x5C: set, so Space skips a transition (the intro) and goes on */
     vm->next_anim = ANIM_MS;
     return vm;
 }
@@ -3595,7 +3606,9 @@ static void key(cb_vm *vm, int vk)
         return;
     }
     if (vk == 0x0D) return;
-    if (vk == 0x20 && vm->player && !truthy(vm->f5c)) { cb_vm_skip_video(vm); return; }
+    /* 0x410F6F: Space while a full-screen video plays always stops it (0x423530) and raises nothing; with game
+     * +0x5C clear it also sets +0x38, which cancels a transition's goto (see cb_vm_skip_video) */
+    if (vk == 0x20 && vm->player) { cb_vm_skip_video(vm); return; }
     u32 h = vk == 0x20 ? H_KEY_SPACE : vk == 0x25 ? H_KEY_LEFT : vk == 0x26 ? H_KEY_UP : vk == 0x27 ? H_KEY_RIGHT
           : vk == 0x28 ? H_KEY_DOWN : (H_KEY + 2u * (u32)vk) & 0x7FFFFFFF;
     post(vm, h);
@@ -3815,6 +3828,9 @@ static int follow_once(cb_vm *vm, int r)
                 vm->has_dest = 1;
                 snprintf(vm->dest, sizeof vm->dest, "%s", s.scene);
                 vm->dest_scroll = s.scroll;
+                vm->dest_cancelled = 0;
+                snprintf(vm->dest_from, sizeof vm->dest_from, "%s", vm->scene ? vm->scene->name : "");
+                vm->dest_from_scroll = vm->scene ? vm->scene->scroll : 0;
                 r = guarded_load(vm, s.video, 0);
                 if (has_ext(s.scene, ".maz")) maze_sync(vm);
             } else if (has_ext(s.scene, ".maz")) {
@@ -3827,7 +3843,17 @@ static int follow_once(cb_vm *vm, int r)
             char d[64];
             snprintf(d, sizeof d, "%s", vm->dest);
             vm->has_dest = 0;
+            vm->f5c = VI(1);                        /* 0x411E29: every transition sets +0x5C again */
             if (has_ext(d, ".maz")) return maze_stop(vm, d);   /* the host runs the maze (cb_maze.c) */
+            if (vm->dest_cancelled && vm->dest_from[0]) {
+                /* 0x411E52: Space during the transition: no destination; the goto's own scene again, at its
+                 * scroll when the goto began (KB Q158241's "Esc restarts the dance": it was Space, user 13 Dec 2026) */
+                vm->dest_cancelled = 0;
+                say(vm, "back to %s scroll %d (transition skipped)", vm->dest_from, vm->dest_from_scroll);
+                snprintf(d, sizeof d, "%s", vm->dest_from);
+                r = guarded_load(vm, d, vm->dest_from_scroll);
+                continue;
+            }
             r = guarded_load(vm, d, vm->dest_scroll);
         } else {
             break;
@@ -3879,9 +3905,14 @@ u8 *cb_vm_save_blob(cb_vm *vm, size_t *n) { return save_blob(vm, n); }
 int cb_vm_skip_video(cb_vm *vm)
 {
     cb_overlay *p = vm->player;
-    if (!p || truthy(vm->f5c)) return 0;
+    if (!p) return 0;
     p->f0 = p->g.n; p->t0 = vm->t; p->is_paused = 0;
     p->cur = (s64)p->g.n - 1;              /* the rest of its object blocks are not delivered */
+    if (vm->has_dest && vm->hold_until <= 0 && !truthy(vm->f5c)) {  /* +0x5C clear (op 1E sub 3: dc850, wrstart):
+                                                * 0x411E52, a skipped transition cancels the goto's scene */
+        vm->dest_cancelled = 1;
+        say(vm, "transition skipped: the goto's scene is dropped");
+    }
     p->skipped = 1;                         /* not held; Space during the hold ends it */
     say(vm, "video skipped");
     return 1;

@@ -273,8 +273,11 @@ as used by `gsf.py dis`:
   save-name typing (0x41F230: 0-9, A-Z, space; Backspace; Enter -> 0x14; Escape -> 1, or 0x15 while
   typing; End -> 0) posts the same way. What each request does is under "The shell" below.
 - 2 (0x40C7A0): move the mouse (SetCursorPos(a1, a2)) and put the held object's left/top there (wr100).
-- 3 (0x40C7E0): game +0x5C = a1 (dc850, wrstart; install sets it to 1 after a video scene). While it is set,
-  Space cannot skip a video (key handler 0x410F5E).
+- 3 (0x40C7E0): game +0x5C = a1 (only dc850 and wrstart, both with 0; the goto sets it to 1 after every
+  transition, 0x411E29). It doesn't stop Space skipping: while it is **clear**, Space also cancels the
+  transition's goto (+0x38, tested at 0x411E52), so the game goes back to the scene that started it (game +0x88)
+  at its scroll from the goto's start. So Space in the ball (dc850r1) puts you back in the ballroom, and in the
+  wolf chase back at its start. (Corrected 13 December 2026: this read "Space cannot skip" before.)
 - 4 (0x40CD00): ms210's magnet fishing, `4, #488F979A, #6A171018` on every ONFRAME: if a1 is a type 0E
   **rope** (below), a2 (the magnet) is put at the rope's end with 0x41A310(scroll, end x, list +0x4C + end
   y, 1): x plus the scroll unless flag 1, centred on x, top at y. The script then moves it 15 lower. See
@@ -709,8 +712,11 @@ used by triggers and overlay clipping), 0x444ACC/0x444AD0 = 640 x 348 (scene vie
 ### The shell: keys, menus, saving and restoring
 
 **Keys** (0x410EE0, WM_KEYDOWN): Escape or End opens the **options menu** (0x420510) when no video is playing
-(+0x80) and no menu is up (+0x3C); inside a menu they are request 1 (back). Space skips a playing video
-(0x423530, +0x38 = 1) unless +0x5C is set, else raises `KEY_SPACE`; the arrows raise `KEY_LEFT`, `KEY_UP`,
+(+0x80) and no menu is up (+0x3C); inside a menu they are request 1 (back). Space while a video plays
+(+0x80) always stops it (0x423530, 0x410F6F) and raises nothing; if +0x5C is clear it also sets +0x38, which
+cancels a transition's goto (see op 1E sub 3); with no video it raises `KEY_SPACE`. Key releases (WM_KEYUP,
+~0x411050) raise `KEYUP_SPACE`, `KEYUP_LEFT`... and `(gbhash("KEYUP") + 2 * code) & 0x7FFFFFFF`, but no script
+handles any of them, so neither VM raises them; the arrows raise `KEY_LEFT`, `KEY_UP`,
 `KEY_RIGHT`, `KEY_DOWN`; Enter does nothing; any other key raises `(gbhash("KEY") + 2 * code) & 0x7FFFFFFF`.
 
 **Menu loop.** Each menu parks the game's lists (+0x14 held, +0x18 default, +0x20 view, +0x28 scene, +0x50,

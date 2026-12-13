@@ -1467,6 +1467,11 @@ class VM:
         if p.paused is None and p.position(self.t) >= p.g['n']:
             self.mgr_stop(p, True)
             self.say('video scene: video ended at frame', p.cur)
+            # 0x411B03: the scene loop's end raises LEAVING in the video scene (dc850r1 and wolfrun drop what
+            # the hand holds)
+            if self.scene.script is not None and LEAVING in self.scene.script.entries:
+                self.say('LEAVING')
+            self.raise_event(LEAVING)
             raise Stop(('video scene ended', self.scene.name))
         s = p.script if p.pending else None
         p.pending = False

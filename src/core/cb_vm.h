@@ -90,7 +90,7 @@ void cb_vm_set_seed(cb_vm *vm, u32 seed);              /* the script's random nu
 int cb_vm_start(cb_vm *vm, const char *name, int scroll);    /* a scene, or a .gvd as a bare video */
 int cb_vm_step(cb_vm *vm);                                   /* one turn of the loop (one drawn frame) */
 int cb_vm_send(cb_vm *vm, const cb_vm_input *e);           /* input now (as in cb_vm_run_for) */
-int cb_vm_skip_video(cb_vm *vm);        /* Space: end the full-screen video, unless the scene forbids it */
+int cb_vm_skip_video(cb_vm *vm);        /* Space: end the full-screen video (a transition: see game +0x5C) */
 
 typedef struct cb_vm_view {
     const char *name;
