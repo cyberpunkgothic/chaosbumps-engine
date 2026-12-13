@@ -2709,6 +2709,13 @@ static int op(cb_vm *vm, u32 code, val *a, int n, u32 *to)
     case 0x20: if (obj) l_remove(&sc->objs, obj); break;
     case 0x21: {
         if (S32(as_int(vm, a[2])) >= 0) pan(vm, a[2]);
+        /* 0x411C8B: the goto (0x411C50) raises LEAVING in the old scene before anything else; 14 scenes use it
+         * (wv60b puts the chalk back, ms210 puts the fishing line away, sounds stop, ...) */
+        {
+            u32 loff;
+            if (sc->has_script && entry(&sc->script, H_LEAVING, &loff)) say(vm, "LEAVING");
+        }
+        raise_event(vm, H_LEAVING);
         sb b = {0};
         sb_s(&b, "goto ");
         if (truthy(a[0])) { sb_s(&b, "video "); sb_repr(&b, a[0]); }

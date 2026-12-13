@@ -1713,6 +1713,11 @@ class VM:
         elif op == 0x21:
             if s32(a[2]) >= 0:
                 self.pan(a[2])
+            # 0x411C8B: the goto (0x411C50) raises LEAVING in the old scene before anything else; 14 scenes
+            # use it (wv60b puts the chalk back, ms210 puts the fishing line away, sounds stop, ...)
+            if self.scene.script is not None and LEAVING in self.scene.script.entries:
+                self.say('LEAVING')
+            self.raise_event(LEAVING)
             self.say('goto', 'video %r' % a[0] if a[0] else '(no video)', '-> %s scroll %d' % (a[1], s32(a[3])))
             raise Stop(('goto', a[0], a[1], s32(a[3])))
         elif op == 0x22:
