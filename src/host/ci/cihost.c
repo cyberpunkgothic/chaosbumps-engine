@@ -192,7 +192,41 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     {0x420E8E, {0xB8, 4, 0, 0, 0}, {0xB8, 8, 0, 0, 0}, 5, "scroll speed 1: 8 pixels a frame"},
     {0x420E95, {0xB8, 8, 0, 0, 0}, {0xB8, 16, 0, 0, 0}, 5, "scroll speed 2: 16 pixels a frame"},
     {0x420E9C, {0xB8, 16, 0, 0, 0}, {0xB8, 32, 0, 0, 0}, 5, "scroll speed 3: 32 pixels a frame"},
+    /* music off stays off: push -1; push 0x46251B -> jmp music_play_hook (target filled in by set_music_hook) */
+    {0x40BFD0, {0x6A, 0xFF, 0x68, 0x1B, 0x25, 0x46, 0x00}, {0xE9, 0, 0, 0, 0, 0x90, 0x90}, 7, "music off stays off"},
 };
+
+/* Music switched off came back (Laprad's review, 1997; our fix, 13 December 2026).  The one music player is
+ * game 0x47BD18 + 0x11FE0; its play (0x40BFD0, fastcall, returns 1) resumes when paused (state +0x408 = 3) or
+ * starts a track.  Only the volume routine 0x4260A0 checks the setting (game +0x25, 0x47BD3D: 1 = off, where it
+ * stops the music); everything else just plays: the pause/resume pair round the character info dialog
+ * (0x41EB59 / 0x41EDDB via 0x426020), 0x426050's five callers, the main menu (0x44417E).  So after any of them
+ * the music was back.  Ours: play does nothing while the setting is off. */
+#define CI_MUSIC_SETTING 0x47BD3D
+#define CI_MUSIC_PLAY 0x40BFD0
+static __declspec(naked) void music_play_hook(void)
+{
+    __asm {
+        cmp byte ptr ds:[CI_MUSIC_SETTING], 1
+        jne play
+        mov eax, 1
+        ret
+    play:
+        push -1                         ; the two instructions the jump replaced
+        push 0x46251B
+        mov eax, CI_MUSIC_PLAY + 7
+        jmp eax
+    }
+}
+
+static void set_music_hook(void)
+{
+    for (size_t i = 0; i < sizeof PATCHES / sizeof PATCHES[0]; i++)
+        if (PATCHES[i].at == CI_MUSIC_PLAY) {
+            DWORD rel = (DWORD)(UINT_PTR)music_play_hook - (CI_MUSIC_PLAY + 5);
+            memcpy(PATCHES[i].now + 1, &rel, 4);
+        }
+}
 
 static void set_frame_ms(int ms)
 {
@@ -203,6 +237,7 @@ static void set_frame_ms(int ms)
 
 static void patch_game(void)
 {
+    set_music_hook();
     for (size_t i = 0; i < sizeof PATCHES / sizeof PATCHES[0]; i++) {
         BYTE *p = (BYTE *)(UINT_PTR)PATCHES[i].at;
         if (memcmp(p, PATCHES[i].was, (size_t)PATCHES[i].n)) { lg("patch %08lX skipped: bytes differ", (unsigned long)PATCHES[i].at); continue; }
