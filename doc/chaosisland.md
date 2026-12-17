@@ -214,6 +214,9 @@ the cause. They stay, as they're right for DirectDraw.
 | `CI_TRACE=MS` (environment) | Traces imports from MS on (budget 20,000 calls) |
 | `CI_DDTRACE=MS` (environment) | Traces Blt, BltFast, Lock, Flip, palette calls (400 lines) |
 | `CI_DSTRACE=MS` (environment) | Traces buffer Play, Stop, Lock, positions (600 lines) |
+| `--dump MS:FILE`, `--poke MS:ADDR=VALUE` | Writable memory to FILE (u32 base, u32 size, bytes per region; `.tmp/ciaggro/objs.py` lists the objects); a DWORD into memory (heap addresses move between runs) |
+| `CI_TEST_THEFT=MS` (environment) | After MS, the first hunter that can take things and comes within 6 tiles of an ally carries the baby T-rex (Mission 7) |
+| `CI_TEST_RAID=MS` (environment) | After MS, the first such hunter within 8 tiles of a guarded player building attacks it |
 | `--shot` | Also writes `PATH.back1.bmp`, `PATH.back2.bmp` |
 | `--fps N`, `--reg NAME=N`, `--record FILE.mp4`, `--for MS` | Frame cap, registry preset, 60 Hz screen video via ffmpeg, clean end (see "Trial at 30 fps") |
 | `--settings DIR` | `registry.reg` and `settings.ini` in DIR, not in %APPDATA% (always use it in test runs) |
