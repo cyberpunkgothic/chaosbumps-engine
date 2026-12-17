@@ -167,7 +167,8 @@ The user watched the intro in `build\x86\muhost.exe`:
   - The movie table's `wtalk320.avi`, `17.avi`, and `pinkey01.avi` aren't on the disc.
   - **`DATA\30.SMK` is never used:** 18 s, the League of Good Guys celebrating in the Mutant's base (Pinky,
     the Gazelle, the girl on skates, Molecule Man, the ice hero). The exe and the level data never name it.
-    Probably a cut ending.
+    Probably a cut ending. To watch it: `ffmpeg -i .tmp\work\mu\DATA\30.SMK -vf scale=640:-2:flags=neighbor
+    -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac 30.mp4` (or `ffplay` it directly).
 - **Not secrets but worth knowing:**
   - Finding all 7 costume pieces (boots, gloves, cape, emblem, mask, belt, the whole costume) gives the
     better ending text ("...and found your costume!"). Otherwise: "Next time you play, try to find all the
@@ -176,6 +177,10 @@ The user watched the intro in `build\x86\muhost.exe`:
 - **Credits typos** (in the exe):
   - "Tina: Tim Steve Shatzberg" and "Tom: Tim Steve Shatzberg" (a stray "Tim" from Toadie Tim).
   - "David J. Wrigt".
+  - **Fixed in muhost** (`fix_credits`, after mapping): the credits are a pointer table at 0x4E5784, drawn by
+    0x482E7C. Tina's (0x4E59C8) and Tom's (0x4E59DC) entries now point at Toadie Tim's "Steve Shatzberg"
+    (0x4D3E91); David's (0x4E5B64) points at muhost's own "David J. Wright" (no room in place). Each slot is
+    checked against the 1997 exe first. Checked with a `--dump`.
 - No special names at the name prompt and no other hidden key handlers were found. The big event switch at
   0x470318 is scene scripting.
 

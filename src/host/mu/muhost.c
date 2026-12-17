@@ -607,6 +607,29 @@ static int map_game(void)
     return 0;
 }
 
+/* Credits typos (user's choice, doc/mutant.md "Hidden things"): the voice credits for Tina and Tom read
+ * "Tim Steve Shatzberg" (a stray "Tim" from the Toadie Tim line above), and "David J. Wrigt" is missing its h.
+ * Tina's and Tom's entries in the credits pointer table are repointed at Toadie Tim's "Steve Shatzberg"; the
+ * longer "Wright" doesn't fit in place, so its entry points at our own copy. Each is checked first. */
+static void fix_credits(void)
+{
+    static const char wright[] = "David J. Wright";
+    static const struct { DWORD slot, was; const char *want, *now; } fix[] = {
+        {0x4E59C8, 0x4D3ECA, "Tim Steve Shatzberg", (const char *)0x4D3E91},
+        {0x4E59DC, 0x4D3F07, "Tim Steve Shatzberg", (const char *)0x4D3E91},
+        {0x4E5B64, 0x4D4308, "David J. Wrigt", wright},
+    };
+    if (strcmp((const char *)0x4D3E91, "Steve Shatzberg")) { lg("credits fix skipped: not the 1997 goose2.exe"); return; }
+    for (int i = 0; i < (int)(sizeof fix / sizeof fix[0]); i++) {
+        DWORD *slot = (DWORD *)(UINT_PTR)fix[i].slot;
+        if (*slot != fix[i].was || strcmp((const char *)(UINT_PTR)fix[i].was, fix[i].want)) {
+            lg("credits fix %d skipped: not the 1997 goose2.exe", i);
+            continue;
+        }
+        *slot = (DWORD)(UINT_PTR)fix[i].now;
+    }
+}
+
 /* --- crash log, --poke, --dump (as cihost.c) ----------------------------------------------------------------- */
 
 static void write_dump(const char *path)
@@ -783,6 +806,7 @@ int main(int argc, char **argv)
     for (; i < argc; i++) { strncat(g_cmd, " ", sizeof g_cmd - strlen(g_cmd) - 1); strncat(g_cmd, argv[i], sizeof g_cmd - strlen(g_cmd) - 1); }
 
     if (map_game()) return 1;
+    fix_credits();
     ci_smack_old_layout = 1;                        /* goose2.exe reads LastRect at Smack +0x378 (1996 smackw32) */
     ci_mouse_relative = 1;                          /* its own pointer, moved by deltas (ci_ddraw.c) */
     ci_msg_hook = wasd_hook;
