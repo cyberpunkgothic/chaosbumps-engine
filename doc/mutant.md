@@ -68,6 +68,25 @@ The user watched the intro in `build\x86\muhost.exe`:
 - New test aids: `CI_SMKTIME=1` (frame lateness and queued sound every 75 frames, both hosts) and
   `MU_STALL=MS` (muhost: where the game's thread is when it makes no calls for 80 ms).
 
+## Settings (17 December 2026)
+
+- **goose2.ini** is the game's only settings file. The game sets the current folder to its own (SETUP), reads
+  `goose2.ini` there at start (0x437530), and writes it back when an option changes (0x43665C). Ours redirects
+  any CreateFileA of `goose2.ini` to the settings folder (`%APPDATA%\ChaosBumps\Mutant`, or `--settings DIR`).
+  The game folder stays as it came off the CD, and tests never touch the player's copy.
+- A missing copy is made from the CD's `SETUP\GOOSE2.INI` with the best options (log: "goose2.ini: made ..."):
+  - **Detail 3**: 0-3 (game +0x5F; the reader clamps to 3). The 3D view is drawn at 7/16, 1/2, 3/4, or full
+    size, then stretched (0x46C7C4). The CD has 2; the code's own default is 1. F3 cycles it in debug mode.
+  - **ScreenSize 3**: 0-3 (+0x60, DAT_004E4FFC). The view is 320x240, 400x300, 520x390, or 640x480 (0x46CB2C).
+    The CD already has 3. F4 ("letterbox") cycles it in debug mode.
+  - **SmallMovie no** (full-size videos; the CD already has it).
+- The INI's `FullScreen` only picks the DirectDraw co-operative mode. Ours never switches the display mode
+  (always a scaled window).
+- **Full screen:** F11 or Alt+Enter switches borderless full screen, as in Chaos Island (shared `ci_ddraw.c`).
+  It is remembered as `fullscreen=` in the settings folder's `settings.ini`. Checked: F11 in one run, and the
+  next run starts full screen.
+- `GAME=mu tools/re/ghidra.sh` now works (import done; full decompile in `.tmp/muaggro/all.c`).
+
 ## Next
 
 Main menu and input, sound effects (`.rsrc` WAVs through DirectSound), music (waveOut), the AVI path, then the

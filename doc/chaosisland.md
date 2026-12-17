@@ -135,6 +135,15 @@ What doesn't, and what the exe and the run's log (`build\x86\cihost.log`) say:
   tour with the same speckles and smears (`build/preview/ci/tutorial_ffmpeg_2x.mp4`, user-checked).
   Interlaced (header flag 2, every other line): intro, ending, pplant, ship_beach, tvst, and their
   `...a` copies. The `...a` files (8MB mode) have the same frame counts, at a lower data rate.
+- **"8MB mode" (checked 17 December 2026):** the game has two low-spec switches:
+  - **Low video** (the `...a` cinematics). The video opener uses the `a` names when any of these is true:
+    registry `KBPS` (default 0xFFFFFFFF) is under 0x226 (550); IDirectDraw's free video memory is 1 MB or less;
+    or registry `LoVideo` is non-zero. None is set in ours, and our DirectDraw reports 64 MB, so ours always
+    plays the full-rate files.
+  - **Low memory** (DAT_0047BD50; the Readme's minimum is 8 MB of RAM, so this is the 8 MB machine's mode). Set at start when GlobalMemoryStatus says 12 MB of RAM or less, or registry
+    `Tile Version` is non-zero; the game tests it in 12 places (not traced further). Real RAM is far
+    above 12 MB and `Tile Version` is unset, so ours always runs the full mode. Start-up also fails if less
+    than 5 MB of page file is free.
 
 ## Fixes 1-3 (12 December 2026, commit 2285dfd), awaiting play-test
 

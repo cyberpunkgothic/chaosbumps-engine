@@ -2,7 +2,7 @@
 # Ghidra headless helper (ChaosBumps Engine RE; GPL-2.0-or-later).
 # Ghidra 12.2 + Temurin JDK 25 live unpacked in .tmp/ghidra (local only, not in git).
 # GAME picks the program: gb (default: HorrorLand's .tmp/work/hl/setup/gb.exe) or ci (Chaos Island's
-# .tmp/work/ci/setup/CIsland.exe); each has its own Ghidra project and tools/re/ghidra/GAME_names.txt.
+# .tmp/work/ci/setup/CIsland.exe) or mu (Mutant's .tmp/work/mu/SETUP/goose2.exe); each has its own Ghidra project and tools/re/ghidra/GAME_names.txt.
 #   [GAME=ci] tools/re/ghidra.sh import            import + auto-analyse the program (once)
 #   [GAME=ci] tools/re/ghidra.sh annotate [AUTO_START AUTO_END]   apply GAME_names.txt (saved in project);
 #                                        range: methods reading ECX become __thiscall
@@ -21,7 +21,8 @@ GAME=${GAME:-gb}
 case "$GAME" in
   gb) EXE="$ROOT/.tmp/work/hl/setup/gb.exe" ;;
   ci) EXE="$ROOT/.tmp/work/ci/setup/CIsland.exe" ;;
-  *) echo "GAME must be gb or ci"; exit 1 ;;
+  mu) EXE="$ROOT/.tmp/work/mu/SETUP/goose2.exe" ;;
+  *) echo "GAME must be gb, ci, or mu"; exit 1 ;;
 esac
 PROG=$(basename "$EXE")
 NAMES="$ROOT/tools/re/ghidra/${GAME}_names.txt"

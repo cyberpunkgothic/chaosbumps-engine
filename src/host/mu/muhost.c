@@ -285,6 +285,62 @@ void ci_setting_set(const char *name, int value)
     fclose(f);
 }
 
+/* --- goose2.ini: kept in the settings folder ------------------------------------------------------------------
+ * The game reads goose2.ini at start (0x437540) and writes it back whenever an option changes (0x436660), both
+ * from its own folder (it sets the current folder to SETUP).  Ours opens the settings folder's copy instead, so the
+ * game folder stays as it came off the CD and tests (--settings) never touch the player's.  A missing copy is made
+ * from the CD's with every option at its best: GOOSE_BEST.
+ *   Detail 0-3 (game +0x5F, read clamps to 3): the 3D view is drawn at 7/16, 1/2, 3/4, or full size of the
+ *     view and then stretched (0x46C7C4); the CD's INI has 2, the code's own default is 1.
+ *   ScreenSize 0-3 (+0x60; DAT_004E4FFC): the view is 320x240, 400x300, 520x390, or 640x480 (0x46CB2C).
+ *   SmallMovie no: full-size videos. */
+
+static const struct { const char *key, *value; } GOOSE_BEST[] = {
+    {"Detail", "3"},
+    {"ScreenSize", "3"},
+    {"SmallMovie", "no"},
+};
+
+static void seed_goose_ini(const char *to)
+{
+    char from[MAX_PATH + 32], line[256];
+    _snprintf(from, sizeof from, "%sSETUP\\GOOSE2.INI", g_dir);
+    FILE *in = fopen(from, "r"), *out = fopen(to, "w");
+    if (!out) { if (in) fclose(in); lg("goose2.ini: can't write %s", to); return; }
+    if (!in) fputs("[Goose2]\n", out);
+    while (in && fgets(line, sizeof line, in)) {
+        size_t i;
+        for (i = 0; i < sizeof GOOSE_BEST / sizeof GOOSE_BEST[0]; i++) {
+            size_t n = strlen(GOOSE_BEST[i].key);
+            if (!_strnicmp(line, GOOSE_BEST[i].key, n) && (line[n] == ' ' || line[n] == '=')) break;
+        }
+        if (i < sizeof GOOSE_BEST / sizeof GOOSE_BEST[0]) fprintf(out, "%s = %s\n", GOOSE_BEST[i].key, GOOSE_BEST[i].value);
+        else fputs(line, out);
+    }
+    if (in) fclose(in);
+    fclose(out);
+    lg("goose2.ini: made %s from %s (best options)", to, in ? from : "nothing");
+}
+
+static HANDLE WINAPI my_CreateFileA(LPCSTR name, DWORD acc, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp,
+                                    DWORD flags, HANDLE tmpl)
+{
+    const char *base = name ? name + strlen(name) : NULL;
+    while (base && base > name && base[-1] != '\\' && base[-1] != '/' && base[-1] != ':') base--;
+    if (base && !_stricmp(base, "goose2.ini")) {
+        char p[MAX_PATH + 64];
+        ci_settings_file("goose2.ini", p, sizeof p);
+        if (p[0]) {
+            if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES) seed_goose_ini(p);
+            static int said;
+            if (!said++ || g_trace) lg("goose2.ini -> %s", p);
+            name = p;
+            return CreateFileA(name, acc, share, sa, disp, flags, tmpl);
+        }
+    }
+    return CreateFileA(name, acc, share, sa, disp, flags, tmpl);
+}
+
 /* --- the registry: only read (RegOpenKeyEx, RegQueryValueEx) -----------------------------------------------
  * HKLM\SOFTWARE\DreamWorks Interactive\Mutant "Data Drive" (REG_SZ): the game opens <Data Drive>data\goose2.id
  * (0x491F3E) and, failing that, looks for a CD-ROM drive holding it and asks for the CD.  Ours: the data folder. */
@@ -332,6 +388,7 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "LoadLibraryA", (void *)my_LoadLibraryA},
     {"kernel32.dll", "GetProcAddress", (void *)my_GetProcAddress},
     {"kernel32.dll", "GetDriveTypeA", (void *)my_GetDriveTypeA},
+    {"kernel32.dll", "CreateFileA", (void *)my_CreateFileA},
     {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
