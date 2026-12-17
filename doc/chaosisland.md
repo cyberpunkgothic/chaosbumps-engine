@@ -217,6 +217,8 @@ the cause. They stay, as they're right for DirectDraw.
 | `--dump MS:FILE`, `--poke MS:ADDR=VALUE` | Writable memory to FILE (u32 base, u32 size, bytes per region; `.tmp/ciaggro/objs.py` lists the objects); a DWORD into memory (heap addresses move between runs) |
 | `CI_TEST_THEFT=MS` (environment) | After MS, the first hunter that can take things and comes within 6 tiles of an ally carries the baby T-rex (Mission 7) |
 | `CI_TEST_RAID=MS` (environment) | After MS, the first such hunter within 8 tiles of a guarded player building attacks it |
+| Lose watch (always on) | Every 100 ms, the mission script's result, team counter, own counters (+0x48..), base camp flag, supplies, cheapest recruit, the game's team slots, and the real team on the map. When the result turns lost, the last snapshots go to the log and memory to `lose-N.dmp` beside cihost.exe. The `lose` cheat bypasses it (it posts the end directly) |
+| `CI_TEST_LOSE=MS` (environment) | At MS, sets the mission script's result to lost (tests the lose watch; the game shows Mission Lost as usual) |
 | `--shot` | Also writes `PATH.back1.bmp`, `PATH.back2.bmp` |
 | `--fps N`, `--reg NAME=N`, `--record FILE.mp4`, `--for MS` | Frame cap, registry preset, 60 Hz screen video via ffmpeg, clean end (see "Trial at 30 fps") |
 | `--settings DIR` | `registry.reg` and `settings.ini` in DIR, not in %APPDATA% (always use it in test runs) |

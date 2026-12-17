@@ -310,7 +310,19 @@ The user remembered a hidden timer on the power plant mission. There isn't one, 
   | Supply drop (`AIRDROP` at 18, 9; set by the script, 0x409A00) | 600 (~9.3 min) | 240 (~3.7 min) | | 4 |
 
   Mission 11's supply drop is 900 / 180, 2 drops (0x409C50).
-- **So the "timer" is Eddie:** Mission 10's hunters are set to 7 for aggression towards team members (the
-  level10B variant has 6), the jeep patrols a trail at (20, 59), and Eddie has 15 health. Once he's out of the
-  cage, a jeep or tank meeting him on the way to the plant loses the mission. The longer the mission runs, the more
-  replacement hunters have come.
+- **First guess (wrong):** a jeep or tank killing Eddie (15 health) on the way. The user ruled it out: it happens at
+  the end of the mission, with the whole map seen, every hunter building gone, and the whole team, Eddie included,
+  alive and on screen on the way to the plant. So it's still unexplained.
+- **How a mission ends:** only through the script's result (+0xC). Each frame 0x420D0C sees it non-zero, posts a
+  game event (0x42EC60: kind 1, code 0, a 0x18-tick delay, the result), and 0x42ECF0 turns code 0 into
+  WM_COMMAND 0x22B, wParam 2 won or 3 lost. The game's timer 0xC (0x421390) then waits in 2-second steps until at
+  most one sound is playing before the results box. The `lose` cheat posts the same event directly. No other code
+  posts it, and nothing else posts WM_COMMAND 0x22B with 2 or 3.
+- **So in Mission 10** the loss has to be one of two checks: the team counter (+0x10) and allied-dinosaur counter
+  (+0x68) both at 0 or less, with no base camp or too few supplies to recruit (0x409780); or a side-1 object of
+  type 0 (only Eddie has it) taken off the map (0x409880). The counters matched the real units in every dump taken
+  (Missions 7 and 10), and nothing takes a unit off the map except death (0x42CE20 is called only from corpse
+  removal at 0x452852 and 0x4529DC).
+- **Lose watch (17 December 2026):** cihost now logs the script's counters and the game's team slots every 100 ms.
+  On a loss it writes the last snapshots and a memory dump (`lose-N.dmp`), so the user's next Mission 10 loss will
+  show which check fired (see the test-aid table in [chaosisland.md](chaosisland.md)).

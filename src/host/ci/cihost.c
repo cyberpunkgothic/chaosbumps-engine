@@ -1107,10 +1107,12 @@ static int map_game(void)
 /* Crash log (17 December 2026: the user's quit after a game over ended in an access violation inside the game's
  * teardown, caught by the CRT filter 0x45C320).  First-chance, so it also sees faults the game handles itself;
  * logs the first 8 access violations / illegal instructions with registers and the top of the stack. */
+static DWORD g_lose_tid;   /* the lose watch reads game memory under __try; its faults aren't crashes */
 static LONG CALLBACK crash_log(EXCEPTION_POINTERS *ep)
 {
     static LONG n;
     DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (g_lose_tid && GetCurrentThreadId() == g_lose_tid) return EXCEPTION_CONTINUE_SEARCH;
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_PRIV_INSTRUCTION)
         return EXCEPTION_CONTINUE_SEARCH;
     if (InterlockedIncrement(&n) > 8) return EXCEPTION_CONTINUE_SEARCH;
@@ -1147,27 +1149,100 @@ static DWORD WINAPI poke_thread(void *arg)
  * writable region of the process once the run is MS old, as records of u32 base, u32 size, then the bytes. */
 static struct { DWORD ms; char path[MAX_PATH]; } g_dumps[8];
 static int g_ndumps;
+static void write_dump(const char *path)
+{
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) { lg("dump: can't write %s", path); return; }
+    DWORD total = 0, n;
+    MEMORY_BASIC_INFORMATION mi;
+    for (BYTE *p = (BYTE *)0x10000; p < (BYTE *)0x7FFE0000 && VirtualQuery(p, &mi, sizeof mi); p = (BYTE *)mi.BaseAddress + mi.RegionSize) {
+        DWORD prot = mi.Protect & 0xFF;
+        if (mi.State != MEM_COMMIT || (mi.Protect & PAGE_GUARD) ||
+            !(prot == PAGE_READWRITE || prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY))
+            continue;
+        DWORD hdr[2] = {(DWORD)(UINT_PTR)mi.BaseAddress, (DWORD)mi.RegionSize};
+        WriteFile(f, hdr, sizeof hdr, &n, NULL);
+        WriteFile(f, mi.BaseAddress, (DWORD)mi.RegionSize, &n, NULL);
+        total += (DWORD)mi.RegionSize;
+    }
+    CloseHandle(f);
+    lg("dump: %s (%lu KB)", path, (unsigned long)(total / 1024));
+}
 static DWORD WINAPI dump_thread(void *arg)
 {
     (void)arg;
     for (int i = 0; i < g_ndumps; i++) {
         while (ci_ms() < g_dumps[i].ms) Sleep(10);
-        HANDLE f = CreateFileA(g_dumps[i].path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-        if (f == INVALID_HANDLE_VALUE) { lg("dump: can't write %s", g_dumps[i].path); continue; }
-        DWORD total = 0, n;
-        MEMORY_BASIC_INFORMATION mi;
-        for (BYTE *p = (BYTE *)0x10000; p < (BYTE *)0x7FFE0000 && VirtualQuery(p, &mi, sizeof mi); p = (BYTE *)mi.BaseAddress + mi.RegionSize) {
-            DWORD prot = mi.Protect & 0xFF;
-            if (mi.State != MEM_COMMIT || (mi.Protect & PAGE_GUARD) ||
-                !(prot == PAGE_READWRITE || prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY))
-                continue;
-            DWORD hdr[2] = {(DWORD)(UINT_PTR)mi.BaseAddress, (DWORD)mi.RegionSize};
-            WriteFile(f, hdr, sizeof hdr, &n, NULL);
-            WriteFile(f, mi.BaseAddress, (DWORD)mi.RegionSize, &n, NULL);
-            total += (DWORD)mi.RegionSize;
+        write_dump(g_dumps[i].path);
+    }
+    return 0;
+}
+
+/* Lose watch (17 December 2026; the user loses Mission 10 at the end with the whole team alive, and no
+ * reading of the scripts explains it). Every 100 ms: the mission script (game +0x20), its result byte (+0xC),
+ * its team counter (+0x10), its own counters (+0x48..+0x6C), the game's team slots (game +0x694, 12 bytes
+ * apart: Eddie, Malcolm, Nick, Sarah, Kelly), the real team on the map, base camp flag (+0x1D5), supplies
+ * (+0x1E0), and the cheapest recruit (+0x286). When the result turns 2 (lost), the last two snapshots go to
+ * the log and memory goes to lose-N.dmp beside cihost.exe. Always on; it only reads. */
+static char g_lose_dir[MAX_PATH];
+struct lose_snap {
+    DWORD ms, level, vt; BYTE result; int team_ctr, team_real, dinos_real, own[10], basecamp, supplies, cost;
+    DWORD slot[5];
+};
+static void lose_take(struct lose_snap *s)
+{
+    BYTE *g = *(BYTE **)CI_GAME_PTR;
+    memset(s, 0, sizeof *s);
+    s->ms = ci_ms();
+    if (!g) return;
+    BYTE *L = *(BYTE **)(g + 0x20);
+    if (!L) return;
+    s->level = (DWORD)(UINT_PTR)L; s->vt = *(DWORD *)L; s->result = L[0xC]; s->team_ctr = *(int *)(L + 0x10);
+    for (int k = 0; k < 10; k++) s->own[k] = *(int *)(L + 0x48 + 4 * k);
+    s->basecamp = g[0x1D5]; s->supplies = *(int *)(g + 0x1E0); s->cost = *(WORD *)(g + 0x286);
+    for (int k = 0; k < 5; k++) s->slot[k] = *(DWORD *)(g + 0x694 + 12 * k);
+    int n = 0;
+    for (BYTE *o = *(BYTE **)(g + 0x10); o && n < 5000; o = *(BYTE **)(o + 0x0C), n++) {
+        if (o[0x88] <= 5) s->team_real++;
+        else if (o[0x2C] == 1 && o[0x88] >= 11 && o[0x88] <= 18) s->dinos_real++;
+    }
+}
+static void lose_log(const char *what, const struct lose_snap *s)
+{
+    lg("lose watch %s (%lu ms): script %08lX vt %08lX result %d, team counter %d, on map %d team + %d allied dinos;"
+       " script +48.. %X %X %X %X %X %X %X %X %X %X (hex); base camp %d, supplies %d, cheapest recruit %d;"
+       " team slots %08lX %08lX %08lX %08lX %08lX", what, (unsigned long)s->ms, (unsigned long)s->level,
+       (unsigned long)s->vt, s->result, s->team_ctr, s->team_real, s->dinos_real, s->own[0], s->own[1], s->own[2],
+       s->own[3], s->own[4], s->own[5], s->own[6], s->own[7], s->own[8], s->own[9], s->basecamp, s->supplies,
+       s->cost, (unsigned long)s->slot[0], (unsigned long)s->slot[1], (unsigned long)s->slot[2],
+       (unsigned long)s->slot[3], (unsigned long)s->slot[4]);
+}
+static DWORD WINAPI lose_watch(void *arg)
+{
+    (void)arg;
+    struct lose_snap prev[2] = {{0}}, now;
+    int count = 0;
+    const char *e = getenv("CI_TEST_LOSE");     /* CI_TEST_LOSE=MS (tests): the script's result set to lost at MS */
+    long test_ms = e ? atol(e) : -1;
+    for (;;) {   /* runs until the process ends */
+        Sleep(100);
+        __try {
+            if (test_ms >= 0 && (long)ci_ms() >= test_ms) {
+                BYTE *g = *(BYTE **)CI_GAME_PTR, *L = g ? *(BYTE **)(g + 0x20) : NULL;
+                if (L && L[0xC] == 0) { L[0xC] = 2; lg("CI_TEST_LOSE: result set to lost"); test_ms = -1; }
+            }
+            lose_take(&now);
+        } __except (EXCEPTION_EXECUTE_HANDLER) { continue; }
+        if (now.level && now.result == 2 && !(prev[1].level == now.level && prev[1].result == 2)) {
+            lose_log("before", &prev[0]);
+            lose_log("last", &prev[1]);
+            lose_log("lost", &now);
+            char path[MAX_PATH];
+            snprintf(path, sizeof path, "%slose-%d.dmp", g_lose_dir, ++count);
+            write_dump(path);
         }
-        CloseHandle(f);
-        lg("dump: %s (%lu KB)", g_dumps[i].path, (unsigned long)(total / 1024));
+        prev[0] = prev[1]; prev[1] = now;
+        if (count > 8) break;
     }
     return 0;
 }
@@ -1183,6 +1258,9 @@ int main(int argc, char **argv)
     char *sl = strrchr(logp, '\\');
     strcpy(sl ? sl + 1 : logp, "cihost.log");
     g_log = fopen(logp, "w");
+    strcpy(g_lose_dir, logp);
+    if (strrchr(g_lose_dir, '\\')) strrchr(g_lose_dir, '\\')[1] = 0; else g_lose_dir[0] = 0;
+    CloseHandle(CreateThread(NULL, 0, lose_watch, NULL, 0, &g_lose_tid));
 
     const char *dir = NULL, *wav = NULL;
     int mute = 0, stats = 0, frame_ms = 0;
