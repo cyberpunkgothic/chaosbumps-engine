@@ -128,3 +128,17 @@ code builds from patterns (`levelN-pre.ldf`, `credits_*N`, `*a.smk` low-res vide
 ## Version
 
 `version.ldf` says compound-file version 37.1 (9 September 1997, both discs).
+
+## Mission 2's map hint points at a rock (fixed in ours, 17 December 2026)
+
+Mission 2 starts with part of the map revealed as a hint. It's meant to be the dock where the ship waits
+(objective "reach the dock"; `level2-end.ldf` proximity sensor ID 0 at tile 20, 25), but the shipped game
+reveals a rock out at sea in the far bottom-right corner instead. The user found this, and it happens in the
+original too: in PCem, and in a video of the 1997 game. The reveal is hard-coded in the level2 class set-up
+(0x403DF0, shared by the normal, easy and medium Mission 2 and the developers' `steve` levels). It marks cells
+explored (map cell 0x42D590(map, x, y), byte +3, bit 2; the `clear` cheat sets the same bit everywhere) in a
+fixed triangle, x >= 22 and x + y >= 49. **Ours (the user's call):** cihost patches 0x403E45 to skip that loop
+and reveal, instead, the cells within 3.5 tiles of the dock from the dock's row down (19 cells: beach, pier and
+ship). Rows above the dock stay dark, because the minimap shows units in explored cells and three hunter scouts
+camp at 19-20, 22-24. The original hint gave no enemies away. Saves made in Mission 2 keep the reveal they
+were made with. Found with the new `--dump MS:FILE` test aid (writable memory) and the minimap.
