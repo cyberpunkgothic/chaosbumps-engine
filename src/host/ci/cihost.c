@@ -239,7 +239,11 @@ static void __cdecl sfx_seen(DWORD from, void **sample)
 /* One voice at a time (user's request, 17 December 2026; the original lets voices pile up).
  * Click voices: select 0x41E3CF, drag-select 0x41E579, order 0x42D49C (each plays the unit's vfunc +0xB8 / +0xBC
  * sample).  Mission speech: the level trigger object's own line (0x403C65, field +0x50; Sarah's "Hey there! What
- * took you so long?" in Mission 1, user's trace) and a unit joining the team (0x403869).
+ * took you so long?" in Mission 1, user's trace) and a unit joining the team (0x403869).  Also priority, for
+ * team members only (unit in esi, type byte +0x88 <= 5: EDDIE MALCOLM NICK SARAH KELLY GRADSTUDENT, name table
+ * 0x4771D0; dinosaurs and hunters follow): "I'm under attack" (0x423435, slot 0x48D458 + type * 0x2C, off screen
+ * only) and the death cry (0x452A0A, positional, slot 0x48D45C + type * 0x2C).  Both found by the user's traced
+ * Mission 2 play, 17 December 2026.
  * A click voice is dropped while any voice still plays; mission speech stops a click voice and is never cut off
  * by one.  Everything else (effects, buttons) plays as before.  Calls are return addresses - 5. */
 static void *g_voice_buf;                       /* IDirectSoundBuffer of the last voice played */
@@ -251,12 +255,13 @@ static int buf_playing(void *buf)
     ((HRESULT (WINAPI *)(void *, DWORD *))(*(void ***)buf)[9])(buf, &st);    /* GetStatus */
     return (st & 1) != 0;                  /* DSBSTATUS_PLAYING */
 }
-static int __cdecl sfx_gate(DWORD from, void **sample)
+static int __cdecl sfx_gate(DWORD from, void **sample, const BYTE *unit)
 {
     sfx_seen(from, sample);
     from -= 5;
     int click = from == 0x41E3CF || from == 0x41E579 || from == 0x42D49C;
-    int speech = from == 0x403C65 || from == 0x403869;
+    int speech = from == 0x403C65 || from == 0x403869 ||
+                 ((from == 0x423435 || from == 0x452A0A) && unit && unit[0x88] <= 5);
     if ((!click && !speech) || !sample || !sample[0]) return 1;
     int busy = buf_playing(g_voice_buf);
     if (click) {
@@ -277,11 +282,13 @@ static int __cdecl sfx_gate(DWORD from, void **sample)
 static __declspec(naked) void sfx_play_hook(void)
 {
     __asm {
-        pushad                          ; 32 bytes: the return address is now at esp+32, the sample at esp+36
-        push dword ptr [esp + 36]
-        push dword ptr [esp + 36]       ; (esp moved by 4: this is the return address)
+        pushad                          ; 32 bytes: return address at esp+32, sample at esp+36, saved esi at esp+4
+        mov eax, esp
+        push dword ptr [eax + 4]        ; esi: the unit, at the unit sites
+        push dword ptr [eax + 36]
+        push dword ptr [eax + 32]
         call sfx_gate
-        add esp, 8
+        add esp, 12
         test eax, eax
         popad                           ; (keeps the flags)
         jnz play
@@ -300,13 +307,15 @@ static __declspec(naked) void sfx_play_hook(void)
 static __declspec(naked) void sfx_play3d_hook(void)
 {
     __asm {
-        pushad
-        push dword ptr [esp + 36]
-        push dword ptr [esp + 36]
-        call sfx_seen
-        add esp, 8
+        pushad                          ; no click sites here, so never dropped: only tracks/stops voices
+        mov eax, esp
+        push dword ptr [eax + 4]
+        push dword ptr [eax + 36]
+        push dword ptr [eax + 32]
+        call sfx_gate
+        add esp, 12
         popad
-        sub esp, 0xC                    ; the two instructions the jump replaced
+        sub esp, 0xC                   ; the two instructions the jump replaced
         mov al, byte ptr [ecx + 0x24]
         push CI_SFX_PLAY3D + 6
         ret
@@ -729,8 +738,33 @@ static int map_game(void)
     return 0;
 }
 
+/* Crash log (17 December 2026: the user's quit after a game over ended in an access violation inside the game's
+ * teardown, caught by the CRT filter 0x45C320).  First-chance, so it also sees faults the game handles itself;
+ * logs the first 8 access violations / illegal instructions with registers and the top of the stack. */
+static LONG CALLBACK crash_log(EXCEPTION_POINTERS *ep)
+{
+    static LONG n;
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_PRIV_INSTRUCTION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedIncrement(&n) > 8) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT *c = ep->ContextRecord;
+    const ULONG_PTR *info = ep->ExceptionRecord->ExceptionInformation;
+    lg("EXCEPTION %08lX at %08lX (%s %08lX) thread %lu", code, (unsigned long)c->Eip,
+       ep->ExceptionRecord->NumberParameters >= 2 ? (info[0] == 1 ? "writing" : info[0] == 8 ? "running" : "reading") : "?",
+       ep->ExceptionRecord->NumberParameters >= 2 ? (unsigned long)info[1] : 0UL, GetCurrentThreadId());
+    lg("  eax %08lX ebx %08lX ecx %08lX edx %08lX esi %08lX edi %08lX ebp %08lX esp %08lX",
+       c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+    const DWORD *sp = (const DWORD *)(UINT_PTR)c->Esp;
+    if (!IsBadReadPtr(sp, 64))
+        lg("  stack %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX",
+           sp[0], sp[1], sp[2], sp[3], sp[4], sp[5], sp[6], sp[7], sp[8], sp[9], sp[10], sp[11], sp[12], sp[13], sp[14], sp[15]);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 int main(int argc, char **argv)
 {
+    AddVectoredExceptionHandler(1, crash_log);
     InitializeCriticalSection(&g_lock);
     g_t0 = GetTickCount();
     char self[MAX_PATH], logp[MAX_PATH];
