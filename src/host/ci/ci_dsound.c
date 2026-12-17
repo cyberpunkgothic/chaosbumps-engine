@@ -303,6 +303,23 @@ static DWORD frames_of(const dsbuf *b) { return b->fmt.nBlockAlign ? b->sh->size
 
 static HRESULT WINAPI b_QueryInterface(dsbuf *b, const GUID *iid, void **out) { UNUSED(b); UNUSED(iid); *out = NULL; FIRST("Buffer::QueryInterface"); return E_NOINTERFACE; }
 static ULONG WINAPI b_AddRef(dsbuf *b) { return (ULONG)InterlockedIncrement(&b->ref); }
+int ci_ds_playing(const void *buf)
+{
+    int r = 0;
+    EnterCriticalSection(&g_cs);
+    for (dsbuf *b = g_bufs; b; b = b->next)
+        if (b == buf) { r = b->playing != 0; break; }
+    LeaveCriticalSection(&g_cs);
+    return r;
+}
+void ci_ds_stop(const void *buf)
+{
+    EnterCriticalSection(&g_cs);
+    for (dsbuf *b = g_bufs; b; b = b->next)
+        if (b == buf) { b->playing = 0; break; }
+    LeaveCriticalSection(&g_cs);
+}
+
 static ULONG WINAPI b_Release(dsbuf *b)
 {
     LONG n = InterlockedDecrement(&b->ref);

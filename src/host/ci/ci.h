@@ -50,6 +50,10 @@ SHORT WINAPI ci_GetAsyncKeyState(int vk);
  * (the videos' soundtracks) */
 HRESULT WINAPI ci_DirectSoundCreate(GUID *guid, void **ds, void *outer);
 void ci_audio_options(int mute, const char *wav);   /* --mute, --wav FILE */
+/* the voice rule's view of a buffer that may have been released since: looked up among the live ones first.
+   ci_ds_playing: 1 playing, 0 not (or gone); ci_ds_stop: stops it if it still exists */
+int ci_ds_playing(const void *buf);
+void ci_ds_stop(const void *buf);
 typedef struct ci_stream ci_stream;
 ci_stream *ci_stream_new(int rate, int ch, int bits);
 void ci_stream_push(ci_stream *s, const void *data, int frames);

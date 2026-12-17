@@ -295,12 +295,9 @@ static void __cdecl sfx_seen(DWORD from, void **sample)
  * by one.  Everything else (effects, buttons) plays as before.  Calls are return addresses - 5. */
 static void *g_voice_buf;                       /* IDirectSoundBuffer of the last voice played */
 static int g_voice_speech;                      /* it was mission speech */
-static int buf_playing(void *buf)
-{
-    DWORD st = 0;
-    if (!buf) return 0;
-    ((HRESULT (WINAPI *)(void *, DWORD *))(*(void ***)buf)[9])(buf, &st);    /* GetStatus */
-    return (st & 1) != 0;                  /* DSBSTATUS_PLAYING */
+static int buf_playing(void *buf)              /* the buffer may have been released since: ci_ds_playing looks */
+{                                               /* it up among the live ones (17 December 2026 fix) */
+    return buf ? ci_ds_playing(buf) : 0;
 }
 static int __cdecl sfx_gate(DWORD from, void **sample, const BYTE *unit)
 {
@@ -317,7 +314,7 @@ static int __cdecl sfx_gate(DWORD from, void **sample, const BYTE *unit)
             return 0;
         }
     } else if (busy && !g_voice_speech && g_voice_buf != sample[0]) {
-        ((HRESULT (WINAPI *)(void *))(*(void ***)g_voice_buf)[18])(g_voice_buf);   /* Stop the click voice */
+        ci_ds_stop(g_voice_buf);                /* stop the click voice */
         if (g_sndtrace) lg("mission speech from %08lX stops the click voice", (unsigned long)from);
     }
     if (speech && busy && g_voice_speech && g_voice_buf != sample[0])
