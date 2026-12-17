@@ -87,6 +87,22 @@ The user watched the intro in `build\x86\muhost.exe`:
   next run starts full screen.
 - `GAME=mu tools/re/ghidra.sh` now works (import done; full decompile in `.tmp/muaggro/all.c`).
 
+## Higher colour? (checked 17 December 2026: none to recover)
+
+Unlike HorrorLand (Indeo 3.2 videos are 24-bit, and the original showed them in 256 colours), Mutant has no
+hidden colour:
+- **Videos:** every video the game plays is Smacker, which is always 256 colours per frame. The movie table
+  (0x4DF988, 70 entries of 0x1E bytes) also names `wtalk320.avi`, `17.avi`, and `pinkey01.avi` (four times). None
+  is on the disc: they're leftovers. The Cinepak path (ICOpen 'vidc'/'CVID', `movie\video.cpp`) decodes to an
+  8-bit 320x240 surface anyway. SmackColorRemap (to the video's own palette, 254 colours) moves 2 of the
+  intro's colours to near ones; that's the only loss.
+- **3D view and art:** the textures and art are PCX files in each level's `DX.RES` (897 headers, all 8-bit,
+  one plane). Lighting goes through 33 shading tables (`pal%i.shd`, `palette.shd`): colour + light level ->
+  palette index.
+- The only way to get more colour would be to replace the game's span drawers with our own true-colour ones,
+  working the light out from the palette rather than the shading tables. That would mean rewriting the
+  renderer, not just changing the host. Not planned.
+
 ## Next
 
 Main menu and input, sound effects (`.rsrc` WAVs through DirectSound), music (waveOut), the AVI path, then the
