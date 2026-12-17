@@ -19,7 +19,7 @@
  *   cihost.exe [--msgbox] [--trace] [--stats] [--shot MS:FILE ...] [--click MS:X,Y ...] [--key MS:VK ...]
  *              [--mute] [--wav FILE] [--fps N] [--reg NAME=NUMBER ...] [--record FILE.mp4] [--for MS]
  *              [--settings DIR] [--dclick MS:X,Y ...] [--hold FROM:TO:VK ...] [--unfocus FROM:TO] [--close MS]
- *              [--dump MS:FILE ...] [DATADIR] [-- GAME ARGS]
+ *              [--dump MS:FILE ...] [--poke MS:ADDR=VALUE ...] [DATADIR] [-- GAME ARGS]
  *
  * --fps changes the game's frame cap (15 a second as shipped); --reg presets a registry number (GameSpeed,
  * ScrollSpeed: 0-4; saved with the rest once the game writes a value, so pair it with --settings); --settings DIR keeps registry.reg and settings.ini there instead of in
@@ -807,6 +807,21 @@ static LONG CALLBACK crash_log(EXCEPTION_POINTERS *ep)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+/* --poke MS:ADDR=VALUE (tests): write a 32-bit VALUE (hex ADDR, decimal VALUE) once the run is MS old, e.g.
+ * 0x47BD58 = 9 makes the next game over say lose_st002 (the line is random only while it is out of 0-9). */
+static struct { DWORD ms, addr, value; } g_pokes[8];
+static int g_npokes;
+static DWORD WINAPI poke_thread(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < g_npokes; i++) {
+        while (ci_ms() < g_pokes[i].ms) Sleep(5);
+        *(volatile DWORD *)(UINT_PTR)g_pokes[i].addr = g_pokes[i].value;
+        lg("poke %08lX = %lu", (unsigned long)g_pokes[i].addr, (unsigned long)g_pokes[i].value);
+    }
+    return 0;
+}
+
 /* --dump MS:FILE (tests, 17 December 2026: finding game state such as the explored map): every committed
  * writable region of the process once the run is MS old, as records of u32 base, u32 size, then the bytes. */
 static struct { DWORD ms; char path[MAX_PATH]; } g_dumps[8];
@@ -879,6 +894,12 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--record") && i + 1 < argc) record = argv[++i];
         else if (!strcmp(argv[i], "--for") && i + 1 < argc) run_for = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--poke") && i + 1 < argc) {
+            unsigned long ms, addr, value;
+            if (sscanf(argv[++i], "%lu:%lx=%lu", &ms, &addr, &value) != 3 || g_npokes == 8) { fprintf(stderr, "--poke MS:ADDR=VALUE\n"); return 2; }
+            g_pokes[g_npokes].ms = ms; g_pokes[g_npokes].addr = addr; g_pokes[g_npokes].value = value;
+            if (g_npokes++ == 0) CloseHandle(CreateThread(NULL, 0, poke_thread, NULL, 0, NULL));
+        }
         else if (!strcmp(argv[i], "--dump") && i + 1 < argc) {
             char *c = strchr(argv[++i], ':');
             if (!c || g_ndumps == 8) { fprintf(stderr, "--dump MS:FILE\n"); return 2; }
