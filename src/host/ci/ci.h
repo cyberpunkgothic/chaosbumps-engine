@@ -53,6 +53,7 @@ void ci_audio_options(int mute, const char *wav);   /* --mute, --wav FILE */
 /* the voice rule's view of a buffer that may have been released since: looked up among the live ones first.
    ci_ds_playing: 1 playing, 0 not (or gone); ci_ds_stop: stops it if it still exists */
 int ci_ds_playing(const void *buf);
+int ci_ds_focus(void);   /* 1 while the game window (or one it owns) is in front, as the focus pause sees it */
 void ci_ds_stop(const void *buf);
 typedef struct ci_stream ci_stream;
 ci_stream *ci_stream_new(int rate, int ch, int bits);

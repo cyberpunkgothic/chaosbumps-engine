@@ -218,6 +218,7 @@ the cause. They stay, as they're right for DirectDraw.
 | `CI_TEST_THEFT=MS` (environment) | After MS, the first hunter that can take things and comes within 6 tiles of an ally carries the baby T-rex (Mission 7) |
 | `CI_TEST_RAID=MS` (environment) | After MS, the first such hunter within 8 tiles of a guarded player building attacks it |
 | Lose watch (always on) | Every 100 ms, the mission script's result, team counter, own counters (+0x48..), base camp flag, supplies, cheapest recruit, the game's team slots, and the real team on the map. When the result turns lost, the last snapshots go to the log and memory to `lose-N.dmp` beside cihost.exe. The `lose` cheat bypasses it (it posts the end directly) |
+| Music watch (always on) | Logs a line when the music player (0x48DCF8) changes track (+0x40C) or state (+0x408: 2 playing, 3 paused), its buffer starts or stops, the focus pause changes, or the music setting byte (0x47BD3D) changes. The stream loops by itself (opened with loop on), so a steady track logs nothing |
 | Crash dump (always on) | The first access violation also writes `crash.dmp` (the `--dump` format) beside cihost.exe, before the EXCEPTION lines go to the log |
 | `CI_TEST_LOSE=MS` (environment) | At MS, sets the mission script's result to lost (tests the lose watch; the game shows Mission Lost as usual) |
 | `--shot` | Also writes `PATH.back1.bmp`, `PATH.back2.bmp` |

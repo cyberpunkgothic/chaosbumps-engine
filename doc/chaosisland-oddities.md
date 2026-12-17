@@ -334,3 +334,13 @@ The user remembered a hidden timer on the power plant mission. There isn't one, 
   updated, or its target had been. No dump was taken; cihost now writes `crash.dmp` on the first crash. Log kept
   in `.tmp/cicrash/m10-crash-2026-12-17.log`. Not yet known whether the original does it too or the ally help
   makes it likelier.
+- **Second try, completed (17 December 2026):** the user cleared Mission 10 completely (every egg, crate, and
+  airdrop, every hunter, dinosaur, and hunter building, the whole map), then sent everyone to the plant one by one
+  and won. The mission ran 65 minutes 48 seconds (from the tips box at 17 s to the plant video at 3,965 s; one
+  save at 611 s). The lose watch saw no loss and nothing crashed. Log kept in
+  `.tmp/cicrash/m10-complete-2026-12-17.log`. So there's no timer of an hour or less, and the user's earlier game
+  overs (in the original, years ago) are still unexplained.
+- **Music stopped** while the user was away near the end. Mission 10 makes only one track available (level file
+  "Audio Track 5"), the player opens it with looping on, and the game also restarts it whenever the buffer stops
+  (0x40C1F0, from the screen tick 0x41BC80). In a test, the track played on unbroken for 5 minutes, paused with
+  focus loss (state 3), and came back on focus. Not reproduced. cihost now logs music changes (music watch).

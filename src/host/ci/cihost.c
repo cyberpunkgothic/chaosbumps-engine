@@ -1241,6 +1241,17 @@ static DWORD WINAPI lose_watch(void *arg)
                 if (L && L[0xC] == 0) { L[0xC] = 2; lg("CI_TEST_LOSE: result set to lost"); test_ms = -1; }
             }
             lose_take(&now);
+            /* music watch (17 December 2026; the user's music stopped while he was away from the game): the
+             * player at 0x48DCF8 (game 0x47BD18 + 0x11FE0): +0x40C track, +0x408 state (2 playing, 3 paused),
+             * +0x404 stream, whose +4 is its sound buffer; plus the focus pause and the music-off setting */
+            BYTE *mp = (BYTE *)0x48DCF8, *st = *(BYTE **)(mp + 0x404);
+            int m[5] = {*(int *)(mp + 0x40C), mp[0x408], st ? ci_ds_playing(*(void **)(st + 4)) : -1,
+                        ci_ds_focus(), *(BYTE *)CI_MUSIC_SETTING};
+            static int last[5] = {-9, -9, -9, -9, -9};
+            if (memcmp(m, last, sizeof m)) {
+                lg("music watch: track %d, state %d, buffer playing %d, focus %d, music setting byte %d", m[0], m[1], m[2], m[3], m[4]);
+                memcpy(last, m, sizeof m);
+            }
         } __except (EXCEPTION_EXECUTE_HANDLER) { continue; }
         if (now.level && now.result == 2 && !(prev[1].level == now.level && prev[1].result == 2)) {
             lose_log("before", &prev[0]);

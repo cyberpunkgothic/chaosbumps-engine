@@ -303,6 +303,7 @@ static DWORD frames_of(const dsbuf *b) { return b->fmt.nBlockAlign ? b->sh->size
 
 static HRESULT WINAPI b_QueryInterface(dsbuf *b, const GUID *iid, void **out) { UNUSED(b); UNUSED(iid); *out = NULL; FIRST("Buffer::QueryInterface"); return E_NOINTERFACE; }
 static ULONG WINAPI b_AddRef(dsbuf *b) { return (ULONG)InterlockedIncrement(&b->ref); }
+int ci_ds_focus(void) { return has_focus(); }
 int ci_ds_playing(const void *buf)
 {
     int r = 0;
