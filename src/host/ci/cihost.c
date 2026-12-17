@@ -211,7 +211,153 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     {0x40FA50, {0x53, 0x56, 0x8B, 0xF1, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "allies defend the base camp"},
     /* hunter tick: push ecx; push ebx; push ebp; push esi; push edi -> jmp hunter_tick_hook.  See hunter_tick. */
     {0x429540, {0x51, 0x53, 0x55, 0x56, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "allies chase a hunter carrying the baby T-rex"},
+    /* data fixes, see LDF_FIXES: the file opener (push ecx; push esi; mov esi, [esp + 0x10]) and the value reader
+       (sub esp, 0x10; push ebx; push ebp) -> jmp to our wrappers */
+    {0x41AF50, {0x51, 0x56, 0x8B, 0x74, 0x24, 0x10}, {0xE9, 0, 0, 0, 0, 0x90}, 6, "level-file fixes: opener"},
+    {0x440540, {0x83, 0xEC, 0x10, 0x53, 0x55}, {0xE9, 0, 0, 0, 0}, 5, "level-file fixes: value reader"},
 };
+
+/* --- data fixes (user's choice, 17 December 2026; doc/chaosisland-oddities.md "Second pass") -----------------
+ * The game reads its .ldf files from disk1/disk2.cfs one value at a time: 0x41AF50(name, 0) opens a stream and
+ * 0x440540(stream, token) returns the next value (comments after ';' skipped; token [0] kind, 9 = string,
+ * [1] length, [2] the number or the string's text).  We watch the streams of the files below and change values by
+ * their place in the file, only if the value read is the one we expect (else a log line).  Game files untouched. */
+#define CI_OPEN_FILE 0x41AF50
+#define CI_READ_VALUE 0x440540
+static const struct ldf_fix { const char *file; int at; const char *was, *now; const char *why; } LDF_FIXES[] = {
+    /* Medium Mission 7 went on to the HARD Mission 8 (level8); every other medium level names its B file */
+    {"level7B-pre.ldf", 10, "level8", "level8B", "medium Mission 7 leads to medium Mission 8"},
+    /* difficulty mix-ups mirrored (user: "mirror them") */
+    {"level1-pre.ldf", 70, "2", "3", "Mission 1 hard: rogue dinos' human contact 2 -> 3 (medium had 3)"},
+    {"level1B-pre.ldf", 70, "3", "2", "Mission 1 medium: rogue dinos' human contact 3 -> 2"},
+    {"level4A-pre.ldf", 4, "3", "4", "Mission 4 easy: up to 4 gatherers (medium had 4)"},
+    {"level4B-pre.ldf", 4, "4", "3", "Mission 4 medium: up to 3 gatherers"},
+    {"level10-pre.ldf", 120, "200", "120", "Mission 10 hard: a jeep every 120 (easy and medium had it)"},
+    {"level10A-pre.ldf", 120, "120", "200", "Mission 10 easy: a jeep every 200"},
+    {"level10B-pre.ldf", 120, "120", "200", "Mission 10 medium: a jeep every 200"},
+    {"level10-pre.ldf", 97, "180", "120", "Mission 10 hard: a rogue Stegosaurus every 120"},
+    {"level10A-pre.ldf", 97, "120", "180", "Mission 10 easy: a rogue Stegosaurus every 180"},
+    {"level10B-pre.ldf", 97, "120", "180", "Mission 10 medium: a rogue Stegosaurus every 180"},
+    /* the cheat list (key F12 page): the code checks "macl" */
+    {"cheattext.ldf", 5, "mcleod <1 | 0>", "macleod <1 | 0>", "cheat help: macleod"},
+    {"cheattext.ldf", 12, "hppr amt  (heath percent)", "hppr amt  (health percent)", "cheat help: health"},
+};
+static int *g_fix_stream;
+static const char *g_fix_file;
+static int g_fix_at;
+
+#pragma warning(push)
+#pragma warning(disable: 4100)                          /* naked: the parameters are used by the game's code */
+static __declspec(naked) int *__cdecl open_orig(const char *name, int where)
+{
+    __asm {
+        push ecx                        ; the instructions the jump replaced
+        push esi
+        mov esi, [esp + 0x10]
+        push CI_OPEN_FILE + 6
+        ret
+    }
+}
+static __declspec(naked) int __cdecl read_orig(int *stream, DWORD *token)
+{
+    __asm {
+        sub esp, 0x10
+        push ebx
+        push ebp
+        push CI_READ_VALUE + 5
+        ret
+    }
+}
+#pragma warning(pop)
+/* called through pointers: MSVC reads a static naked function's asm and assumed ECX survives it (it doesn't) */
+static int *(__cdecl *volatile p_open_orig)(const char *, int) = open_orig;
+static int (__cdecl *volatile p_read_orig)(int *, DWORD *) = read_orig;
+static int *__cdecl open_hook(const char *name, int where)
+{
+    int *s = p_open_orig(name, where);
+    const char *b = name ? name : "";
+    for (const char *p = b; *p; p++) if (*p == '\\' || *p == '/') b = p + 1;
+    if (s && s == g_fix_stream) g_fix_stream = NULL;
+    if (s && strstr(b, "-pre.ldf")) lg("level file: %s", b);    /* tests: which difficulty's file a mission read */
+    for (size_t i = 0; s && i < sizeof LDF_FIXES / sizeof LDF_FIXES[0]; i++)
+        if (!_stricmp(b, LDF_FIXES[i].file)) { g_fix_stream = s; g_fix_file = LDF_FIXES[i].file; g_fix_at = 0; break; }
+    return s;
+}
+static int __cdecl read_hook(int *stream, DWORD *token)
+{
+    int r = p_read_orig(stream, token);
+    if (!r || !stream || stream != g_fix_stream) return r;
+    int at = g_fix_at++;
+    for (size_t i = 0; i < sizeof LDF_FIXES / sizeof LDF_FIXES[0]; i++) {
+        const struct ldf_fix *f = &LDF_FIXES[i];
+        if (f->at != at || _stricmp(f->file, g_fix_file)) continue;
+        char *text = (char *)&token[2];
+        if (token[0] == 9) {
+            if (strcmp(text, f->was)) { lg("data fix skipped (%s value %d is \"%s\"): %s", f->file, at, text, f->why); continue; }
+            strcpy(text, f->now);
+            token[1] = (DWORD)strlen(f->now);
+        } else {
+            if ((int)token[2] != atoi(f->was)) { lg("data fix skipped (%s value %d is %d): %s", f->file, at, (int)token[2], f->why); continue; }
+            token[2] = (DWORD)atoi(f->now);
+        }
+        lg("data fix: %s", f->why);
+    }
+    return r;
+}
+
+/* Text inside the exe, fixed in place.  The two dino-info texts are RCDATA (17004 Kelly, 17009 Dilophosaurus) read
+ * one string after another (0x446957), so they may grow into the resource's padding (zeros, checked). */
+static const struct { DWORD at; const char *was; int nwas; const char *now; int nnow; const char *why; } TEXT_FIXES[] = {
+#define T(s) s, sizeof s
+    {0x477B6C, T("Unlicenced Copy"), T("Unlicensed Copy"), "\"Unlicensed Copy\""},
+    {0x495DA7, T("has made her a valuable member of the team.\0info_kelly"),
+               T("have made her a valuable member of the team.\0info_kelly"), "Kelly's info: \"have made her\""},
+    {0x496248, T("scavenger,is actually"), T("scavenger, is actually"), "Dilophosaurus info: \"scavenger, is\""},
+#undef T
+};
+static void fix_texts(void)
+{
+    for (size_t i = 0; i < sizeof TEXT_FIXES / sizeof TEXT_FIXES[0]; i++) {
+        BYTE *p = (BYTE *)(UINT_PTR)TEXT_FIXES[i].at;
+        int nw = TEXT_FIXES[i].nwas, nn = TEXT_FIXES[i].nnow, ok = !memcmp(p, TEXT_FIXES[i].was, (size_t)nw - 1);
+        if (ok && p[nw - 1] && nn > nw) {
+            /* the was text is the start of a longer string (Dilophosaurus): the rest moves down into the zeros */
+            BYTE *end = p + nw - 1;
+            while (ok && *end) end++;
+            for (int k = 1; ok && k <= nn - nw; k++) ok = !end[k];
+            if (ok) { memmove(p + nn - 1, p + nw - 1, (size_t)(end - (p + nw - 1)) + 1); memcpy(p, TEXT_FIXES[i].now, (size_t)nn - 1); }
+        } else {
+            BYTE *end = p + nw;                         /* the was text ends a string (Kelly) or is one (Unlicenced) */
+            for (int k = 0; ok && k < nn - nw; k++) ok = !end[k];
+            if (ok) memcpy(p, TEXT_FIXES[i].now, (size_t)nn);
+        }
+        lg(ok ? "text fix: %s" : "text fix skipped (bytes differ): %s", TEXT_FIXES[i].why);
+    }
+}
+
+/* LoadStringA: slips in the string table (user: fix them, but not the Research Assistant / Graduate Student
+ * names).  The game loads all its messages through 0x424600 -> LoadStringA. */
+static const struct { UINT id; const char *now; } STRING_FIXES[] = {
+    {82, "Try to collect any dinosaur eggs that you find.  Eggs that you don't hatch can be used in other levels and "
+         "will add to your score!"},
+    {99, "Try hatching some Dilophosaurs ('spitters') to reach the jeeps across the river."},
+    {141, "You need to rescue Eddie from the hunters' camp."},
+    {146, "You have built an Electronics Shed!  You can now build new structure types and upgrades."},
+    {153, "You are using a mismatched version.  This program may not play properly.  Please re-install "
+          "(%i.%i, %i.%i, %i.%i)"},
+    {16006, "To cancel out of placing a building, click the right mouse button."},
+    {16018, "The toughest dinosaur of all is the T-Rex, but the hunters' best weapons can still hurt him."},
+};
+static int WINAPI my_LoadStringA(HINSTANCE inst, UINT id, LPSTR buf, int len)
+{
+    for (size_t i = 0; buf && len > 0 && i < sizeof STRING_FIXES / sizeof STRING_FIXES[0]; i++)
+        if (STRING_FIXES[i].id == id) {
+            lstrcpynA(buf, STRING_FIXES[i].now, len);
+            lg("string fix: %u", id);
+            return (int)strlen(buf);
+        }
+    return LoadStringA(inst, id, buf, len);
+}
 
 /* Mission 2 shows the wrong place (user, 17 December 2026; same in the original in PCem and in a 1997 video).
  * The level2 class (normal, easy and medium Mission 2, also the developers' steve levels) marks cells explored
@@ -702,6 +848,8 @@ static void set_music_hook(void)
     set_jump(CI_BUILDING_HIT, building_hit_hook);
     set_jump(CI_CAMP_HIT, camp_hit_hook);
     set_jump(CI_HUNTER_TICK, hunter_tick_hook);
+    set_jump(CI_OPEN_FILE, open_hook);
+    set_jump(CI_READ_VALUE, read_hook);
 }
 
 static void set_frame_ms(int ms)
@@ -720,6 +868,7 @@ static void patch_game(void)
         memcpy(p, PATCHES[i].now, (size_t)PATCHES[i].n);
         lg("patch %08lX: %s", (unsigned long)PATCHES[i].at, PATCHES[i].why);
     }
+    fix_texts();
 }
 
 /* the game ends with ExitProcess: finish the --record video first */
@@ -994,6 +1143,7 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "LoadLibraryA", (void *)my_LoadLibraryA},
     {"kernel32.dll", "GetProcAddress", (void *)my_GetProcAddress},
     {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
+    {"user32.dll", "LoadStringA", (void *)my_LoadStringA},
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
     {"user32.dll", "GetWindowRect", (void *)ci_GetWindowRect},

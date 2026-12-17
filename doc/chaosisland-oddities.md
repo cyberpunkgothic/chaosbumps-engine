@@ -141,6 +141,37 @@ Direct Load list labels them the same way).
   the user either: Mission 10 save, Sarah sent to the far side of the map, saved, loaded, and she was there.
   Probably fixed before release.
 
+#### Fixed in ours (17 December 2026)
+
+The user's call: fix the chain, mirror the difficulty mix-ups, fix the typos but leave the Research Assistant /
+Graduate Student names. All in `cihost.c` as the game runs; the game's files are untouched.
+
+- **Level files** (`LDF_FIXES`): the game reads a `.ldf` one value at a time (opener 0x41AF50, value reader
+  0x440540; both wrapped). A fix names the file, the value's place in it (comments skipped; `56 56` is two
+  values) and the value it expects, and only applies if the file holds that value (else a "data fix skipped" log
+  line).
+  - `level7B-pre.ldf`: next level `level8B`. Tested: Medium 7 from Direct Load, `win` cheat, the next file read
+    was `level8B-pre.ldf`.
+  - Mirrored ("swap so each difficulty gets the setting meant for it"):
+
+    | Mission | Setting | Easy | Medium | Hard |
+    |---|---|---|---|---|
+    | 10 | Jeep interval | 120 -> **200** | 120 -> **200** | 200 -> **120** |
+    | 10 | Stegosaurus interval | 120 -> **180** | 120 -> **180** | 180 -> **120** |
+    | 4 | Most team members | 3 -> **4** | 4 -> **3** | 3 |
+    | 1 | Rogue dinos vs humans | 2 | 3 -> **2** | 2 -> **3** |
+
+    The Stegosaurus counts alive at once (1 / 1 / 3) stay: with the intervals swapped, Hard is now harder on
+    both and Easy easier on both.
+  - `cheattext.ldf` (the `raggsdale` cheat's page): "macleod <1 | 0>" and "(health percent)". Tested on the page.
+- **Messages** (`my_LoadStringA`, the game's only way to its string table): 82 (one space), 99 and tip 16006
+  (full stops), 141 and tip 16018 (hunters'), 153 ("mismatched version"), 146 (two spaces after the "!", as 129).
+  Tested: NEXT through all 36 tips logged "string fix" for 16006 and 16018.
+- **Text in the exe** (`TEXT_FIXES`, in memory at start): "Unlicensed Copy"; Kelly's info "have made her" and
+  the Dilophosaurus's "scavenger, is". The two info texts are RCDATA resources (17004, 17009) read string after
+  string (0x446957), so each grows one byte into the zeros after its resource (checked before writing).
+- **Not changed:** `Readme.txt`, ldf comments, and `dinfo.txt` (none shown in the game).
+
 ## Unused files (in the archives, named by nothing)
 
 Found by `unref.txt`: every archive entry checked against the strings in all ldf files and the exe. Names the
