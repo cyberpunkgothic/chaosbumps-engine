@@ -205,6 +205,12 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     /* team member / allied dinosaur hit: push ebx; push esi; mov esi, ecx; push edi -> jmp hook.  See ally_help. */
     {0x423340, {0x53, 0x56, 0x8B, 0xF1, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "allies help a team member who is hit"},
     {0x418D20, {0x53, 0x56, 0x8B, 0xF1, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "allies help an allied dinosaur that is hit"},
+    /* building hit: mov eax, [ecx]; mov byte [ecx + 0x50], 10 -> jmp building_hit_hook; nop.  See building_help. */
+    {0x40F790, {0x8B, 0x01, 0xC6, 0x41, 0x50, 0x0A}, {0xE9, 0, 0, 0, 0, 0x90}, 6, "allies defend a building that is hit"},
+    /* base camp hit: push ebx; push esi; mov esi, ecx; push edi -> jmp camp_hit_hook.  See camp_hit_hook. */
+    {0x40FA50, {0x53, 0x56, 0x8B, 0xF1, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "allies defend the base camp"},
+    /* hunter tick: push ecx; push ebx; push ebp; push esi; push edi -> jmp hunter_tick_hook.  See hunter_tick. */
+    {0x429540, {0x51, 0x53, 0x55, 0x56, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "allies chase a hunter carrying the baby T-rex"},
 };
 
 /* Mission 2 shows the wrong place (user, 17 December 2026; same in the original in PCem and in a 1997 video).
@@ -315,16 +321,24 @@ static void vcall1(void *o, DWORD off, void *arg)  /* thiscall o->vtable[off](ar
 #define HP(o) (*(int *)((BYTE *)(o) + 0x48))
 #define STATE(o) (*(int *)((BYTE *)(o) + 0xA4))
 #define TARGET(o) (*(BYTE **)((BYTE *)(o) + 0xB4))
-static void __cdecl ally_help(BYTE *victim, BYTE *attacker)
+/* The shared rally.  `at` is where it happens (the hit unit, the hit building, or the thief); `victim` is the hit
+ * fighter, or NULL for a building or a theft.  Without a fighting victim nobody is in danger yet, so when the group
+ * would lose, nobody moves (running would only pull allies away; the user's run rule is for a fight we're in). */
+static void rally(BYTE *at, BYTE *victim, BYTE *attacker, const char *what)
 {
     BYTE *game = *(BYTE **)CI_GAME_PTR;
-    if (!game || !attacker || HP(attacker) <= 0 || HP(victim) <= 0) return;
+    if (!game || !attacker || HP(attacker) <= 0 || (victim && HP(victim) <= 0)) return;
     if (attacker[0x2C] != 2 && attacker[0x2C] != 3) return;      /* hunters and wild dinosaurs only */
-    int vx = *(int *)(victim + 0x14), vy = *(int *)(victim + 0x18);
+    int vx = *(int *)(at + 0x14), vy = *(int *)(at + 0x18);
     BYTE *join[32];
-    int njoin = 0, ngroup = 1;
-    double ours = swing_damage(game, victim, attacker), theirs = swing_damage(game, attacker, victim);
-    double wipe = theirs > 0 ? HP(victim) / theirs : 1e9;       /* the attacker's swings to get through us all */
+    int njoin = 0, ngroup = 0;
+    double ours = 0, theirs, wipe = 0;                          /* wipe: the attacker's swings to get through us all */
+    if (victim) {
+        ngroup = 1;
+        ours = swing_damage(game, victim, attacker);
+        theirs = swing_damage(game, attacker, victim);
+        wipe = theirs > 0 ? HP(victim) / theirs : 1e9;
+    }
     for (BYTE *o = *(BYTE **)(game + 0x10); o; o = *(BYTE **)(o + 0x0C)) {
         if (o == victim || HP(o) <= 0 || !is_ally(o)) continue;
         if (abs(*(int *)(o + 0x14) - vx) > CI_HELP_RANGE || abs(*(int *)(o + 0x18) - vy) > CI_HELP_RANGE) continue;
@@ -338,16 +352,163 @@ static void __cdecl ally_help(BYTE *victim, BYTE *attacker)
         wipe += theirs > 0 ? HP(o) / theirs : 1e9;
     }
     double kill = ours > 0 ? HP(attacker) / ours : 1e9;
-    int win = kill <= wipe;
-    int vs = STATE(victim), flip = 0;
-    if (HP(victim) >= 4 && TARGET(victim) == attacker &&
-        ((win && vs == 3) || (!win && (vs == 2 || vs == 0x12)))) flip = 1;
+    int win = ngroup && kill <= wipe;
+    int flip = 0;
+    if (victim) {
+        int vs = STATE(victim);
+        if (HP(victim) >= 4 && TARGET(victim) == attacker &&
+            ((win && vs == 3) || (!win && (vs == 2 || vs == 0x12)))) flip = 1;
+    }
+    if (!victim && !win) njoin = 0;                             /* nobody in danger: stay put */
     if (!njoin && !flip) return;                                /* nothing changes: no log (every swing lands here) */
-    lg("allies: type %d (side %d, health %d) hit type %d at (%d, %d); group of %d kills it in %.1f swings, it gets "
-       "through them in %.1f: %d idle %s%s", attacker[0x88], attacker[0x2C], HP(attacker), victim[0x88], vx, vy,
+    lg("allies: type %d (side %d, health %d) %s type %d at (%d, %d); group of %d kills it in %.1f swings, it gets "
+       "through them in %.1f: %d idle %s%s", attacker[0x88], attacker[0x2C], HP(attacker), what, at[0x88], vx, vy,
        ngroup, kill, wipe, njoin, win ? "join in" : "run", flip ? (win ? ", victim fights" : ", victim runs") : "");
     for (int i = 0; i < njoin; i++) vcall1(join[i], win ? 0x118 : 0x11C, attacker);
     if (flip) vcall1(victim, win ? 0x118 : 0x11C, attacker);
+}
+static void __cdecl ally_help(BYTE *victim, BYTE *attacker)
+{
+    rally(victim, victim, attacker, "hit");
+}
+
+/* Buildings (user's request, 17 December 2026).  All 22 structure classes share hit handler 0x40F790, which only
+ * flashes the building (+0x50 = 10, +0xA0); hunters go after player structures on their own (+0x128 0x42A970,
+ * state 6).  Ours: a player building (side 1) hit by a hunter or wild dinosaur rallies allies within a screen of it.
+ * Hooked on its first two instructions (mov eax, [ecx]; mov byte [ecx + 0x50], 10). */
+#define CI_BUILDING_HIT 0x40F790
+static void __cdecl building_help(BYTE *building, BYTE *attacker)
+{
+    if (building[0x2C] == 1) rally(building, NULL, attacker, "attacks building");
+}
+/* The base camp is its own class (vtable 0x466B20) with its own hit handler 0x40FA50: an alarm sample (0x48D420)
+ * every 20th hit while it's off screen, and the flash.  Same rally.  It starts push ebx; push esi; mov esi, ecx;
+ * push edi and ends ret 4, like the team's, so the same hook shape (original first). */
+#define CI_CAMP_HIT 0x40FA50
+static __declspec(naked) void camp_hit_orig(void)
+{
+    __asm {
+        push ebx
+        push esi
+        mov esi, ecx
+        push edi
+        push CI_CAMP_HIT + 5
+        ret
+    }
+}
+static __declspec(naked) void camp_hit_hook(void)
+{
+    __asm {
+        push ecx
+        push dword ptr [esp + 8]
+        call camp_hit_orig
+        pop ecx
+        push dword ptr [esp + 4]
+        push ecx
+        call building_help
+        add esp, 8
+        ret 4
+    }
+}
+static __declspec(naked) void building_hit_hook(void)
+{
+    __asm {
+        push ecx
+        push dword ptr [esp + 8]        ; the attacker
+        push ecx                        ; the building
+        call building_help
+        add esp, 8
+        pop ecx
+        mov eax, [ecx]                  ; the instructions the jump replaced
+        mov byte ptr [ecx + 0x50], 10
+        push CI_BUILDING_HIT + 6        ; call [eax + 0xA0]; ret 4
+        ret
+    }
+}
+
+/* The baby T-rex (user's request, 17 December 2026; doc/chaosisland-oddities.md "The baby T-rex and hunters").
+ * Scouts, riflemen, and two more hunter classes take it to their base when they can; nothing in the original reacts.
+ * Ours: every hunter tick (0x429540, shared by all hunter classes) checks for cargo kind +0x9C = 0x18 (the baby)
+ * with an amount at +0xA0, and about once a second rallies allies within a screen of the thief (the group check;
+ * a theft endangers nobody, so a losing group stays put).  Killing the thief drops the baby (0x451850).  Repeated
+ * because the game's chase state gives up after a few steps. */
+#define CI_HUNTER_TICK 0x429540
+static void __cdecl hunter_tick(BYTE *h)
+{
+    static BYTE *last_thief;
+    static DWORD next;
+    static long test_ms = -2;                   /* CI_TEST_THEFT=MS (tests): after MS, the first hunter that can take */
+    if (test_ms == -2) {                        /* things (+0x12C 0x42A710) and comes within 6 tiles of an ally gets */
+        const char *e = getenv("CI_TEST_THEFT");/* the baby as cargo, as if it had stolen it */
+        test_ms = e ? atol(e) : -1;
+    }
+    if (test_ms >= 0 && (long)ci_ms() >= test_ms && h[0x2C] == 2 && HP(h) > 0 &&
+        ((const DWORD *)*(const DWORD *)h)[0x12C / 4] == 0x42A710) {
+        BYTE *game = *(BYTE **)CI_GAME_PTR;
+        for (BYTE *o = game ? *(BYTE **)(game + 0x10) : NULL; o; o = *(BYTE **)(o + 0x0C))
+            if (is_ally(o) && HP(o) > 0 && abs(*(int *)(o + 0x14) - *(int *)(h + 0x14)) <= 6 &&
+                abs(*(int *)(o + 0x18) - *(int *)(h + 0x18)) <= 6) {
+                *(int *)(h + 0x9C) = 0x18;
+                *(int *)(h + 0xA0) = 1;
+                lg("CI_TEST_THEFT: hunter type %d at (%d, %d) now carries the baby", h[0x88],
+                   *(int *)(h + 0x14), *(int *)(h + 0x18));
+                test_ms = -1;
+                break;
+            }
+    }
+    static long raid_ms = -2;                   /* CI_TEST_RAID=MS (tests): after MS, the first foot hunter attacks */
+    if (raid_ms == -2) {                        /* the nearest player building */
+        const char *e = getenv("CI_TEST_RAID");
+        raid_ms = e ? atol(e) : -1;
+    }
+    if (raid_ms >= 0 && (long)ci_ms() >= raid_ms && h[0x2C] == 2 && HP(h) > 0 &&
+        ((const DWORD *)*(const DWORD *)h)[0x12C / 4] == 0x42A710) {
+        BYTE *game = *(BYTE **)CI_GAME_PTR, *best = NULL;
+        int bd = 1 << 30;
+        for (BYTE *o = game ? *(BYTE **)(game + 0x10) : NULL; o; o = *(BYTE **)(o + 0x0C))
+            if (o[0x2C] == 1 && HP(o) > 0 && (((const DWORD *)*(const DWORD *)o)[0xE4 / 4] == CI_BUILDING_HIT ||
+                                               ((const DWORD *)*(const DWORD *)o)[0xE4 / 4] == CI_CAMP_HIT)) {
+                int d = abs(*(int *)(o + 0x14) - *(int *)(h + 0x14)) + abs(*(int *)(o + 0x18) - *(int *)(h + 0x18));
+                int guarded = 0;                /* only buildings with an ally within 5 tiles (in rally range) */
+                for (BYTE *a = *(BYTE **)(game + 0x10); a && !guarded; a = *(BYTE **)(a + 0x0C))
+                    guarded = is_ally(a) && HP(a) > 0 && abs(*(int *)(a + 0x14) - *(int *)(o + 0x14)) <= 5 &&
+                              abs(*(int *)(a + 0x18) - *(int *)(o + 0x18)) <= 5;
+                if (guarded && d < bd && d <= 8) { bd = d; best = o; }  /* close: the chase gives up on long walks */
+            }
+        if (best) {
+            lg("CI_TEST_RAID: hunter type %d at (%d, %d) sent at building type %d at (%d, %d)", h[0x88],
+               *(int *)(h + 0x14), *(int *)(h + 0x18), best[0x88], *(int *)(best + 0x14), *(int *)(best + 0x18));
+            vcall1(h, 0x118, best);
+            raid_ms = -1;                       /* once; until then, wait for a hunter that close */
+        }
+    }
+    if (h[0x2C] != 2 || *(int *)(h + 0x9C) != 0x18 || *(int *)(h + 0xA0) <= 0 || HP(h) <= 0) return;
+    if (h != last_thief) {
+        lg("baby T-rex: taken by hunter type %d at (%d, %d)", h[0x88], *(int *)(h + 0x14), *(int *)(h + 0x18));
+        last_thief = h;
+        next = 0;
+    }
+    DWORD now = GetTickCount();
+    if (now < next) return;
+    next = now + 1000;
+    rally(h, NULL, h, "carries off the baby T-rex near");
+}
+static __declspec(naked) void hunter_tick_hook(void)
+{
+    __asm {
+        pushad
+        push ecx
+        call hunter_tick
+        add esp, 4
+        popad
+        push ecx                        ; the instructions the jump replaced
+        push ebx
+        push ebp
+        push esi
+        push edi
+        push CI_HUNTER_TICK + 5
+        ret
+    }
 }
 /* team member (0x423340) or allied dinosaur (0x418D20) hit: both start push ebx; push esi; mov esi, ecx; push edi.
  * The original handler runs first (the victim's own reaction and voice), then ally_help. */
@@ -538,6 +699,9 @@ static void set_music_hook(void)
     set_jump(0x403E45, dock_reveal_hook);           /* a call (E8): same displacement rule */
     set_jump(CI_TEAM_HIT, team_hit_hook);
     set_jump(CI_ALLY_HIT, ally_hit_hook);
+    set_jump(CI_BUILDING_HIT, building_hit_hook);
+    set_jump(CI_CAMP_HIT, camp_hit_hook);
+    set_jump(CI_HUNTER_TICK, hunter_tick_hook);
 }
 
 static void set_frame_ms(int ms)

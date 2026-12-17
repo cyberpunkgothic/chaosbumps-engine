@@ -254,3 +254,19 @@ original's per-unit rule every one of them runs from it. When the group shrank t
   its tile. So killing the thief returns the baby.
 - **Nobody protects it:** no code reacts to a hunter taking or carrying the baby. Team and allied dinosaurs have no
   enemy scan, the theft hits nobody (so `ally_help` doesn't fire either), and wild dinosaurs don't care about it.
+
+### Ours: thefts and buildings rally allies too (17 December 2026)
+
+Both use the same group check as `ally_help` (`rally` in cihost.c), round the thief or the building. Nobody is in
+danger yet, so when the group would lose, nobody moves.
+
+- **Buildings:** the shared structure handler 0x40F790 (22 classes; it only flashes the building) and the base
+  camp's own handler 0x40FA50 (vtable 0x466B20; it sounds an alarm, 0x48D420, every 20th hit while off screen, and
+  flashes) are both hooked. A hit by a hunter or wild dinosaur on a side-1 building rallies allies within 7 tiles of
+  it. In the original nobody reacts, though hunters go after player structures on their own (+0x128 0x42A970,
+  state 6: walk there, then attack it or go home). Test (`CI_TEST_RAID`): a scout hit the base camp, all five idle
+  allies joined in, and it died within three seconds.
+- **The baby:** the hunters' shared tick 0x429540 is hooked. While a hunter carries cargo kind 0x18 (the baby), about
+  once a second it rallies allies within 7 tiles of the thief (repeated because the chase gives up). Test
+  (`CI_TEST_THEFT`): five allies converged and killed the thief, and the baby dropped on its tile (a new type-37
+  object, 10 health). A theft more than 7 tiles from every ally goes unanswered, and the thief walks home.
