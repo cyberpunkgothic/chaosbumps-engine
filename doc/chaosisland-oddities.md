@@ -234,3 +234,23 @@ whole group of five. The hunters' truck (type 9, vtable 0x46BF60, 60 health, 15 
 320 s. Group of five (Kelly, Sarah, Nick, two Pachys): kill in 7 swings v 20, so they fought, and running victims
 turned to fight. The truck died (60 to 2, mostly the Pachys' 15-damage hits), Sarah died near the end. In the
 original's per-unit rule every one of them runs from it. When the group shrank to two later, it switched to running.
+
+## The baby T-rex and hunters (read 17 December 2026)
+
+- **The baby** (Mission 7; level `UNIT BTREX`; type 37, class id 0x18, vtable 0x469D70, side 4, 10 health) does
+  nothing by itself: its tick (0x41A040) only handles dying, it idles through animations (0x41A3B0), and its "I've
+  been hit" handler (0x415A80) is a bare `ret 4`. It advertises itself to everyone's awareness lists as an item
+  (0x41A620: weight 10, relation 2), like eggs and supplies.
+- **The team carries it:** sent to it, a member goes to take it (team +0x114 0x421DE0, state 0x15) and the shared
+  pick-up (0x451420) removes the baby (its +0xF4 0x41A6B0) and loads it as cargo kind 0x18. Mission 7's script
+  (0x407B90) wins the objective when a team member carrying it, or a free baby, is near the nest sensor.
+- **Hunters can steal it.** Scouts, riflemen, and the two hunter classes at vtables 0x46BA28 and 0x46C1F0 have a
+  "take it" check (+0x12C 0x42A710): when they notice an item (relation 2), there's a hunters' base (game +0x1DC,
+  the type 41 building; Mission 7 has one at 1, 48), the item outscores what they're doing, and a 40% roll passes,
+  they go and take it (state 0x15), using the same pick-up, baby included. Jeeps and trucks (0x454560) can't. A
+  thief walks back to the base (state 0x14) and hangs around there (state 5) still carrying it; nothing delivers it
+  or fails the mission.
+- **Getting it back:** a carrier that dies drops its cargo (0x451850), and for kind 0x18 that makes a new baby on
+  its tile. So killing the thief returns the baby.
+- **Nobody protects it:** no code reacts to a hunter taking or carrying the baby. Team and allied dinosaurs have no
+  enemy scan, the theft hits nobody (so `ally_help` doesn't fire either), and wild dinosaurs don't care about it.
