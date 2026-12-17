@@ -24,6 +24,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
+#include <wctype.h>
 
 const char ci_game_name[] = "Attack of the Mutant";
 static FILE *g_log;
@@ -285,6 +287,114 @@ void ci_setting_set(const char *name, int value)
     fclose(f);
 }
 
+/* --- WASD (ours, user's request 17 December 2026) ----------------------------------------------------------
+ * The game's arrow keys aren't read with GetAsyncKeyState: its window procedure sets flags from WM_KEYDOWN /
+ * WM_KEYUP by scan code (0x497B0F, 0x497BBF): H (up) DAT_005169A3, K (left) A1, M (right) A2, P (down) A4, which
+ * the key reader (0x496B50) returns for scan codes 72/75/77/80, the INI's defaults.  W, A, S, and D set the same
+ * flags; the letters still reach the game as themselves (its text entry for saved games reads them).  Flags
+ * set by WASD are dropped when the window loses focus, so a held key doesn't keep walking. */
+
+static void wasd_hook(UINT m, WPARAM wp, LPARAM lp)
+{
+    static BYTE *const flag_of[4] = {(BYTE *)0x5169A3, (BYTE *)0x5169A1, (BYTE *)0x5169A4, (BYTE *)0x5169A2};
+    static BYTE held;                               /* bit per W, A, S, D */
+    UNUSED(lp);
+    if (m == WM_ACTIVATEAPP && !wp) {
+        for (int i = 0; i < 4; i++) if (held & (1 << i)) *flag_of[i] = 0;
+        held = 0;
+        return;
+    }
+    if (m != WM_KEYDOWN && m != WM_KEYUP) return;
+    const char *k = strchr("WASD", (int)wp);
+    if (!k || !wp) return;
+    int i = (int)(k - "WASD");
+    if (m == WM_KEYDOWN) { *flag_of[i] = 1; held |= (BYTE)(1 << i); }
+    else { *flag_of[i] = 0; held &= (BYTE)~(1 << i); }
+}
+
+/* --- resources: the sound effects (144 "WAV" resources) and the icon live in goose2.exe's .rsrc ---------------
+ * Windows doesn't know our hand-mapped image, so FindResourceA on it failed and every effect was "sound not
+ * loaded (pdsb==0, ...)" in the game's runlog.txt (no sound effects in the first play-test).  Ours walks the
+ * mapped image's resource directory; other modules go to Windows. */
+
+static int in_image(const void *p)
+{
+    BYTE *b = (BYTE *)g_mod;
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
+    return (const BYTE *)p >= b && (const BYTE *)p < b + nt->OptionalHeader.SizeOfImage;
+}
+
+/* one level of the directory: an id (MAKEINTRESOURCE / "#n") or a name (case-blind) */
+static IMAGE_RESOURCE_DIRECTORY_ENTRY *res_find(BYTE *root, IMAGE_RESOURCE_DIRECTORY *dir, LPCSTR key)
+{
+    IMAGE_RESOURCE_DIRECTORY_ENTRY *e = (IMAGE_RESOURCE_DIRECTORY_ENTRY *)(dir + 1);
+    int n = dir->NumberOfNamedEntries + dir->NumberOfIdEntries;
+    UINT_PTR id = IS_INTRESOURCE(key) ? (UINT_PTR)key : key[0] == '#' ? (UINT_PTR)atoi(key + 1) : 0;
+    for (int i = 0; i < n; i++, e++) {
+        if (id) { if (!e->NameIsString && e->Id == id) return e; continue; }
+        if (!e->NameIsString) continue;
+        IMAGE_RESOURCE_DIR_STRING_U *s = (IMAGE_RESOURCE_DIR_STRING_U *)(root + e->NameOffset);
+        size_t k = strlen(key);
+        if (s->Length != k) continue;
+        size_t j = 0;
+        while (j < k && towupper(s->NameString[j]) == (WCHAR)toupper((unsigned char)key[j])) j++;
+        if (j == k) return e;
+    }
+    return NULL;
+}
+
+static IMAGE_RESOURCE_DATA_ENTRY *res_lookup(LPCSTR type, LPCSTR name)
+{
+    BYTE *b = (BYTE *)g_mod;
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dd = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE];
+    if (!dd.VirtualAddress) return NULL;
+    BYTE *root = b + dd.VirtualAddress;
+    IMAGE_RESOURCE_DIRECTORY_ENTRY *e = res_find(root, (IMAGE_RESOURCE_DIRECTORY *)root, type);
+    if (!e || !e->DataIsDirectory) return NULL;
+    e = res_find(root, (IMAGE_RESOURCE_DIRECTORY *)(root + e->OffsetToDirectory), name);
+    if (!e || !e->DataIsDirectory) return NULL;
+    IMAGE_RESOURCE_DIRECTORY *lang = (IMAGE_RESOURCE_DIRECTORY *)(root + e->OffsetToDirectory);
+    if (lang->NumberOfNamedEntries + lang->NumberOfIdEntries == 0) return NULL;
+    e = (IMAGE_RESOURCE_DIRECTORY_ENTRY *)(lang + 1);  /* the first language */
+    return e->DataIsDirectory ? NULL : (IMAGE_RESOURCE_DATA_ENTRY *)(root + e->OffsetToData);
+}
+
+static int ours_module(HMODULE m) { return !m || m == g_mod; }
+
+static HRSRC WINAPI my_FindResourceA(HMODULE m, LPCSTR name, LPCSTR type)
+{
+    if (!ours_module(m)) return FindResourceA(m, name, type);
+    IMAGE_RESOURCE_DATA_ENTRY *d = res_lookup(type, name);
+    if (!d || g_trace) lg("FindResource(%s%s, type %s%s)%s", IS_INTRESOURCE(name) ? "#" : "",
+                          IS_INTRESOURCE(name) ? "" : name, IS_INTRESOURCE(type) ? "#" : "", IS_INTRESOURCE(type) ? "" : type,
+                          d ? "" : ": not found");
+    if (!d) SetLastError(ERROR_RESOURCE_NAME_NOT_FOUND);
+    return (HRSRC)d;
+}
+
+static HGLOBAL WINAPI my_LoadResource(HMODULE m, HRSRC r)
+{
+    if (r && in_image(r)) return (HGLOBAL)((BYTE *)g_mod + ((IMAGE_RESOURCE_DATA_ENTRY *)r)->OffsetToData);
+    return LoadResource(m, r);
+}
+
+static LPVOID WINAPI my_LockResource(HGLOBAL h) { return h && in_image(h) ? (LPVOID)h : LockResource(h); }
+static BOOL WINAPI my_FreeResource(HGLOBAL h) { return h && in_image(h) ? FALSE : FreeResource(h); }
+
+/* the window's icon (GOOSE2_ICON) from the same resources */
+static HICON WINAPI my_LoadIconA(HINSTANCE m, LPCSTR name)
+{
+    if (!ours_module(m) || (IS_INTRESOURCE(name) && !m)) return LoadIconA(m, name);
+    IMAGE_RESOURCE_DATA_ENTRY *g = res_lookup(RT_GROUP_ICON, name);
+    if (!g) { lg("LoadIcon: no icon group"); return LoadIconA(NULL, IDI_APPLICATION); }
+    int id = LookupIconIdFromDirectoryEx((BYTE *)g_mod + g->OffsetToData, TRUE, 0, 0, LR_DEFAULTCOLOR);
+    IMAGE_RESOURCE_DATA_ENTRY *i = id ? res_lookup(RT_ICON, MAKEINTRESOURCEA(id)) : NULL;
+    HICON h = i ? CreateIconFromResourceEx((BYTE *)g_mod + i->OffsetToData, i->Size, TRUE, 0x00030000, 0, 0,
+                                           LR_DEFAULTCOLOR) : NULL;
+    return h ? h : LoadIconA(NULL, IDI_APPLICATION);
+}
+
 /* --- goose2.ini: kept in the settings folder ------------------------------------------------------------------
  * The game reads goose2.ini at start (0x437540) and writes it back whenever an option changes (0x436660), both
  * from its own folder (it sets the current folder to SETUP).  Ours opens the settings folder's copy instead, so the
@@ -389,6 +499,11 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "GetProcAddress", (void *)my_GetProcAddress},
     {"kernel32.dll", "GetDriveTypeA", (void *)my_GetDriveTypeA},
     {"kernel32.dll", "CreateFileA", (void *)my_CreateFileA},
+    {"kernel32.dll", "FindResourceA", (void *)my_FindResourceA},
+    {"kernel32.dll", "LoadResource", (void *)my_LoadResource},
+    {"kernel32.dll", "LockResource", (void *)my_LockResource},
+    {"kernel32.dll", "FreeResource", (void *)my_FreeResource},
+    {"user32.dll", "LoadIconA", (void *)my_LoadIconA},
     {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
@@ -670,6 +785,7 @@ int main(int argc, char **argv)
     if (map_game()) return 1;
     ci_smack_old_layout = 1;                        /* goose2.exe reads LastRect at Smack +0x378 (1996 smackw32) */
     ci_mouse_relative = 1;                          /* its own pointer, moved by deltas (ci_ddraw.c) */
+    ci_msg_hook = wasd_hook;
     if (record || run_for) g_scripted = 1;
     if (record) ci_record(record);
     if (run_for) CloseHandle(CreateThread(NULL, 0, quit_thread, (void *)(UINT_PTR)run_for, 0, NULL));

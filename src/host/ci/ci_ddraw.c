@@ -402,8 +402,11 @@ static void enable_close(HWND w)
     EnableMenuItem(GetSystemMenu(w, FALSE), SC_CLOSE, MF_BYCOMMAND | MF_ENABLED);
 }
 
+void (*ci_msg_hook)(UINT m, WPARAM wp, LPARAM lp);  /* a host's look at every message first (Mutant: WASD) */
+
 static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
+    if (ci_msg_hook) ci_msg_hook(m, wp, lp);
     if (ci_mouse_relative && m == WM_MOUSEMOVE) {
         if (wp & CI_TEST_MOVE) wp &= ~(WPARAM)CI_TEST_MOVE;   /* a test's move: already the game's point */
         else if (g_scripted) return 0;               /* the real mouse during a test */

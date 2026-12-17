@@ -126,6 +126,22 @@ The user watched the intro in `build\x86\muhost.exe`:
   seen yet; to check in the play-test).
 - Commit f0e650f. Chaos Island's intro checked after the shared changes.
 
+## Play-test 2 (17 December 2026): mouse fine, WASD, sound effects
+
+- User: the mouse feels fine, arrow keys work, and the mouse turns the view in the 3D scene. Asked for WASD; no sound effects.
+- **The game's own log:** the command-line word `abracadabra` (`muhost ... -- abracadabra`) makes it write
+  `runlog.txt` in SETUP (DAT_005169A7, 0x4975F0), and likely its debug keys too (DAT_005169A0: F1 help, F2 frame
+  rate, F3 detail, F4 letterbox). It showed "sound not loaded (pdsb==0, sound 16(WALK_TILE_1))" for every effect.
+- **No sound effects, cause:** the effects are 144 `WAV` resources in goose2.exe, loaded with FindResourceA /
+  LoadResource / LockResource (0x462064). Windows doesn't know our hand-mapped image, so FindResource failed.
+  Ours walks the mapped image's resource directory (type, then name or id, then the first language).
+  LoadIconA does the same for `GOOSE2_ICON`, so the window now has the game's icon. After the fix the log has
+  no "sound not loaded" lines. One lookup with an empty name still fails (logged, harmless).
+- **WASD:** W/A/S/D set the arrow flags directly (0x5169A3 up, A1 left, A4 down, A2 right; `ci_msg_hook` in the
+  shared window procedure). The letters still reach the game as themselves, for typing names of saved games.
+  Flags set by WASD are cleared when the window loses focus. Checked with `--press`: W walks to the door, A turns,
+  and S backs off.
+
 ## Higher colour? (checked 17 December 2026: none to recover)
 
 Unlike HorrorLand (Indeo 3.2 videos are 24-bit, and the original showed them in 256 colours), Mutant has no
