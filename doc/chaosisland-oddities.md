@@ -173,11 +173,9 @@ this; there is no "help a teammate" logic anywhere:
 So a member only fights when you order it to, or when it's hit itself. Unchanged in ours unless the user
 decides otherwise.
 
-Ours (user's call, 17 December 2026): idle teammates within 3 tiles (`CI_HELP_RANGE` in cihost.c; a tile is 32
-pixels) of a hit team member go after the attacker with the victim's own fight-or-run rule. Members busy with an
-order carry on. Not against Mission 7's baby T-rex (vtable 0x46BB88, level UNIT BTREX): it nips the team, and helpers
-took it from 10 health to 2 in a test. Test runs: Sarah and Nick took on attackers; against a Dilophosaurus (health
-60) the helper ran, as the victim would.
+Ours, first version (165a74b, superseded): idle teammates within 3 tiles used the victim's own rule, and the
+"baby T-rex" vtable it left out was really the hunter scout (see below). The version now in place is at the end of
+this section.
 
 ### Allies, range, and group strength (investigated 17 December 2026; not implemented yet)
 
@@ -215,3 +213,24 @@ level7-end.ldf:
   0x429540 over the list at +0xC0). An item's score (0x434520) grows as it gets closer, and if it beats the current
   action's priority (+0xA8: chase 60, attack 80) they switch. So a helper who joins a fight it can't win becomes
   the next target. User's call (17 December 2026): when the group would lose, the helpers run as well.
+
+### Ours: allies help as a group (17 December 2026)
+
+`ally_help` in cihost.c, hooked on both hit handlers (team 0x423340, allied dinosaurs 0x418D20). It runs after the
+original handler. The pool is side-1 units with one of those handlers, alive, within 7 tiles (a screen) of the
+victim. The attacker must be a hunter or a wild dinosaur. The group is the victim, allies already on this attacker,
+and idle allies (states 4, 5, 9, 10) with 4 or more health. The estimate: the attacker's health / the group's summed
+expected damage a swing, against the attacker's swings to get through the group's summed health. Win: idle allies
+fight (+0x118), and a victim that was running fights. Lose: idle allies run (+0x11C), and a victim fighting this
+attacker runs. Under 4 health, the victim keeps the original's run. One log line per change ("allies: ...").
+
+Fights don't last: the team's fight (state 2) and chase (0x12) count their priority down by 10 each decision and
+go idle at under 10. So helpers drop back to idle after a few swings, and the next hit on anyone in the group
+re-checks the odds and sends them in (or away) again. That is also how the original treats the victim. The player's
+attack order is a different state (0x19, no countdown, ignores hits), deliberately not used.
+
+Test (Mission 7 from Direct Load, base camp, team idle by it; 17 December 2026): scouts (10 health) were met by the
+whole group of five. The hunters' truck (type 9, vtable 0x46BF60, 60 health, 15 damage, armour 3) attacked at about
+320 s. Group of five (Kelly, Sarah, Nick, two Pachys): kill in 7 swings v 20, so they fought, and running victims
+turned to fight. The truck died (60 to 2, mostly the Pachys' 15-damage hits), Sarah died near the end. In the
+original's per-unit rule every one of them runs from it. When the group shrank to two later, it switched to running.

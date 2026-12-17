@@ -202,7 +202,9 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
      * call dock_reveal_hook; jmp 0x403E82 (past the shipped corner-triangle loop).  See dock_reveal. */
     {0x403E45, {0x8B, 0x47, 0x24, 0xBD, 0x16, 0x00, 0x00, 0x00}, {0xE8, 0, 0, 0, 0, 0xEB, 0x36, 0x90}, 8, "mission 2 reveals the dock"},
     /* team member hit (0x423340): push ebx; push esi; mov esi, ecx; push edi -> jmp team_hit_hook.  See team_help. */
-    {0x423340, {0x53, 0x56, 0x8B, 0xF1, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "idle teammates help a teammate who is hit"},
+    /* team member / allied dinosaur hit: push ebx; push esi; mov esi, ecx; push edi -> jmp hook.  See ally_help. */
+    {0x423340, {0x53, 0x56, 0x8B, 0xF1, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "allies help a team member who is hit"},
+    {0x418D20, {0x53, 0x56, 0x8B, 0xF1, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "allies help an allied dinosaur that is hit"},
 };
 
 /* Mission 2 shows the wrong place (user, 17 December 2026; same in the original in PCem and in a 1997 video).
@@ -249,39 +251,56 @@ static __declspec(naked) void dock_reveal_hook(void)
     }
 }
 
-/* Teammates help (user's request, 17 December 2026; the original never does, see doc/chaosisland-oddities.md
- * "Team members don't help each other").  A hit calls only the victim's vtable +0xE4 (team: 0x423340), and team
- * members have no enemy scan, so an idle member watched a neighbour die.  Ours: when a team member is hit, every
- * other living team member standing idle (state +0xA4 = 9) within CI_HELP_RANGE tiles (+0x14, +0x18; a tile is
- * 32 pixels) takes on the attacker with the victim's own rule (0x423340): run (+0x11C) when the attacker's health
- * (+0x48) is over 3x the helper's strength (0x4503E0) or the helper's health is under 4, else fight (+0x118).
- * Members walking to an order or working carry on, so orders still win.  No voice (the victim's call is enough).
- * Not against the baby T-rex (CI_BTREX_VTABLE). */
-#define CI_HELP_RANGE 3
+/* Allies help (user's requests, 17 December 2026; the original never does, see doc/chaosisland-oddities.md
+ * "Team members don't help each other" and "Allies, range, and group strength").  A hit calls only the victim's
+ * vtable +0xE4, and neither team members (0x423340) nor allied dinosaurs (0x418D20) have an enemy scan, so idle
+ * allies watched a neighbour die.  Ours, after the victim's own (original) reaction:
+ *   - the pool: living player units (side +0x2C = 1) whose +0xE4 is one of those two handlers, within
+ *     CI_HELP_RANGE tiles of the victim (+0x14, +0x18): a screen is 14 x 14 tiles, so 7 each way;
+ *   - only against hunters (side 2) and wild dinosaurs (side 3);
+ *   - the group = the victim, allies already on this attacker (state +0xA4 2 or 0x12, target +0xB4), and idle allies
+ *     (states 4, 5, 9, 10) with health 4 or more.  Busy ones (orders, work) carry on, so orders still win;
+ *   - "can we win": each side's expected damage a swing = hit chance (stats +0x213, tenths) x the average of
+ *     max(0, random(least 0x4504D0 .. most 0x4503E0) - armour 0x450200), the game's own hit (0x452B50).  We win if
+ *     the attacker's health / our summed damage <= the swings it needs to get through all our health.  Enemies
+ *     re-target (hit by someone new, or a closer unit), so joining a losing fight is how a helper dies: when we'd
+ *     lose, the idle allies run (+0x11C) too (user's call);
+ *   - the victim follows the group: from running to fighting when we'd win, from fighting this attacker to running
+ *     when we'd lose (not under 4 health: it keeps the original's run).
+ * No voice (the victim's own call is enough). */
+#define CI_HELP_RANGE 7
 #define CI_GAME_PTR 0x47BD20                    /* the game; +0x10 is its object list, linked by +0x0C */
-#define CI_STRENGTH 0x4503E0                    /* fastcall unit */
-/* Mission 7's baby T-rex (level UNIT BTREX, class id 0x18; constructor 0x42B070) is type 6 like an adult T-rex
- * but has its own vtable.  It nips team members (health 10; test run 17 December 2026): helping against it would
- * gang up on the mission's objective, so it's left to the victim's own (original) reaction. */
-#define CI_BTREX_VTABLE 0x46BB88
-static const DWORD TEAM_VTABLES[] = {0x46A508, 0x46A638, 0x46A768, 0x46A898, 0x46A9C8, 0x46AAF8, 0x46AC28};
-static int is_team(const BYTE *o)
-{
-    DWORD vt = *(const DWORD *)o;
-    for (size_t i = 0; i < sizeof TEAM_VTABLES / sizeof TEAM_VTABLES[0]; i++)
-        if (vt == TEAM_VTABLES[i]) return 1;
-    return 0;
-}
-static int strength(void *o)
+#define CI_MOST_DAMAGE 0x4503E0                 /* fastcall unit, all three (with upgrades for the team) */
+#define CI_LEAST_DAMAGE 0x4504D0
+#define CI_ARMOUR 0x450200
+#define CI_TEAM_HIT 0x423340
+#define CI_ALLY_HIT 0x418D20
+static int unit_stat(void *o, DWORD fn)
 {
     int r;
     __asm {
         mov ecx, o
-        mov eax, CI_STRENGTH
+        mov eax, fn
         call eax
         mov r, eax
     }
     return r;
+}
+static int is_ally(const BYTE *o)                /* a player unit that fights: team member or allied dinosaur */
+{
+    if (o[0x2C] != 1) return 0;                  /* (the game reads +0x2C on everything in the list) */
+    DWORD hit = ((const DWORD *)*(const DWORD *)o)[0xE4 / 4];
+    return hit == CI_TEAM_HIT || hit == CI_ALLY_HIT;
+}
+static double swing_damage(BYTE *game, void *by, void *on)   /* expected damage of one swing */
+{
+    int hit = game[0x213 + ((BYTE *)by)[0x88] * 0x18];
+    int lo = unit_stat(by, CI_LEAST_DAMAGE), hi = unit_stat(by, CI_MOST_DAMAGE), arm = unit_stat(on, CI_ARMOUR);
+    if (hit > 10) hit = 10;
+    if (hi < lo) { int t = hi; hi = lo; lo = t; }
+    double sum = 0;
+    for (int d = lo; d <= hi; d++) if (d > arm) sum += d - arm;
+    return sum / (hi - lo + 1) * hit / 10.0;
 }
 static void vcall1(void *o, DWORD off, void *arg)  /* thiscall o->vtable[off](arg) */
 {
@@ -293,39 +312,93 @@ static void vcall1(void *o, DWORD off, void *arg)  /* thiscall o->vtable[off](ar
         call dword ptr [eax]
     }
 }
-static void __cdecl team_help(BYTE *victim, BYTE *attacker)
+#define HP(o) (*(int *)((BYTE *)(o) + 0x48))
+#define STATE(o) (*(int *)((BYTE *)(o) + 0xA4))
+#define TARGET(o) (*(BYTE **)((BYTE *)(o) + 0xB4))
+static void __cdecl ally_help(BYTE *victim, BYTE *attacker)
 {
-    if (!attacker || *(int *)(attacker + 0x48) <= 0 || is_team(attacker)) return;
-    if (*(DWORD *)attacker == CI_BTREX_VTABLE) return;  /* the baby T-rex nips; don't gang up on the objective */
     BYTE *game = *(BYTE **)CI_GAME_PTR;
-    if (!game) return;
+    if (!game || !attacker || HP(attacker) <= 0 || HP(victim) <= 0) return;
+    if (attacker[0x2C] != 2 && attacker[0x2C] != 3) return;      /* hunters and wild dinosaurs only */
     int vx = *(int *)(victim + 0x14), vy = *(int *)(victim + 0x18);
+    BYTE *join[32];
+    int njoin = 0, ngroup = 1;
+    double ours = swing_damage(game, victim, attacker), theirs = swing_damage(game, attacker, victim);
+    double wipe = theirs > 0 ? HP(victim) / theirs : 1e9;       /* the attacker's swings to get through us all */
     for (BYTE *o = *(BYTE **)(game + 0x10); o; o = *(BYTE **)(o + 0x0C)) {
-        if (o == victim || !is_team(o) || *(int *)(o + 0x48) <= 0 || *(int *)(o + 0xA4) != 9) continue;
+        if (o == victim || HP(o) <= 0 || !is_ally(o)) continue;
         if (abs(*(int *)(o + 0x14) - vx) > CI_HELP_RANGE || abs(*(int *)(o + 0x18) - vy) > CI_HELP_RANGE) continue;
-        int run = *(int *)(attacker + 0x48) > strength(o) * 3 || *(int *)(o + 0x48) < 4;
-        lg("team help: type %d at (%d, %d) %s type %d (vtable %08lX, health %d), who hit type %d at (%d, %d)", o[0x88],
-           *(int *)(o + 0x14), *(int *)(o + 0x18), run ? "runs from" : "takes on", attacker[0x88],
-           (unsigned long)*(DWORD *)attacker, *(int *)(attacker + 0x48), victim[0x88], vx, vy);
-        vcall1(o, run ? 0x11C : 0x118, attacker);
+        int s = STATE(o), on_it = (s == 2 || s == 0x12) && TARGET(o) == attacker;
+        int idle = (s == 4 || s == 5 || s == 9 || s == 10) && HP(o) >= 4;
+        if (!on_it && !idle) continue;
+        if (idle && njoin < 32) join[njoin++] = o;
+        ngroup++;
+        ours += swing_damage(game, o, attacker);
+        theirs = swing_damage(game, attacker, o);
+        wipe += theirs > 0 ? HP(o) / theirs : 1e9;
     }
+    double kill = ours > 0 ? HP(attacker) / ours : 1e9;
+    int win = kill <= wipe;
+    int vs = STATE(victim), flip = 0;
+    if (HP(victim) >= 4 && TARGET(victim) == attacker &&
+        ((win && vs == 3) || (!win && (vs == 2 || vs == 0x12)))) flip = 1;
+    if (!njoin && !flip) return;                                /* nothing changes: no log (every swing lands here) */
+    lg("allies: type %d (side %d, health %d) hit type %d at (%d, %d); group of %d kills it in %.1f swings, it gets "
+       "through them in %.1f: %d idle %s%s", attacker[0x88], attacker[0x2C], HP(attacker), victim[0x88], vx, vy,
+       ngroup, kill, wipe, njoin, win ? "join in" : "run", flip ? (win ? ", victim fights" : ", victim runs") : "");
+    for (int i = 0; i < njoin; i++) vcall1(join[i], win ? 0x118 : 0x11C, attacker);
+    if (flip) vcall1(victim, win ? 0x118 : 0x11C, attacker);
 }
-#define CI_TEAM_HIT 0x423340
-static __declspec(naked) void team_hit_hook(void)
+/* team member (0x423340) or allied dinosaur (0x418D20) hit: both start push ebx; push esi; mov esi, ecx; push edi.
+ * The original handler runs first (the victim's own reaction and voice), then ally_help. */
+static __declspec(naked) void team_hit_orig(void)
 {
     __asm {
-        pushad
-        push dword ptr [esp + 36]       ; the attacker (after pushad's 32 bytes and the return address)
-        push ecx                        ; the victim
-        call team_help
-        add esp, 8
-        popad
-        push ebx                        ; the instructions the jump replaced
+        push ebx
         push esi
         mov esi, ecx
         push edi
         push CI_TEAM_HIT + 5
         ret
+    }
+}
+static __declspec(naked) void ally_hit_orig(void)
+{
+    __asm {
+        push ebx
+        push esi
+        mov esi, ecx
+        push edi
+        push CI_ALLY_HIT + 5
+        ret
+    }
+}
+static __declspec(naked) void team_hit_hook(void)
+{
+    __asm {
+        push ecx                        ; the victim; [esp + 8] is now the attacker
+        push dword ptr [esp + 8]
+        call team_hit_orig              ; thiscall, pops its argument
+        pop ecx
+        push dword ptr [esp + 4]        ; the attacker
+        push ecx
+        call ally_help
+        add esp, 8
+        ret 4
+    }
+}
+static __declspec(naked) void ally_hit_hook(void)
+{
+    __asm {
+        push ecx
+        push dword ptr [esp + 8]
+        call ally_hit_orig
+        pop ecx
+        push dword ptr [esp + 4]
+        push ecx
+        call ally_help
+        add esp, 8
+        ret 4
     }
 }
 
@@ -464,6 +537,7 @@ static void set_music_hook(void)
     set_jump(CI_SFX_PLAY3D, sfx_play3d_hook);
     set_jump(0x403E45, dock_reveal_hook);           /* a call (E8): same displacement rule */
     set_jump(CI_TEAM_HIT, team_hit_hook);
+    set_jump(CI_ALLY_HIT, ally_hit_hook);
 }
 
 static void set_frame_ms(int ms)
