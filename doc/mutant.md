@@ -142,6 +142,43 @@ The user watched the intro in `build\x86\muhost.exe`:
   Flags set by WASD are cleared when the window loses focus. Checked with `--press`: W walks to the door, A turns,
   and S backs off.
 
+## Hidden things (checked 18 December 2026; read only)
+
+- **Debug switch `abracadabra`** (command line): turns on the log (`SETUP\runlog.txt`, DAT_005169A7) and debug
+  mode (DAT_005169A0). Debug mode gives:
+  - F1 help ("Debug Commands"), F2 frame rate and health, F3 detail cycle, F4 screen-size cycle (0x474170,
+    0x42060-ish in the 3D panel).
+  - The splash and legal screens can be skipped (0x48BB9A).
+  - New Game doesn't force the FullScreen and two other start flags (+0x2B, +0x40, +0x41; 0x4363C8).
+- **Hidden debug page (options page 8, 0x48729C)** with:
+  - "Level": a scene list (Scene 1 - lobby ... Scene 16B - roof, Scene 10B - Water, "Scene 14 - 5th
+    (precedes 13)"; 0x4E5CC8).
+  - "Invincible mode" toggled by **I** (DAT_004E9CCC) and "Recharge enabled" by **R** (DAT_004E9CCD).
+  - Only the main menu's button 30 opens it, and only in debug mode (0x4848CC). Its hit area is
+    963-1032 x 990-1007, off the 640 x 480 screen (frames 12/13 of `title.out`, records at 0x4E5E58). No
+    keyboard neighbour leads to it either, so it can't be reached in the shipped game, even with `abracadabra`.
+    The other buttons' areas, read from a dump, match the art (Settings 322-464 x 221-330).
+- **Typed cheats (`cheat.cpp`, 0x403A60):** an engine that matches typed key sequences while control bit 4 is
+  set, then calls a function. Each scene's cheat list (16-byte records at 0x4E1F00, +8) is empty in the
+  shipped game, both in the file and at run time, so there are no cheat words.
+- **Leftovers:**
+  - A second scene list in the title panel (`ptitle.cpp`, 0x4E6860) adds "Scene 6 - lobby", "generic
+    basement/lobby/5/7/8", and "(Test room)". No code reads it.
+  - The movie table's `wtalk320.avi`, `17.avi`, and `pinkey01.avi` aren't on the disc.
+  - **`DATA\30.SMK` is never used:** 18 s, the League of Good Guys celebrating in the Mutant's base (Pinky,
+    the Gazelle, the girl on skates, Molecule Man, the ice hero). The exe and the level data never name it.
+    Probably a cut ending.
+- **Not secrets but worth knowing:**
+  - Finding all 7 costume pieces (boots, gloves, cape, emblem, mask, belt, the whole costume) gives the
+    better ending text ("...and found your costume!"). Otherwise: "Next time you play, try to find all the
+    pieces".
+  - `SETUP\ALL.SCR` is the sprite archive, not a screen saver.
+- **Credits typos** (in the exe):
+  - "Tina: Tim Steve Shatzberg" and "Tom: Tim Steve Shatzberg" (a stray "Tim" from Toadie Tim).
+  - "David J. Wrigt".
+- No special names at the name prompt and no other hidden key handlers were found. The big event switch at
+  0x470318 is scene scripting.
+
 ## Higher colour? (checked 17 December 2026: none to recover)
 
 Unlike HorrorLand (Indeo 3.2 videos are 24-bit, and the original showed them in 256 colours), Mutant has no
