@@ -271,6 +271,8 @@ void ci_stream_push(ci_stream *s, const void *data, int frames)
 
 void ci_stream_volume(ci_stream *s, float vol, int on) { if (s) { s->vol = vol; s->on = on; } }
 
+int ci_stream_queued_ms(ci_stream *s) { return s && s->rate ? (int)((long long)s->n * 1000 / s->rate) : -1; }
+
 void ci_stream_clear(ci_stream *s)
 {
     if (!s) return;

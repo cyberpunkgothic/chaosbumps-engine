@@ -54,6 +54,32 @@ DWORD ci_ms(void) { return GetTickCount() - g_t0; }
 
 /* --- import stubs (as cihost.c) ----------------------------------------------------------------------------- */
 
+static volatile DWORD g_last_call;                 /* MU_STALL: when the game last called an import */
+static HANDLE g_main_thread;
+
+/* MU_STALL=MS (tests): from MS on, when the game's thread goes 80 ms without calling an import, log where it is
+ * (EIP and the top of its stack), sampled every 10 ms, at most 200 lines */
+static DWORD WINAPI stall_thread(void *arg)
+{
+    DWORD from = (DWORD)(UINT_PTR)arg;
+    int lines = 0;
+    while (lines < 200) {
+        Sleep(10);
+        DWORD gap = timeGetTime() - g_last_call;
+        if (gap < 80 || !g_last_call || ci_ms() < from) continue;
+        CONTEXT c;
+        c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+        SuspendThread(g_main_thread);
+        BOOL ok = GetThreadContext(g_main_thread, &c);
+        DWORD st[6] = {0};
+        if (ok) for (int k = 0; k < 6; k++) st[k] = IsBadReadPtr((void *)(UINT_PTR)(c.Esp + 4 * k), 4) ? 0 : *(DWORD *)(UINT_PTR)(c.Esp + 4 * k);
+        ResumeThread(g_main_thread);
+        if (ok) { lg("stall %lu ms: eip %08lX ebp %08lX stack %08lX %08lX %08lX %08lX %08lX %08lX", gap, c.Eip, c.Ebp,
+                    st[0], st[1], st[2], st[3], st[4], st[5]); lines++; }
+    }
+    return 0;
+}
+
 typedef struct imp { char dll[32], name[64]; void *real; volatile LONG calls; } imp;
 static imp g_imp[512];
 static int g_nimp;
@@ -64,6 +90,7 @@ static void __cdecl on_call(imp *ip, DWORD edi, DWORD esi, DWORD ebp, DWORD esp_
 {
     UNUSED(edi); UNUSED(esi); UNUSED(ebp); UNUSED(esp_); UNUSED(ebx); UNUSED(edx); UNUSED(ecx); UNUSED(eax);
     LONG n = InterlockedIncrement(&ip->calls);
+    g_last_call = timeGetTime();
     static DWORD from = 0xFFFFFFFF;                 /* MU_TRACE=MS (environment): trace 600 calls from MS on */
     static LONG budget = 600;
     if (from == 0xFFFFFFFF) { char e[16]; from = GetEnvironmentVariableA("MU_TRACE", e, sizeof e) ? strtoul(e, NULL, 10) : 0xFFFFFFFE; }
@@ -192,11 +219,13 @@ static UINT WINAPI my_GetDriveTypeA(LPCSTR root)
     return t;
 }
 
-/* SmackSummary (not in Chaos Island's set): no statistics, all zero */
+/* SmackSummary (not in Chaos Island's set): no statistics, all zero.  The game prints them to its debug log
+ * after a video (0x466C43); its SmackSum is 20 dwords on the stack (ebp-0x60..-0x10) with the video's pointer
+ * just above, so exactly 0x50 bytes (0x60 wiped that pointer: crash at 0x466EA8 after the intro, 17 December 2026) */
 static void WINAPI my_SmackSummary(void *smk, void *sum)
 {
     UNUSED(smk);
-    if (sum) memset(sum, 0, 0x60);
+    if (sum) memset(sum, 0, 0x50);
     lg("SmackSummary: zeros");
 }
 
@@ -579,6 +608,10 @@ int main(int argc, char **argv)
     lg("goose2.exe mapped at %p; data folder %s", (void *)g_mod, g_dir);
     if (bind_imports()) return 1;
     if (stats) CloseHandle(CreateThread(NULL, 0, stats_thread, NULL, 0, NULL));
+    if (getenv("MU_STALL")) {
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_main_thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+        CloseHandle(CreateThread(NULL, 0, stall_thread, (void *)(UINT_PTR)strtoul(getenv("MU_STALL"), NULL, 10), 0, NULL));
+    }
     SetCurrentDirectoryA(g_dir);
     IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)((BYTE *)g_mod + ((IMAGE_DOS_HEADER *)g_mod)->e_lfanew);
     void (*entry)(void) = (void (*)(void))((BYTE *)g_mod + nt->OptionalHeader.AddressOfEntryPoint);

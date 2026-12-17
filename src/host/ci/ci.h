@@ -61,6 +61,7 @@ ci_stream *ci_stream_new(int rate, int ch, int bits);
 void ci_stream_push(ci_stream *s, const void *data, int frames);
 void ci_stream_volume(ci_stream *s, float vol, int on);
 void ci_stream_clear(ci_stream *s);
+int ci_stream_queued_ms(ci_stream *s);          /* sound waiting in the stream, in ms (-1: none) */
 void ci_stream_free(ci_stream *s);
 
 /* ci_smack.c: our smackw32.dll.  Interlaced cinematics are line-doubled unless the original look (every other

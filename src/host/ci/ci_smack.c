@@ -18,6 +18,7 @@
 #include "ci.h"
 #include "../../core/ffmpeg/cb_smk.h"
 
+#include <mmsystem.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -162,7 +163,7 @@ void *WINAPI ci_SmackOpen(const char *name, DWORD flags, DWORD extra)
     m->vol = 1.0f;
     if (v->track[0].rate) m->snd = ci_stream_new((int)v->track[0].rate, v->track[0].channels, v->track[0].bits);
     advance(m);
-    m->t0 = GetTickCount();
+    m->t0 = timeGetTime();                      /* 1 ms steps (GetTickCount moves in 15.6 ms ones) */
     lg("SmackOpen: %lu x %lu (stored %lu high%s), %lu frames, %lu ms a frame", (unsigned long)m->s.Width,
        (unsigned long)m->s.Height, (unsigned long)v->height, m->yscale == 2 ? ", interlaced" : "",
        (unsigned long)m->s.Frames, (unsigned long)m->s.MSPerFrame);
@@ -195,7 +196,7 @@ DWORD WINAPI ci_SmackWait(void *p)
 {
     smk *m = p;
     double due = m->t0 + m->s.FrameNum * m->v->ms_per_frame;
-    if ((double)GetTickCount() >= due) return 0;
+    if ((double)timeGetTime() >= due) return 0;
     Sleep(1);                                   /* ours: the game polls in a tight loop */
     return 1;
 }
@@ -252,7 +253,7 @@ DWORD WINAPI ci_SmackGoto(void *p, DWORD frame)
     }
     if (newpal) { memcpy(m->s.Palette, pal, sizeof pal); m->s.NewPalette = 1; }
     m->s.FrameNum = frame;
-    m->t0 = GetTickCount() - (DWORD)(frame * m->v->ms_per_frame);
+    m->t0 = timeGetTime() - (DWORD)(frame * m->v->ms_per_frame);
     return 0;
 }
 
@@ -289,6 +290,19 @@ DWORD WINAPI ci_SmackDoFrame(void *p)
             const BYTE *in = px + (size_t)y * stride;
             if (m->remap_on) for (DWORD x = 0; x < w; x++) o[x] = m->remap[in[x]];
             else memcpy(o, in, w);
+        }
+    }
+    /* CI_SMKTIME=1 (tests): every 75 frames, how late frames were shown and how much sound is queued */
+    static int timing = -1, late_max, late_n, shown;
+    if (timing < 0) timing = getenv("CI_SMKTIME") != NULL;
+    if (timing) {
+        int late = (int)((double)timeGetTime() - (m->t0 + m->s.FrameNum * m->v->ms_per_frame));
+        if (late > late_max) late_max = late;
+        if (late > 50) late_n++;
+        if (++shown % 75 == 0) {
+            lg("smack timing: frame %lu, late now %d ms, worst %d ms, %d frames over 50 ms; sound queued %d ms",
+               (unsigned long)m->s.FrameNum, late, late_max, late_n, ci_stream_queued_ms(m->snd));
+            late_max = 0; late_n = 0;
         }
     }
     m->rect_pending = 1;

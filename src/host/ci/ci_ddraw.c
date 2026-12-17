@@ -1088,7 +1088,16 @@ static HRESULT WINAPI dd_GetCaps(face *f, DDCAPS *drv, DDCAPS *hel)
 
 static HRESULT WINAPI dd_GetDisplayMode(face *f, DDSURFACEDESC *d) { UNUSED(f); FIRST("GetDisplayMode"); mode_desc(d); return DD_OK; }
 static HRESULT WINAPI dd_GetMonitorFrequency(face *f, DWORD *hz) { UNUSED(f); *hz = 60; return DD_OK; }
-static HRESULT WINAPI dd_GetVerticalBlankStatus(face *f, BOOL *b) { UNUSED(f); *b = (GetTickCount() % 17) < 2; return DD_OK; }
+/* in the vertical blank: the last 8 % of each 60 Hz refresh (the same clock as Flip).  Attack of the Mutant waits
+ * for it before every video frame (0x495A34); the old test, (GetTickCount() % 17) < 2, with GetTickCount's
+ * 15.6 ms steps, came true only about every 187 ms and held its videos to a stutter (17 December 2026) */
+static HRESULT WINAPI dd_GetVerticalBlankStatus(face *f, BOOL *b)
+{
+    UNUSED(f);
+    double t = now_refresh();
+    *b = t - floor(t) >= 0.92;
+    return DD_OK;
+}
 static HRESULT WINAPI dd_RestoreDisplayMode(face *f) { UNUSED(f); FIRST("RestoreDisplayMode"); return DD_OK; }
 
 static HRESULT WINAPI dd_SetCooperativeLevel(face *f, HWND w, DWORD flags)
@@ -1121,8 +1130,7 @@ static HRESULT WINAPI dd_WaitForVerticalBlank(face *f, DWORD flags, HANDLE ev)
 {
     UNUSED(f); UNUSED(flags); UNUSED(ev);
     FIRST("WaitForVerticalBlank");
-    DWORD t = GetTickCount();
-    Sleep(16 - t % 16);
+    wait_refresh(floor(now_refresh()) + 1);           /* the next 60 Hz refresh, on Flip's clock */
     return DD_OK;
 }
 

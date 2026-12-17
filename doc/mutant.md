@@ -49,6 +49,25 @@ in `src/host/ci`, shared). Build: `build_mu.bat [OUTDIR]` -> `build\x86\muhost.e
 - Checked 17 December 2026: intro plays right (DreamWorks Interactive / And / Present / Goosebumps); Chaos
   Island's intro unchanged (still 1 colour moved).
 
+## First play-test (17 December 2026)
+
+The user watched the intro in `build\x86\muhost.exe`:
+
+- **Crash at the end of the intro** (0x466EA8 reading 0x1B). The game prints SmackSummary's figures to its
+  debug log after a video (0x466C43). Its SmackSum is 20 dwords on the stack (ebp-0x60 to -0x10), with the video's
+  pointer at ebp-8. Our stub zeroed 0x60 bytes and wiped that pointer. Now exactly 0x50 bytes.
+- **Choppy video, sound in and out of sync.** Measured with `CI_SMKTIME=1`: frames fell up to 2.2 s behind
+  and the sound queue ran dry. Cause: before every video frame the game spins on
+  `IDirectDraw::GetVerticalBlankStatus` (0x495A34). Ours was `(GetTickCount() % 17) < 2`, and GetTickCount moves
+  in 15.6 ms steps, so it came true only about every 187 ms. Ours now reports the last 8 % of each 60 Hz refresh
+  on Flip's clock. WaitForVerticalBlank waits for the next refresh on that clock too. The Smacker frame clock
+  uses timeGetTime (was GetTickCount).
+- After: the whole 4045-frame intro, worst lateness 16 ms, sound queue steady at about 1.06 s (the video's own
+  sound lead), no crash. The main menu (the castle, a hand holding the comic) follows. Chaos Island's intro and
+  menu checked as well.
+- New test aids: `CI_SMKTIME=1` (frame lateness and queued sound every 75 frames, both hosts) and
+  `MU_STALL=MS` (muhost: where the game's thread is when it makes no calls for 80 ms).
+
 ## Next
 
 Main menu and input, sound effects (`.rsrc` WAVs through DirectSound), music (waveOut), the AVI path, then the
