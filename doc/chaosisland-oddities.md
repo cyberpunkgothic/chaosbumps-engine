@@ -178,3 +178,32 @@ pixels) of a hit team member go after the attacker with the victim's own fight-o
 order carry on. Not against Mission 7's baby T-rex (vtable 0x46BB88, level UNIT BTREX): it nips the team, and helpers
 took it from 10 health to 2 in a test. Test runs: Sarah and Nick took on attackers; against a Dilophosaurus (health
 60) the helper ran, as the victim would.
+
+### Allies, range, and group strength (investigated 17 December 2026; not implemented yet)
+
+From a Mission 7 memory dump (`--dump`; object list `*(0x47BD20) + 0x10`, linked by +0x0C), checked against
+level7-end.ldf:
+
+- **Sides (byte +0x2C):** 1 = the player (team, allied dinosaurs, buildings), 2 = hunters (scout type 6 vtable
+  0x46BB88, rifleman 7 0x46BCD0, jeep 8 0x46BE18, type 9 0x46BF60 with 60 health, fences 40, structures 39 and
+  41-43), 3 = wild dinosaurs (T-rex 11, Tric 12, Raptor 17, Compy 18), 4 = neutral (the baby T-rex is type 37,
+  vtable 0x469D70; nests 33; supplies 34). The type byte +0x88 indexes the stats table (game + 0x210 + type x 0x18),
+  not the name table at 0x4771D0 past the team's 0-5.
+- **Mistake in 165a74b:** `CI_BTREX_VTABLE` 0x46BB88 is the hunter scout, not the baby T-rex. The "baby nipping the
+  team" in that test was scouts, so the exclusion wrongly stops help against scouts. To be corrected.
+- **Allied dinosaurs** (e.g. Mission 7's two Pachys, type 16, vtable 0x469680; 10 such vtables share hit handler
+  0x418D20) work like the team: no enemy scan, no idle case in their step (0x418320), and their hit handler
+  (0x418D20) only reacts for themselves (it also reacts while walking). They can join the helper pool with the
+  same hook (side 1 and +0xE4 = 0x423340 or 0x418D20), and their own hits can call for help too.
+- **A screen** is 14 x 14 tiles (view +0x54 / +0x58; 32-pixel tiles in a 450-pixel play area), so "a screen's worth"
+  round the victim is 7 tiles each way.
+- **Combat numbers** (stats row bytes, checked against the code): +1 armour (0x450200), +3 hit chance in tenths,
+  +4 most damage (0x4503E0, "strength"), +5 least damage (0x4504D0); a hit does random(least..most) - armour, nothing
+  if that's 0 or less (0x452B50). Team members: most 4-7, least 1, armour 0. Pachy 15/2, armour 2. Raptor 15,
+  armour 1. Jeep 10/2, armour 2. Type 9 15/1, armour 3. T-rex 60/7, armour 3.
+- **The original's run rule** (attacker's health over 3x the defender's most damage) is per unit. A group version can
+  use the table: expected damage a swing = hit chance x average of max(0, damage - armour). Swings for the
+  defenders to kill the attacker = its health / their summed expected damage, compared with swings for the
+  attacker to get through their summed health. Worked examples: Eddie alone v a jeep loses; Eddie + Nick + Sarah
+  win. Four team members v type 9 lose; add the two Pachys and they win. Nothing in the team beats a T-rex (armour
+  3 cancels most of their damage).
