@@ -153,3 +153,22 @@ music is the game's streamer (0x43D610 / tick 0x43D8F0 / fill 0x43D7B0): a 2 s l
 chunks; at end of file it fills silence and calls Play(0), so the buffer plays to its end. The music waits for
 that, and with a 2.51 s line that's about 1.6 s of padding. Shorter lines end near the buffer's end. The user
 decided to leave both as they are (the other game-over lines are fine).
+
+## Team members don't help each other (as designed; read 17 December 2026)
+
+The user saw idle team members standing next to a teammate who was being killed. The original's code does exactly
+this; there is no "help a teammate" logic anywhere:
+
+- A hit (unit step 0x44EA30, attack state 2) only calls the victim's vtable +0xE4 "I've been hit" method. Nobody
+  else is told.
+- The team's "I've been hit" (0x423340, in the team base vtable 0x46A508 and all six character vtables) only acts
+  if the victim is idle (state 9), fighting (2), closing in (0x12), running (3), or in state 0x1D. It then runs away
+  (+0x11C, state 3) when the attacker's health is more than 3x its own strength (0x4503E0) or its health is
+  below 4; otherwise it fights back (+0x118, state 0x12 then 2). It plays the "under attack" voice when off screen.
+  A member walking to an order or working (collecting, building) carries on and doesn't react.
+- Dinosaurs and hunters have "spotted a unit, roll to attack" methods (vtable +0x140 0x4267D0, +0x128 0x438FC0
+  for 0x46DCC0's class). The team vtable is only 0x130 long and has neither. The team's step function (0x4222C0)
+  has no case for idle (9), so an idle member never looks for enemies.
+
+So a member only fights when you order it to, or when it's hit itself. Unchanged in ours unless the user
+decides otherwise.
