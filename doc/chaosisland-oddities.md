@@ -142,3 +142,14 @@ and reveal, instead, x 18-22 and y 26-27 just below the dock (10 cells: the end 
 ship; tightened to the user's sketch). The dock's row and those above stay dark: the minimap shows units in explored cells, three hunter scouts
 camp at 19-20, 22-24. The original hint gave no enemies away. Saves made in Mission 2 keep the reveal they
 were made with. Found with the new `--dump MS:FILE` test aid (writable memory) and the minimap.
+
+## The research assistant's game-over line is cut off (as shipped; left alone)
+
+`lose_st002.aud` ("... I was napping") stops at 2.310 s while he is still speaking, followed by 0.2 s of
+digital silence, so it is heard as "I was nappin-". That's the file on the disc. Ours plays it sample for
+sample (17 December 2026: forced with `--poke 18000:47BD58=9`, where 0x47BD58 picks the line from the 10-name
+table at 0x477808 and is random while out of 0-9, plus the cheat console's `lose`). The long pause before the
+music is the game's streamer (0x43D610 / tick 0x43D8F0 / fill 0x43D7B0): a 2 s looping buffer in quarter-second
+chunks; at end of file it fills silence and calls Play(0), so the buffer plays to its end. The music waits for
+that, and with a 2.51 s line that's about 1.6 s of padding. Shorter lines end near the buffer's end. The user
+decided to leave both as they are (the other game-over lines are fine).
