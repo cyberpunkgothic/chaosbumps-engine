@@ -207,8 +207,8 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
  * The level2 class (normal, easy and medium Mission 2, also the developers' steve levels) marks cells explored
  * (map cell 0x42D590(map, x, y) + 3, bit 2) in a fixed triangle x >= 22, x + y >= 49: a rock out at sea in the
  * far corner.  The hint is meant to be the dock where the ship waits (objective "reach the dock"; level2-end.ldf
- * PROXSENSOR ID 0 at tile 20, 25).  Ours (user's call): the part of a circle of radius 3.5 tiles round the dock
- * from the dock's row down (19 cells: beach, pier, ship).  Rows above it are left dark because the minimap shows
+ * PROXSENSOR ID 0 at tile 20, 25).  Ours (user's call, tightened to the user's sketch): x 18-22, y 26-27 below
+ * the dock (10 cells: the pier's end and the ship).  Rows from the dock's up stay dark: the minimap shows
  * units in explored cells and three hunter scouts camp at 19-20, 22-24; the original hint gave no enemies away. */
 #define CI_MAP_CELL 0x42D590
 static BYTE *cell(void *map, int x, int y)           /* thiscall map, x, y (callee pops) */
@@ -227,10 +227,9 @@ static BYTE *cell(void *map, int x, int y)           /* thiscall map, x, y (call
 static void __cdecl dock_reveal(BYTE *map)
 {
     int w = *(int *)(map + 0x24), h = *(int *)(map + 0x28), n = 0;
-    for (int y = 25; y <= 29; y++)                    /* not above the dock: the scouts camp at 19-20, 22-24 */
-        for (int x = 16; x <= 24; x++) {
-            int dx = 2 * x - 40, dy = 2 * y - 50;            /* doubled distances from the dock tile */
-            if (x < 0 || y < 0 || x >= w || y >= h || dx * dx + dy * dy > 49) continue;
+    for (int y = 26; y <= 27; y++)                    /* below the dock's row: the scouts camp at 19-20, 22-24 */
+        for (int x = 18; x <= 22; x++) {
+            if (x >= w || y >= h) continue;
             cell(map, x, y)[3] |= 2;
             n++;
         }

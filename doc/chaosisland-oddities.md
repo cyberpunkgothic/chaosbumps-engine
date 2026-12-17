@@ -138,7 +138,7 @@ original too: in PCem, and in a video of the 1997 game. The reveal is hard-coded
 (0x403DF0, shared by the normal, easy and medium Mission 2 and the developers' `steve` levels). It marks cells
 explored (map cell 0x42D590(map, x, y), byte +3, bit 2; the `clear` cheat sets the same bit everywhere) in a
 fixed triangle, x >= 22 and x + y >= 49. **Ours (the user's call):** cihost patches 0x403E45 to skip that loop
-and reveal, instead, the cells within 3.5 tiles of the dock from the dock's row down (19 cells: beach, pier and
-ship). Rows above the dock stay dark, because the minimap shows units in explored cells and three hunter scouts
+and reveal, instead, x 18-22 and y 26-27 just below the dock (10 cells: the end of the pier and the
+ship; tightened to the user's sketch). The dock's row and those above stay dark: the minimap shows units in explored cells, three hunter scouts
 camp at 19-20, 22-24. The original hint gave no enemies away. Saves made in Mission 2 keep the reveal they
 were made with. Found with the new `--dump MS:FILE` test aid (writable memory) and the minimap.
