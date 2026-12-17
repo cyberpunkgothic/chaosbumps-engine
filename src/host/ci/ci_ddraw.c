@@ -378,8 +378,10 @@ static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     } else if (m == WM_CLOSE) {
         if (!g_scripted) {
             unclip();
-            if (MessageBoxA(w, "Quit Chaos Island?\n\nAnything since your last save will be lost.", "Chaos Island",
-                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+            char q[128];
+            _snprintf(q, sizeof q, "Quit %s?\n\nAnything since your last save will be lost.", ci_game_name);
+            q[sizeof q - 1] = 0;
+            if (MessageBoxA(w, q, ci_game_name, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
                 return 0;
         }
         lg("close: quitting");

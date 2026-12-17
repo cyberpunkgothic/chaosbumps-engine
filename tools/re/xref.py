@@ -11,7 +11,9 @@ from capstone import Cs, CS_ARCH_X86, CS_MODE_32
 if len(sys.argv) < 3:
     sys.exit(__doc__)
 pe = pefile.PE(sys.argv[1]); base = pe.OPTIONAL_HEADER.ImageBase
-t = [s for s in pe.sections if s.Name.startswith(b'.text')][0]
+# the code section: .text, or the first executable one (Watcom's BEGTEXT in goose2.exe)
+t = ([s for s in pe.sections if s.Name.startswith(b'.text')] or
+     [s for s in pe.sections if s.Characteristics & 0x20000000])[0]
 code = t.get_data(); va0 = base + t.VirtualAddress
 def dis(start, n=60):
     md = Cs(CS_ARCH_X86, CS_MODE_32)

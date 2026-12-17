@@ -1,0 +1,588 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
+/* The Attack of the Mutant host (step 7): runs the original goose2.exe (Goosebumps: Attack of the Mutant, 1997)
+ * in this 32-bit process, as cihost.c does for Chaos Island.  Notes and findings: doc/mutant.md.
+ *
+ * - goose2.exe (Watcom C, 16 September 1997) wants 0x400000-0x99E000.  It has relocations, but keeping it at its
+ *   own base keeps addresses equal to the disassembly, so it goes into an empty section of this exe, as in
+ *   cihost.c.  Watcom leaves every section's VirtualSize at 0, and its .bss has a raw size but no file data: it
+ *   is left zero.
+ * - Every import is bound through a logging stub (first call; all with --trace); DirectDraw, DirectSound and
+ *   smackw32.dll are the Chaos Island host's own (src/host/ci/ci_ddraw.c, ci_dsound.c, ci_smack.c).
+ *
+ *   muhost.exe [--msgbox] [--trace] [--stats] [--shot MS:FILE ...] [--click MS:X,Y ...] [--key MS:VK ...]
+ *              [--dclick MS:X,Y ...] [--hold FROM:TO:VK ...] [--unfocus FROM:TO] [--close MS] [--mute] [--wav FILE]
+ *              [--record FILE.mp4] [--for MS] [--settings DIR] [--dump MS:FILE ...] [--poke MS:ADDR=VALUE ...]
+ *              [DATADIR] [-- GAME ARGS]
+ *
+ * DATADIR holds SETUP\goose2.exe, SETUP\GOOSE2.INI and DATA\ (the disc's files; default: .tmp\work\mu of the
+ * project muhost.exe was built in); the log goes to the console and to muhost.log beside muhost.exe. */
+#include "../ci/ci.h"
+
+#include <mmsystem.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const char ci_game_name[] = "Attack of the Mutant";
+static FILE *g_log;
+static DWORD g_t0;
+static CRITICAL_SECTION g_lock;
+static char g_dir[MAX_PATH], g_exe[MAX_PATH], g_cmd[2048], g_dump_dir[MAX_PATH];
+static HMODULE g_mod;
+static int g_msgbox;
+int g_trace;
+
+void lg(const char *fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnprintf(buf, sizeof buf - 1, fmt, ap);
+    buf[sizeof buf - 1] = 0;
+    va_end(ap);
+    EnterCriticalSection(&g_lock);
+    DWORD t = GetTickCount() - g_t0;
+    printf("%7lu ms  %s\n", (unsigned long)t, buf);
+    fflush(stdout);
+    if (g_log) { fprintf(g_log, "%7lu ms  %s\n", (unsigned long)t, buf); fflush(g_log); }
+    LeaveCriticalSection(&g_lock);
+}
+
+DWORD ci_ms(void) { return GetTickCount() - g_t0; }
+
+/* --- import stubs (as cihost.c) ----------------------------------------------------------------------------- */
+
+typedef struct imp { char dll[32], name[64]; void *real; volatile LONG calls; } imp;
+static imp g_imp[512];
+static int g_nimp;
+static unsigned char *g_stubs;
+
+static void __cdecl on_call(imp *ip, DWORD edi, DWORD esi, DWORD ebp, DWORD esp_, DWORD ebx, DWORD edx, DWORD ecx,
+                            DWORD eax, DWORD ret, DWORD a1, DWORD a2, DWORD a3, DWORD a4)
+{
+    UNUSED(edi); UNUSED(esi); UNUSED(ebp); UNUSED(esp_); UNUSED(ebx); UNUSED(edx); UNUSED(ecx); UNUSED(eax);
+    LONG n = InterlockedIncrement(&ip->calls);
+    static DWORD from = 0xFFFFFFFF;                 /* MU_TRACE=MS (environment): trace 600 calls from MS on */
+    static LONG budget = 600;
+    if (from == 0xFFFFFFFF) { char e[16]; from = GetEnvironmentVariableA("MU_TRACE", e, sizeof e) ? strtoul(e, NULL, 10) : 0xFFFFFFFE; }
+    if (n == 1 || g_trace || (ci_ms() >= from && InterlockedDecrement(&budget) >= 0))
+        lg("%s %s!%s from %08lX (%08lX %08lX %08lX %08lX)", n == 1 ? "first" : "call", ip->dll, ip->name,
+           (unsigned long)ret, (unsigned long)a1, (unsigned long)a2, (unsigned long)a3, (unsigned long)a4);
+}
+
+static void *make_stub(imp *ip)
+{
+    unsigned char *p = g_stubs + 32 * (ip - g_imp);
+    DWORD rel = (DWORD)(UINT_PTR)on_call - (DWORD)(UINT_PTR)(p + 11);
+    void **real = &ip->real;
+    p[0] = 0x60;                                    /* pushad */
+    p[1] = 0x68; memcpy(p + 2, &ip, 4);             /* push imp */
+    p[6] = 0xE8; memcpy(p + 7, &rel, 4);            /* call on_call */
+    p[11] = 0x83; p[12] = 0xC4; p[13] = 0x04;       /* add esp, 4 */
+    p[14] = 0x61;                                   /* popad */
+    p[15] = 0xFF; p[16] = 0x25; memcpy(p + 17, &real, 4);   /* jmp [imp->real] */
+    return p;
+}
+
+volatile LONG g_cnt[CNT_N];
+static const char *CNT_NAME[CNT_N] = {"Blt", "Blt to screen", "BltFast", "BltFast to screen", "Lock", "Lock screen",
+                                      "Flip", "GetDC", "GetDC screen", "Palette::SetEntries"};
+
+static DWORD WINAPI stats_thread(void *arg)
+{
+    UNUSED(arg);
+    static LONG last[512], lastc[CNT_N];
+    for (;;) {
+        Sleep(10000);
+        char line[1024];
+        int len = _snprintf(line, sizeof line, "stats (calls a second):");
+        int used[512] = {0};
+        for (int k = 0; k < 14; k++) {
+            int best = -1; LONG bd = 0;
+            for (int i = 0; i < g_nimp; i++) {
+                LONG d = g_imp[i].calls - last[i];
+                if (!used[i] && d > bd) { bd = d; best = i; }
+            }
+            if (best < 0) break;
+            used[best] = 1;
+            len += _snprintf(line + len, sizeof line - len, " %s %.1f;", g_imp[best].name, bd / 10.0);
+            if (len >= (int)sizeof line - 80) break;
+        }
+        for (int i = 0; i < g_nimp; i++) last[i] = g_imp[i].calls;
+        lg("%s", line);
+        len = _snprintf(line, sizeof line, "stats ddraw:");
+        for (int i = 0; i < CNT_N; i++) {
+            LONG c = g_cnt[i];
+            len += _snprintf(line + len, sizeof line - len, " %s %.1f;", CNT_NAME[i], (c - lastc[i]) / 10.0);
+            lastc[i] = c;
+        }
+        lg("%s", line);
+    }
+}
+
+static void WINAPI unresolved(void)
+{
+    lg("FATAL: the game called an import that could not be found (see 'unresolved' above)");
+    ExitProcess(3);
+}
+
+/* --- ours: the module, the command line, message boxes, the end ------------------------------------------- */
+
+static HMODULE WINAPI my_GetModuleHandleA(LPCSTR name)
+{
+    if (!name) return g_mod;
+    return GetModuleHandleA(name);
+}
+
+static DWORD WINAPI my_GetModuleFileNameA(HMODULE h, LPSTR buf, DWORD n)
+{
+    if (h && h != g_mod) return GetModuleFileNameA(h, buf, n);
+    if (!n) return 0;
+    lstrcpynA(buf, g_exe, (int)n);
+    return (DWORD)strlen(buf);
+}
+
+static LPSTR WINAPI my_GetCommandLineA(void) { return g_cmd; }
+
+static void WINAPI my_ExitProcess(UINT code)
+{
+    lg("ExitProcess(%u)", code);
+    ci_record_stop();
+    ExitProcess(code);
+}
+
+static DWORD WINAPI quit_thread(void *arg)
+{
+    Sleep((DWORD)(UINT_PTR)arg);
+    lg("--for: time is up");
+    ci_record_stop();
+    ExitProcess(0);
+}
+
+static int WINAPI my_MessageBoxA(HWND w, LPCSTR text, LPCSTR cap, UINT type)
+{
+    lg("MessageBox \"%s\": \"%s\" (type %#x)", cap ? cap : "", text ? text : "", type);
+    return g_msgbox ? MessageBoxA(w, text, cap, type) : IDOK;
+}
+
+static HMODULE WINAPI my_LoadLibraryA(LPCSTR name)
+{
+    HMODULE h = LoadLibraryA(name);
+    lg("LoadLibrary(\"%s\") = %p", name ? name : "", (void *)h);
+    return h;
+}
+
+static FARPROC WINAPI my_GetProcAddress(HMODULE h, LPCSTR name)
+{
+    if ((UINT_PTR)name < 0x10000) return GetProcAddress(h, name);
+    if (!strcmp(name, "DirectDrawCreate")) return (FARPROC)ci_DirectDrawCreate;
+    if (!strcmp(name, "DirectSoundCreate")) return (FARPROC)ci_DirectSoundCreate;
+    FARPROC f = GetProcAddress(h, name);
+    lg("GetProcAddress(%p, \"%s\") = %p", (void *)h, name, (void *)f);
+    return f;
+}
+
+/* GetDriveType: logged, so we see which drive the game takes for its CD */
+static UINT WINAPI my_GetDriveTypeA(LPCSTR root)
+{
+    UINT t = GetDriveTypeA(root);
+    lg("GetDriveType(\"%s\") = %u", root ? root : "(null)", t);
+    return t;
+}
+
+/* SmackSummary (not in Chaos Island's set): no statistics, all zero */
+static void WINAPI my_SmackSummary(void *smk, void *sum)
+{
+    UNUSED(smk);
+    if (sum) memset(sum, 0, 0x60);
+    lg("SmackSummary: zeros");
+}
+
+/* --- the settings folder (%APPDATA%\ChaosBumps\Mutant; --settings DIR for tests) ----------------------------- */
+
+static char g_settings_dir[MAX_PATH];
+
+void ci_settings_file(const char *name, char *out, size_t n)
+{
+    char app[MAX_PATH];
+    out[0] = 0;
+    if (g_settings_dir[0]) {
+        CreateDirectoryA(g_settings_dir, NULL);
+        _snprintf(out, n, "%s\\%s", g_settings_dir, name);
+        return;
+    }
+    DWORD k = GetEnvironmentVariableA("APPDATA", app, sizeof app);
+    if (!k || k >= sizeof app) return;
+    _snprintf(out, n, "%s\\ChaosBumps", app);
+    CreateDirectoryA(out, NULL);
+    _snprintf(out, n, "%s\\ChaosBumps\\Mutant", app);
+    CreateDirectoryA(out, NULL);
+    _snprintf(out, n, "%s\\ChaosBumps\\Mutant\\%s", app, name);
+}
+
+int ci_setting_get(const char *name, int def)
+{
+    char p[MAX_PATH + 64], line[256];
+    size_t n = strlen(name);
+    ci_settings_file("settings.ini", p, sizeof p);
+    FILE *f = p[0] ? fopen(p, "r") : NULL;
+    if (!f) return def;
+    while (fgets(line, sizeof line, f))
+        if (!_strnicmp(line, name, n) && line[n] == '=') def = atoi(line + n + 1);
+    fclose(f);
+    return def;
+}
+
+void ci_setting_set(const char *name, int value)
+{
+    char p[MAX_PATH + 64], line[256], keep[4096] = "";
+    size_t n = strlen(name), k = 0;
+    ci_settings_file("settings.ini", p, sizeof p);
+    if (!p[0]) return;
+    FILE *f = fopen(p, "r");
+    if (f) {
+        while (fgets(line, sizeof line, f)) {
+            size_t l = strlen(line);
+            if ((!_strnicmp(line, name, n) && line[n] == '=') || k + l >= sizeof keep) continue;
+            memcpy(keep + k, line, l + 1); k += l;
+        }
+        fclose(f);
+    }
+    f = fopen(p, "w");
+    if (!f) { lg("settings: can't write %s", p); return; }
+    fprintf(f, "%s%s=%d\n", keep, name, value);
+    fclose(f);
+}
+
+/* --- the registry: only read (RegOpenKeyEx, RegQueryValueEx) -----------------------------------------------
+ * HKLM\SOFTWARE\DreamWorks Interactive\Mutant "Data Drive" (REG_SZ): the game opens <Data Drive>data\goose2.id
+ * (0x491F3E) and, failing that, looks for a CD-ROM drive holding it and asks for the CD.  Ours: the data folder. */
+
+#define FAKE_KEY ((HKEY)(UINT_PTR)0x7E570002)
+
+static LONG WINAPI my_RegOpenKeyExA(HKEY root, LPCSTR sub, DWORD opt, REGSAM sam, PHKEY out)
+{
+    UNUSED(opt); UNUSED(sam);
+    static int said;                                /* the copyright screen opens it every frame */
+    if (!said++ || g_trace) lg("RegOpenKeyEx(%p, \"%s\")", (void *)root, sub ? sub : "");
+    *out = FAKE_KEY;
+    return ERROR_SUCCESS;
+}
+
+static LONG WINAPI my_RegQueryValueExA(HKEY k, LPCSTR name, LPDWORD res, LPDWORD type, LPBYTE data, LPDWORD cb)
+{
+    UNUSED(k); UNUSED(res);
+    /* "PID": the product ID Setup saved; the copyright screen shows it, or "Attack of the Mutant is not / properly
+       installed" when there's none (0x48B360; only text, not a licence check: same as Chaos Island's) */
+    const char *v = !name ? NULL : !_stricmp(name, "Data Drive") ? g_dir : !_stricmp(name, "PID") ? "ChaosBumps Engine" : NULL;
+    if (!v) {
+        static int said;
+        if (!said++ || g_trace) lg("RegQueryValueEx(\"%s\"): not set", name ? name : "");
+        return ERROR_FILE_NOT_FOUND;
+    }
+    DWORD n = (DWORD)strlen(v) + 1;
+    if (g_trace) lg("RegQueryValueEx(\"%s\") = \"%s\"", name, v);
+    if (type) *type = REG_SZ;
+    if (!cb) return data ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
+    if (!data) { *cb = n; return ERROR_SUCCESS; }
+    if (*cb < n) { *cb = n; return ERROR_MORE_DATA; }
+    memcpy(data, v, n);
+    *cb = n;
+    return ERROR_SUCCESS;
+}
+
+/* --- binding ------------------------------------------------------------------------------------------------- */
+
+static const struct { const char *dll, *name; void *fn; } OURS[] = {
+    {"kernel32.dll", "GetModuleHandleA", (void *)my_GetModuleHandleA},
+    {"kernel32.dll", "GetModuleFileNameA", (void *)my_GetModuleFileNameA},
+    {"kernel32.dll", "GetCommandLineA", (void *)my_GetCommandLineA},
+    {"kernel32.dll", "ExitProcess", (void *)my_ExitProcess},
+    {"kernel32.dll", "LoadLibraryA", (void *)my_LoadLibraryA},
+    {"kernel32.dll", "GetProcAddress", (void *)my_GetProcAddress},
+    {"kernel32.dll", "GetDriveTypeA", (void *)my_GetDriveTypeA},
+    {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
+    {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
+    {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
+    {"user32.dll", "GetKeyState", (void *)ci_GetKeyState},
+    {"user32.dll", "GetAsyncKeyState", (void *)ci_GetAsyncKeyState},
+    {"advapi32.dll", "RegOpenKeyExA", (void *)my_RegOpenKeyExA},
+    {"advapi32.dll", "RegQueryValueExA", (void *)my_RegQueryValueExA},
+    {"ddraw.dll", "DirectDrawCreate", (void *)ci_DirectDrawCreate},
+    {"dsound.dll", "DirectSoundCreate", (void *)ci_DirectSoundCreate},
+    {"smackw32.dll", "_SmackOpen@12", (void *)ci_SmackOpen},
+    {"smackw32.dll", "_SmackClose@4", (void *)ci_SmackClose},
+    {"smackw32.dll", "_SmackColorRemap@16", (void *)ci_SmackColorRemap},
+    {"smackw32.dll", "_SmackSoundOnOff@8", (void *)ci_SmackSoundOnOff},
+    {"smackw32.dll", "_SmackWait@4", (void *)ci_SmackWait},
+    {"smackw32.dll", "_SmackToBuffer@28", (void *)ci_SmackToBuffer},
+    {"smackw32.dll", "_SmackDoFrame@4", (void *)ci_SmackDoFrame},
+    {"smackw32.dll", "_SmackToBufferRect@8", (void *)ci_SmackToBufferRect},
+    {"smackw32.dll", "_SmackNextFrame@4", (void *)ci_SmackNextFrame},
+    {"smackw32.dll", "_SmackSummary@8", (void *)my_SmackSummary},
+};
+
+static void *ours(const char *dll, const char *name)
+{
+    for (size_t i = 0; i < sizeof OURS / sizeof OURS[0]; i++)
+        if (!_stricmp(OURS[i].dll, dll) && !strcmp(OURS[i].name, name)) return OURS[i].fn;
+    return NULL;
+}
+
+static int bind_imports(void)
+{
+    BYTE *base = (BYTE *)g_mod;
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dd = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    int missing = 0;
+    g_stubs = VirtualAlloc(NULL, 32 * 512, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!g_stubs) return -1;
+    for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(base + dd.VirtualAddress); d->Name; d++) {
+        const char *dll = (const char *)(base + d->Name);
+        /* ours entirely: never load the real smackw32 / DirectX */
+        int fake = !_stricmp(dll, "smackw32.dll") || !_stricmp(dll, "ddraw.dll") || !_stricmp(dll, "dsound.dll");
+        HMODULE h = fake ? NULL : LoadLibraryA(dll);
+        DWORD *names = (DWORD *)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        DWORD *iat = (DWORD *)(base + d->FirstThunk);
+        for (int i = 0; names[i]; i++) {
+            if (g_nimp == 512) { lg("too many imports"); return -1; }
+            imp *ip = &g_imp[g_nimp++];
+            lstrcpynA(ip->dll, dll, sizeof ip->dll);
+            if (IMAGE_SNAP_BY_ORDINAL32(names[i])) {
+                WORD ord = (WORD)IMAGE_ORDINAL32(names[i]);
+                _snprintf(ip->name, sizeof ip->name, "#%u", ord);
+                ip->real = h ? (void *)GetProcAddress(h, (LPCSTR)(UINT_PTR)ord) : NULL;
+            } else {
+                const char *nm = (const char *)((IMAGE_IMPORT_BY_NAME *)(base + names[i]))->Name;
+                lstrcpynA(ip->name, nm, sizeof ip->name);
+                ip->real = ours(dll, nm);
+                if (!ip->real && h) ip->real = (void *)GetProcAddress(h, nm);
+            }
+            if (!ip->real) { lg("unresolved %s!%s", dll, ip->name); ip->real = (void *)unresolved; missing++; }
+            iat[i] = (DWORD)(UINT_PTR)make_stub(ip);
+        }
+    }
+    FlushInstructionCache(GetCurrentProcess(), g_stubs, 32 * 512);
+    lg("bound %d imports (%d ours, %d unresolved)", g_nimp, (int)(sizeof OURS / sizeof OURS[0]), missing);
+    return 0;
+}
+
+/* The game's address range, kept free inside this exe's own image (see cihost.c): 0x400000-0x99E000 */
+#pragma bss_seg(".game")
+static unsigned char g_space[0x800000];
+#pragma bss_seg()
+#define GAME_BASE 0x400000u
+
+static int map_game(void)
+{
+    BYTE *lo = g_space, *hi = g_space + sizeof g_space, *base = (BYTE *)(UINT_PTR)GAME_BASE;
+    HANDLE f = CreateFileA(g_exe, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) { lg("FATAL: can't open %s", g_exe); return -1; }
+    DWORD n = GetFileSize(f, NULL), got = 0;
+    BYTE *file = malloc(n);
+    if (!file || !ReadFile(f, file, n, &got, NULL) || got != n) { lg("FATAL: can't read %s", g_exe); return -1; }
+    CloseHandle(f);
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(file + ((IMAGE_DOS_HEADER *)file)->e_lfanew);
+    DWORD size = nt->OptionalHeader.SizeOfImage;
+    if (nt->OptionalHeader.ImageBase != GAME_BASE || base < lo || base + size > hi) {
+        lg("FATAL: the game wants %08lX-%08lX; the space kept for it is %p-%p",
+           (unsigned long)nt->OptionalHeader.ImageBase, (unsigned long)(nt->OptionalHeader.ImageBase + size),
+           (void *)lo, (void *)hi);
+        return -1;
+    }
+    memcpy(base, file, nt->OptionalHeader.SizeOfHeaders);
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        DWORD raw = s[i].SizeOfRawData, vs = s[i].Misc.VirtualSize;
+        if (!raw || !s[i].PointerToRawData) continue;           /* .bss: no file data, stays zero */
+        if (s[i].PointerToRawData + raw > n) raw = n - s[i].PointerToRawData;
+        memcpy(base + s[i].VirtualAddress, file + s[i].PointerToRawData, vs ? min(raw, vs) : raw);
+    }
+    free(file);
+    g_mod = (HMODULE)base;
+    return 0;
+}
+
+/* --- crash log, --poke, --dump (as cihost.c) ----------------------------------------------------------------- */
+
+static void write_dump(const char *path)
+{
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) { lg("dump: can't write %s", path); return; }
+    DWORD total = 0, n;
+    MEMORY_BASIC_INFORMATION mi;
+    for (BYTE *p = (BYTE *)0x10000; p < (BYTE *)0x7FFE0000 && VirtualQuery(p, &mi, sizeof mi); p = (BYTE *)mi.BaseAddress + mi.RegionSize) {
+        DWORD prot = mi.Protect & 0xFF;
+        if (mi.State != MEM_COMMIT || (mi.Protect & PAGE_GUARD) ||
+            !(prot == PAGE_READWRITE || prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY))
+            continue;
+        DWORD hdr[2] = {(DWORD)(UINT_PTR)mi.BaseAddress, (DWORD)mi.RegionSize};
+        WriteFile(f, hdr, sizeof hdr, &n, NULL);
+        WriteFile(f, mi.BaseAddress, (DWORD)mi.RegionSize, &n, NULL);
+        total += (DWORD)mi.RegionSize;
+    }
+    CloseHandle(f);
+    lg("dump: %s (%lu KB)", path, (unsigned long)(total / 1024));
+}
+
+static LONG CALLBACK crash_log(EXCEPTION_POINTERS *ep)
+{
+    static LONG n;
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_PRIV_INSTRUCTION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedIncrement(&n) > 8) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT *c = ep->ContextRecord;
+    const ULONG_PTR *info = ep->ExceptionRecord->ExceptionInformation;
+    lg("EXCEPTION %08lX at %08lX (%s %08lX) thread %lu", code, (unsigned long)c->Eip,
+       ep->ExceptionRecord->NumberParameters >= 2 ? (info[0] == 1 ? "writing" : info[0] == 8 ? "running" : "reading") : "?",
+       ep->ExceptionRecord->NumberParameters >= 2 ? (unsigned long)info[1] : 0UL, GetCurrentThreadId());
+    lg("  eax %08lX ebx %08lX ecx %08lX edx %08lX esi %08lX edi %08lX ebp %08lX esp %08lX",
+       c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+    const DWORD *sp = (const DWORD *)(UINT_PTR)c->Esp;
+    if (!IsBadReadPtr(sp, 64))
+        lg("  stack %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX",
+           sp[0], sp[1], sp[2], sp[3], sp[4], sp[5], sp[6], sp[7], sp[8], sp[9], sp[10], sp[11], sp[12], sp[13], sp[14], sp[15]);
+    if (n == 1) {
+        char path[MAX_PATH];
+        _snprintf(path, sizeof path, "%scrash.dmp", g_dump_dir);
+        path[sizeof path - 1] = 0;
+        write_dump(path);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static struct { DWORD ms, addr, value; } g_pokes[8];
+static int g_npokes;
+static DWORD WINAPI poke_thread(void *arg)
+{
+    UNUSED(arg);
+    for (int i = 0; i < g_npokes; i++) {
+        while (ci_ms() < g_pokes[i].ms) Sleep(5);
+        *(volatile DWORD *)(UINT_PTR)g_pokes[i].addr = g_pokes[i].value;
+        lg("poke %08lX = %lu", (unsigned long)g_pokes[i].addr, (unsigned long)g_pokes[i].value);
+    }
+    return 0;
+}
+
+static struct { DWORD ms; char path[MAX_PATH]; } g_dumps[8];
+static int g_ndumps;
+static DWORD WINAPI dump_thread(void *arg)
+{
+    UNUSED(arg);
+    for (int i = 0; i < g_ndumps; i++) {
+        while (ci_ms() < g_dumps[i].ms) Sleep(10);
+        write_dump(g_dumps[i].path);
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    AddVectoredExceptionHandler(1, crash_log);
+    InitializeCriticalSection(&g_lock);
+    g_t0 = GetTickCount();
+    char self[MAX_PATH], logp[MAX_PATH];
+    GetModuleFileNameA(NULL, self, sizeof self);
+    strcpy(logp, self);
+    char *sl = strrchr(logp, '\\');
+    strcpy(sl ? sl + 1 : logp, "muhost.log");
+    g_log = fopen(logp, "w");
+    strcpy(g_dump_dir, logp);
+    if (strrchr(g_dump_dir, '\\')) strrchr(g_dump_dir, '\\')[1] = 0; else g_dump_dir[0] = 0;
+
+    const char *dir = NULL, *wav = NULL, *record = NULL;
+    int mute = 0, stats = 0;
+    DWORD run_for = 0;
+    int i = 1;
+    for (; i < argc; i++) {
+        if (!strcmp(argv[i], "--msgbox")) g_msgbox = 1;
+        else if (!strcmp(argv[i], "--trace")) g_trace = 1;
+        else if (!strcmp(argv[i], "--mute")) mute = 1;
+        else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
+        else if (!strcmp(argv[i], "--stats")) stats = 1;
+        else if (!strcmp(argv[i], "--record") && i + 1 < argc) record = argv[++i];
+        else if (!strcmp(argv[i], "--for") && i + 1 < argc) run_for = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--settings") && i + 1 < argc) GetFullPathNameA(argv[++i], sizeof g_settings_dir, g_settings_dir, NULL);
+        else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {
+            char *c = strchr(argv[++i], ':');
+            if (!c) { fprintf(stderr, "--shot MS:FILE\n"); return 2; }
+            ci_shot_at((DWORD)strtoul(argv[i], NULL, 10), c + 1);
+        }
+        else if (!strcmp(argv[i], "--poke") && i + 1 < argc) {
+            unsigned long ms, addr, value;
+            if (sscanf(argv[++i], "%lu:%lx=%lu", &ms, &addr, &value) != 3 || g_npokes == 8) { fprintf(stderr, "--poke MS:ADDR=VALUE\n"); return 2; }
+            g_pokes[g_npokes].ms = ms; g_pokes[g_npokes].addr = addr; g_pokes[g_npokes].value = value;
+            if (g_npokes++ == 0) CloseHandle(CreateThread(NULL, 0, poke_thread, NULL, 0, NULL));
+        }
+        else if (!strcmp(argv[i], "--dump") && i + 1 < argc) {
+            char *c = strchr(argv[++i], ':');
+            if (!c || g_ndumps == 8) { fprintf(stderr, "--dump MS:FILE\n"); return 2; }
+            g_dumps[g_ndumps].ms = strtoul(argv[i], NULL, 10);
+            GetFullPathNameA(c + 1, MAX_PATH, g_dumps[g_ndumps].path, NULL);
+            if (g_ndumps++ == 0) CloseHandle(CreateThread(NULL, 0, dump_thread, NULL, 0, NULL));
+        }
+        else if (!strcmp(argv[i], "--click") && i + 1 < argc) {
+            unsigned ms, x, y;
+            if (sscanf(argv[++i], "%u:%u,%u", &ms, &x, &y) != 3) { fprintf(stderr, "--click MS:X,Y\n"); return 2; }
+            ci_input_at(ms, 0, (int)x, (int)y);
+        }
+        else if (!strcmp(argv[i], "--dclick") && i + 1 < argc) {
+            unsigned ms, x, y;
+            if (sscanf(argv[++i], "%u:%u,%u", &ms, &x, &y) != 3) { fprintf(stderr, "--dclick MS:X,Y\n"); return 2; }
+            ci_input_at(ms, CI_DCLICK, (int)x, (int)y);
+        }
+        else if (!strcmp(argv[i], "--key") && i + 1 < argc) {
+            unsigned ms, vk;
+            if (sscanf(argv[++i], "%u:%u", &ms, &vk) != 2) { fprintf(stderr, "--key MS:VK\n"); return 2; }
+            ci_input_at(ms, (int)vk, 0, 0);
+        }
+        else if (!strcmp(argv[i], "--hold") && i + 1 < argc) {
+            unsigned a, b, vk;
+            if (sscanf(argv[++i], "%u:%u:%u", &a, &b, &vk) != 3 || b < a) { fprintf(stderr, "--hold FROM_MS:TO_MS:VK\n"); return 2; }
+            ci_hold_key(a, b, (int)vk);
+        }
+        else if (!strcmp(argv[i], "--unfocus") && i + 1 < argc) {
+            unsigned a, b;
+            if (sscanf(argv[++i], "%u:%u", &a, &b) != 2 || b < a) { fprintf(stderr, "--unfocus FROM_MS:TO_MS\n"); return 2; }
+            ci_input_at(a, CI_UNFOCUS, 0, 0);
+            ci_input_at(b, CI_REFOCUS, 0, 0);
+        }
+        else if (!strcmp(argv[i], "--close") && i + 1 < argc) ci_input_at((DWORD)strtoul(argv[++i], NULL, 10), CI_CLOSE, 0, 0);
+        else if (!strcmp(argv[i], "--")) { i++; break; }
+        else if (argv[i][0] == '-') { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
+        else dir = argv[i];
+    }
+    ci_audio_options(mute, wav);
+    if (!dir) {                     /* default: the project's .tmp\work\mu, found from build\x86\ */
+        static char def[MAX_PATH];
+        strcpy(def, self);
+        char *e = strrchr(def, '\\');
+        strcpy(e ? e + 1 : def, "..\\..\\.tmp\\work\\mu");
+        dir = def;
+    }
+    GetFullPathNameA(dir, sizeof g_dir, g_dir, NULL);
+    size_t n = strlen(g_dir);
+    if (n && g_dir[n - 1] != '\\' && n + 1 < sizeof g_dir) strcat(g_dir, "\\");
+    _snprintf(g_exe, sizeof g_exe, "%sSETUP\\goose2.exe", g_dir);
+    _snprintf(g_cmd, sizeof g_cmd, "\"%s\"", g_exe);
+    for (; i < argc; i++) { strncat(g_cmd, " ", sizeof g_cmd - strlen(g_cmd) - 1); strncat(g_cmd, argv[i], sizeof g_cmd - strlen(g_cmd) - 1); }
+
+    if (map_game()) return 1;
+    ci_smack_old_layout = 1;                        /* goose2.exe reads LastRect at Smack +0x378 (1996 smackw32) */
+    if (record || run_for) g_scripted = 1;
+    if (record) ci_record(record);
+    if (run_for) CloseHandle(CreateThread(NULL, 0, quit_thread, (void *)(UINT_PTR)run_for, 0, NULL));
+    ci_video_settings_load();
+    lg("goose2.exe mapped at %p; data folder %s", (void *)g_mod, g_dir);
+    if (bind_imports()) return 1;
+    if (stats) CloseHandle(CreateThread(NULL, 0, stats_thread, NULL, 0, NULL));
+    SetCurrentDirectoryA(g_dir);
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)((BYTE *)g_mod + ((IMAGE_DOS_HEADER *)g_mod)->e_lfanew);
+    void (*entry)(void) = (void (*)(void))((BYTE *)g_mod + nt->OptionalHeader.AddressOfEntryPoint);
+    lg("starting the game at %p", (void *)entry);
+    entry();
+    return 0;
+}

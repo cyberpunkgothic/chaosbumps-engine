@@ -52,6 +52,7 @@ typedef struct smk {
 } smk;
 
 #define SMACKFILEHANDLE 0x1000
+int ci_smack_old_layout;
 
 /* --- the interlaced cinematics' look: line doubling (default) or the original's black lines -------------- */
 
@@ -206,18 +207,20 @@ DWORD WINAPI ci_SmackWait(void *p)
  * those pixels to the nearest proper white; we do the same (an exact match keeps its own number). */
 void WINAPI ci_SmackColorRemap(void *p, const void *pal, DWORD n, DWORD type)
 {
-    UNUSED(type);
+    /* type 4: PALETTEENTRY (4 bytes; Chaos Island); 0: RGB triples as in Smack->Palette (Attack of the Mutant
+       passes the video's own palette) */
     smk *m = p;
-    const PALETTEENTRY *e = pal;
+    const BYTE *e = pal;
+    int st = type == 4 ? 4 : 3;
     if (!m || !e || !n) return;
     if (n > 256) n = 256;
     int moved = 0;
     for (int i = 0; i < 256; i++) {
         int r = m->s.Palette[i * 3], g = m->s.Palette[i * 3 + 1], b = m->s.Palette[i * 3 + 2];
         int best = 0, bd = 1 << 30;
-        if ((DWORD)i < n && e[i].peRed == r && e[i].peGreen == g && e[i].peBlue == b) best = i, bd = 0;
+        if ((DWORD)i < n && e[i * st] == r && e[i * st + 1] == g && e[i * st + 2] == b) best = i, bd = 0;
         for (DWORD j = 0; bd && j < n; j++) {
-            int dr = e[j].peRed - r, dg = e[j].peGreen - g, db = e[j].peBlue - b, d = dr * dr + dg * dg + db * db;
+            int dr = e[j * st] - r, dg = e[j * st + 1] - g, db = e[j * st + 2] - b, d = dr * dr + dg * dg + db * db;
             if (d < bd) { bd = d; best = (int)j; }
         }
         m->remap[i] = (BYTE)best;
@@ -292,6 +295,10 @@ DWORD WINAPI ci_SmackDoFrame(void *p)
     m->s.LastRectx = (LONG)m->left; m->s.LastRecty = (LONG)m->top;
     m->s.LastRectw = (LONG)m->s.Width; m->s.LastRecth = (LONG)m->s.Height;
     if (m->s.LastRecty + m->s.LastRecth > (LONG)m->bh) m->s.LastRecth = (LONG)m->bh - m->s.LastRecty;
+    if (ci_smack_old_layout) {                  /* the 1996 struct: no FrameSize / SndSize, LastRect at +0x378 */
+        m->s.FrameSize = (DWORD)m->s.LastRectx; m->s.SndSize = (DWORD)m->s.LastRecty;
+        m->s.LastRectx = m->s.LastRectw; m->s.LastRecty = m->s.LastRecth;
+    }
     m->s.NewPalette = 0;
     return 0;
 }

@@ -12,6 +12,7 @@
 #define CI_H 480
 
 void lg(const char *fmt, ...);                  /* cihost.c: timestamped log line */
+extern const char ci_game_name[];               /* the host's game, for our own messages ("Chaos Island") */
 DWORD ci_ms(void);                              /* cihost.c: ms since the host started (the log's clock) */
 extern int g_trace;
 /* cihost.c: PATH of a file in the settings folder, %APPDATA%\ChaosBumps\ChaosIsland (made if missing; --settings
@@ -65,6 +66,9 @@ void ci_stream_free(ci_stream *s);
 /* ci_smack.c: our smackw32.dll.  Interlaced cinematics are line-doubled unless the original look (every other
  * line black) is chosen: F9 switches, kept in settings.ini (%APPDATA%\ChaosBumps\ChaosIsland\) */
 void ci_video_settings_load(void);
+/* the host's smackw32 struct: 0 = Chaos Island's (LastRect at +0x380), 1 = Attack of the Mutant's September 1996
+   DLL (no FrameSize / SndSize: LastRect at +0x378) */
+extern int ci_smack_old_layout;
 void ci_video_toggle_lines(void);
 /* ci_smack.c: our smackw32.dll */
 void *WINAPI ci_SmackOpen(const char *name, DWORD flags, DWORD extra);

@@ -39,6 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+const char ci_game_name[] = "Chaos Island";
 static FILE *g_log;
 static DWORD g_t0;
 static CRITICAL_SECTION g_lock;
