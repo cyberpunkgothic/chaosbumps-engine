@@ -231,6 +231,48 @@ static void __cdecl sfx_seen(DWORD from, void **sample)
 {
     if (g_sndtrace < 0) g_sndtrace = getenv("CI_SNDTRACE") != NULL;
     if (g_sndtrace) lg("sfx from %08lX sample %p buffer %p", (unsigned long)(from - 5), (void *)sample, sample ? sample[0] : NULL);
+    if (g_sndtrace > 0 && sample)               /* which global slot holds it (sound tables near 0x48D378) */
+        for (DWORD *p = (DWORD *)0x48C000; p < (DWORD *)0x490000; p++)
+            if (*p == (DWORD)(UINT_PTR)sample) lg("  sample %p is in slot %08lX", (void *)sample, (unsigned long)(UINT_PTR)p);
+}
+
+/* One voice at a time (user's request, 17 December 2026; the original lets voices pile up).
+ * Click voices: select 0x41E3CF, drag-select 0x41E579, order 0x42D49C (each plays the unit's vfunc +0xB8 / +0xBC
+ * sample).  Mission speech: the level trigger object's own line (0x403C65, field +0x50; Sarah's "Hey there! What
+ * took you so long?" in Mission 1, user's trace) and a unit joining the team (0x403869).
+ * A click voice is dropped while any voice still plays; mission speech stops a click voice and is never cut off
+ * by one.  Everything else (effects, buttons) plays as before.  Calls are return addresses - 5. */
+static void *g_voice_buf;                       /* IDirectSoundBuffer of the last voice played */
+static int g_voice_speech;                      /* it was mission speech */
+static int buf_playing(void *buf)
+{
+    DWORD st = 0;
+    if (!buf) return 0;
+    ((HRESULT (WINAPI *)(void *, DWORD *))(*(void ***)buf)[9])(buf, &st);    /* GetStatus */
+    return (st & 1) != 0;                  /* DSBSTATUS_PLAYING */
+}
+static int __cdecl sfx_gate(DWORD from, void **sample)
+{
+    sfx_seen(from, sample);
+    from -= 5;
+    int click = from == 0x41E3CF || from == 0x41E579 || from == 0x42D49C;
+    int speech = from == 0x403C65 || from == 0x403869;
+    if ((!click && !speech) || !sample || !sample[0]) return 1;
+    int busy = buf_playing(g_voice_buf);
+    if (click) {
+        if (busy) {
+            if (g_sndtrace) lg("voice from %08lX dropped: a voice is still playing", (unsigned long)from);
+            return 0;
+        }
+    } else if (busy && !g_voice_speech && g_voice_buf != sample[0]) {
+        ((HRESULT (WINAPI *)(void *))(*(void ***)g_voice_buf)[18])(g_voice_buf);   /* Stop the click voice */
+        if (g_sndtrace) lg("mission speech from %08lX stops the click voice", (unsigned long)from);
+    }
+    if (speech && busy && g_voice_speech && g_voice_buf != sample[0])
+        return 1;                               /* speech over speech: both play (as the original); keep the first tracked */
+    g_voice_buf = sample[0];
+    g_voice_speech = speech;
+    return 1;
 }
 static __declspec(naked) void sfx_play_hook(void)
 {
@@ -238,9 +280,13 @@ static __declspec(naked) void sfx_play_hook(void)
         pushad                          ; 32 bytes: the return address is now at esp+32, the sample at esp+36
         push dword ptr [esp + 36]
         push dword ptr [esp + 36]       ; (esp moved by 4: this is the return address)
-        call sfx_seen
+        call sfx_gate
         add esp, 8
-        popad
+        test eax, eax
+        popad                           ; (keeps the flags)
+        jnz play
+        ret 4                           ; dropped: thiscall, one argument
+    play:
         sub esp, 8                      ; the three instructions the jump replaced
         push ebx
         push esi
