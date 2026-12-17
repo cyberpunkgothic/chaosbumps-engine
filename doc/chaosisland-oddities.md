@@ -242,8 +242,10 @@ original's per-unit rule every one of them runs from it. When the group shrank t
   been hit" handler (0x415A80) is a bare `ret 4`. It advertises itself to everyone's awareness lists as an item
   (0x41A620: weight 10, relation 2), like eggs and supplies.
 - **The team carries it:** sent to it, a member goes to take it (team +0x114 0x421DE0, state 0x15) and the shared
-  pick-up (0x451420) removes the baby (its +0xF4 0x41A6B0) and loads it as cargo kind 0x18. Mission 7's script
-  (0x407B90) wins the objective when a team member carrying it, or a free baby, is near the nest sensor.
+  pick-up (0x451420) removes the baby (its +0xF4 0x41A6B0) and loads it as cargo kind 0x18. Mission 6's script
+  (0x407B90; Mission 6 has a baby too) wins the objective when a team member carrying it, or a free baby, is near
+  the nest sensor. (Corrected 17 December 2026: this was first written down as Mission 7's. Mission 7's script is
+  the class at vtable 0x466218.)
 - **Hunters can steal it.** Scouts, riflemen, and the two hunter classes at vtables 0x46BA28 and 0x46C1F0 have a
   "take it" check (+0x12C 0x42A710): when they notice an item (relation 2), there's a hunters' base (game +0x1DC,
   the type 41 building; Mission 7 has one at 1, 48), the item outscores what they're doing, and a 40% roll passes,
@@ -270,3 +272,45 @@ danger yet, so when the group would lose, nobody moves.
   once a second it rallies allies within 7 tiles of the thief (repeated because the chase gives up). Test
   (`CI_TEST_THEFT`): five allies converged and killed the thief, and the baby dropped on its tile (a new type-37
   object, 10 health). A theft more than 7 tiles from every ally goes unanswered, and the thief walks home.
+
+## Hidden timers (read 17 December 2026)
+
+The user remembered a hidden timer on the power plant mission. There isn't one, in that mission or any other.
+
+- **Where a timer would be:** each mission's script is a level class (factory 0x42BD20; Mission N uses `levelN`).
+  The level files hold no time key, only spawn delays. Every place a script sets "lost" (its +0xC = 2) was read:
+  all of them are deaths or "nobody left". None of them counts time.
+
+  | Mission | Lost when |
+  |---|---|
+  | 4, 7, 10, 11 | No team left and not enough supplies to recruit more (0x404410, 0x408450, 0x409780, 0x409BA0) |
+  | 6 | No team left before the goals are done (0x407B30); a penned wild dinosaur (Tric, Steg, Pachy, or Raptor) dies before it's freed (0x407F10) |
+  | 7 | The penned T-rex (type 11, held in state 8) dies (0x408710) |
+  | 9 | One of the seven penned dinosaurs it tracks dies (0x409140) |
+  | 10 | Eddie (type 0) dies (0x409880) |
+  | 12 | A building other than type 5 is destroyed (0x40A090) |
+
+- **Mission 10 (power plant):** Eddie starts caged by hunter fences at (7, 29), held by the script (level +0x4C)
+  rather than in the unit list. The win is Eddie within range of the power plant sensor (`PROXSENSOR` at 50, 29;
+  0x409810), plus a second objective (message 0x93) when a type-30 hunter object is destroyed. Losing Eddie loses
+  the mission.
+- **Test:** Mission 10 left idle for 25.7 minutes: no game over (one team member was killed by a Compy).
+- **What runs on a clock:** spawners only. The game's tick counter (game +0x6E8 per generator) runs at about 7.5
+  ticks a second at the default speed (449 in 60 s), and every delay is compared with value × 7, so level-file
+  numbers are close to seconds. A generator waits its initial delay, then its interval, but only spawns while fewer
+  than its resupply threshold are alive and it hasn't reached its creation max. The counter stops at the limit, so
+  once the delay has passed, a replacement comes as soon as the last one dies.
+
+  | Mission 10 generator | Initial delay | Interval | Alive at once | Max made |
+  |---|---|---|---|---|
+  | Hunter jeep (from 1, 42) | 200 (~3 min) | 200 (~3 min) | 1 | 4 |
+  | Hunter tank (from 6, 21; 3 placed at the start) | 300 (~4.7 min) | 120 (~1.9 min) | 1 | 3 |
+  | Wild Pachy (from 63, 51) | 240 (~3.7 min) | 90 (~1.4 min) | 1 | 3 |
+  | Wild Steg (from 14, 63) | 360 (~5.6 min) | 180 (~2.8 min) | 3 | 3 |
+  | Supply drop (`AIRDROP` at 18, 9; set by the script, 0x409A00) | 600 (~9.3 min) | 240 (~3.7 min) | | 4 |
+
+  Mission 11's supply drop is 900 / 180, 2 drops (0x409C50).
+- **So the "timer" is Eddie:** Mission 10's hunters are set to 7 for aggression towards team members (the
+  level10B variant has 6), the jeep patrols a trail at (20, 59), and Eddie has 15 health. Once he's out of the
+  cage, a jeep or tank meeting him on the way to the plant loses the mission. The longer the mission runs, the more
+  replacement hunters have come.
