@@ -326,3 +326,11 @@ The user remembered a hidden timer on the power plant mission. There isn't one, 
 - **Lose watch (17 December 2026):** cihost now logs the script's counters and the game's team slots every 100 ms.
   On a loss it writes the last snapshots and a memory dump (`lose-N.dmp`), so the user's next Mission 10 loss will
   show which check fired (see the test-aid table in [chaosisland.md](chaosisland.md)).
+- **First try ended in a crash (17 December 2026, 54 minutes in, Mission 10):** a desktop notification took focus,
+  and the game crashed on the click back. EXCEPTION C0000005 at 0x00030000 (a jump into junk), return address
+  0x44EF64: the world update (0x42D290) runs a unit's +0x24 (0x438740 -> 0x44EA30, the action update), which calls
+  the unit's own +0xE0 (0x452B50, a swing at its target +0xB4) at 0x44EF5E. At the crash, EDX held 0x4664A8, a
+  marker-class vtable, not a unit one. So that unit's memory had been freed and reused while it was still being
+  updated, or its target had been. No dump was taken; cihost now writes `crash.dmp` on the first crash. Log kept
+  in `.tmp/cicrash/m10-crash-2026-12-17.log`. Not yet known whether the original does it too or the ally help
+  makes it likelier.

@@ -1108,11 +1108,21 @@ static int map_game(void)
  * teardown, caught by the CRT filter 0x45C320).  First-chance, so it also sees faults the game handles itself;
  * logs the first 8 access violations / illegal instructions with registers and the top of the stack. */
 static DWORD g_lose_tid;   /* the lose watch reads game memory under __try; its faults aren't crashes */
+static char g_lose_dir[MAX_PATH];
+static void write_dump(const char *path);
 static LONG CALLBACK crash_log(EXCEPTION_POINTERS *ep)
 {
     static LONG n;
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     if (g_lose_tid && GetCurrentThreadId() == g_lose_tid) return EXCEPTION_CONTINUE_SEARCH;
+    if ((code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_ILLEGAL_INSTRUCTION || code == EXCEPTION_PRIV_INSTRUCTION)
+        && n == 0) {
+        /* 17 December 2026: a play-test crash in unit attack code left only registers; the first crash now
+         * also writes crash.dmp (same format as --dump) beside cihost.exe */
+        char path[MAX_PATH];
+        snprintf(path, sizeof path, "%scrash.dmp", g_lose_dir);
+        write_dump(path);
+    }
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_PRIV_INSTRUCTION)
         return EXCEPTION_CONTINUE_SEARCH;
     if (InterlockedIncrement(&n) > 8) return EXCEPTION_CONTINUE_SEARCH;
@@ -1184,7 +1194,6 @@ static DWORD WINAPI dump_thread(void *arg)
  * apart: Eddie, Malcolm, Nick, Sarah, Kelly), the real team on the map, base camp flag (+0x1D5), supplies
  * (+0x1E0), and the cheapest recruit (+0x286). When the result turns 2 (lost), the last two snapshots go to
  * the log and memory goes to lose-N.dmp beside cihost.exe. Always on; it only reads. */
-static char g_lose_dir[MAX_PATH];
 struct lose_snap {
     DWORD ms, level, vt; BYTE result; int team_ctr, team_real, dinos_real, own[10], basecamp, supplies, cost;
     DWORD slot[5];
