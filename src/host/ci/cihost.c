@@ -19,7 +19,7 @@
  *   cihost.exe [--msgbox] [--trace] [--stats] [--shot MS:FILE ...] [--click MS:X,Y ...] [--key MS:VK ...]
  *              [--mute] [--wav FILE] [--fps N] [--reg NAME=NUMBER ...] [--record FILE.mp4] [--for MS]
  *              [--settings DIR] [--dclick MS:X,Y ...] [--hold FROM:TO:VK ...] [--unfocus FROM:TO] [--close MS]
- *              [DATADIR] [-- GAME ARGS]
+ *              [--dump MS:FILE ...] [DATADIR] [-- GAME ARGS]
  *
  * --fps changes the game's frame cap (15 a second as shipped); --reg presets a registry number (GameSpeed,
  * ScrollSpeed: 0-4; saved with the rest once the game writes a value, so pair it with --settings); --settings DIR keeps registry.reg and settings.ini there instead of in
@@ -198,7 +198,55 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     {0x425D60, {0x83, 0xEC, 0x08, 0x53, 0x56, 0x57}, {0xE9, 0, 0, 0, 0, 0x90}, 6, "sample play hook"},
     /* sub esp, 0xC; mov al, [ecx + 0x24] -> jmp sfx_play3d_hook (positional sample play) */
     {0x425E30, {0x83, 0xEC, 0x0C, 0x8A, 0x41, 0x24}, {0xE9, 0, 0, 0, 0, 0x90}, 6, "positional sample play hook"},
+    /* Mission 2's start-up reveal (level2 class set-up 0x403DF0): mov eax, [edi+0x24]; mov ebp, 0x16 ->
+     * call dock_reveal_hook; jmp 0x403E82 (past the shipped corner-triangle loop).  See dock_reveal. */
+    {0x403E45, {0x8B, 0x47, 0x24, 0xBD, 0x16, 0x00, 0x00, 0x00}, {0xE8, 0, 0, 0, 0, 0xEB, 0x36, 0x90}, 8, "mission 2 reveals the dock"},
 };
+
+/* Mission 2 shows the wrong place (user, 17 December 2026; same in the original in PCem and in a 1997 video).
+ * The level2 class (normal, easy and medium Mission 2, also the developers' steve levels) marks cells explored
+ * (map cell 0x42D590(map, x, y) + 3, bit 2) in a fixed triangle x >= 22, x + y >= 49: a rock out at sea in the
+ * far corner.  The hint is meant to be the dock where the ship waits (objective "reach the dock"; level2-end.ldf
+ * PROXSENSOR ID 0 at tile 20, 25).  Ours (user's call): the part of a circle of radius 3.5 tiles round the dock
+ * from the dock's row down (19 cells: beach, pier, ship).  Rows above it are left dark because the minimap shows
+ * units in explored cells and three hunter scouts camp at 19-20, 22-24; the original hint gave no enemies away. */
+#define CI_MAP_CELL 0x42D590
+static BYTE *cell(void *map, int x, int y)           /* thiscall map, x, y (callee pops) */
+{
+    BYTE *r;
+    __asm {
+        push y
+        push x
+        mov ecx, map
+        mov eax, CI_MAP_CELL
+        call eax
+        mov r, eax
+    }
+    return r;
+}
+static void __cdecl dock_reveal(BYTE *map)
+{
+    int w = *(int *)(map + 0x24), h = *(int *)(map + 0x28), n = 0;
+    for (int y = 25; y <= 29; y++)                    /* not above the dock: the scouts camp at 19-20, 22-24 */
+        for (int x = 16; x <= 24; x++) {
+            int dx = 2 * x - 40, dy = 2 * y - 50;            /* doubled distances from the dock tile */
+            if (x < 0 || y < 0 || x >= w || y >= h || dx * dx + dy * dy > 49) continue;
+            cell(map, x, y)[3] |= 2;
+            n++;
+        }
+    lg("mission 2: revealed %d cells round the dock (20, 25) instead of the corner", n);
+}
+static __declspec(naked) void dock_reveal_hook(void)
+{
+    __asm {
+        pushad
+        push edi                        ; the map
+        call dock_reveal
+        add esp, 4
+        popad
+        ret
+    }
+}
 
 /* Music switched off came back (Laprad's review, 1997; our fix, 13 December 2026).  The one music player is
  * game 0x47BD18 + 0x11FE0; its play (0x40BFD0, fastcall, returns 1) resumes when paused (state +0x408 = 3) or
@@ -336,6 +384,7 @@ static void set_music_hook(void)
     set_jump(CI_MUSIC_PLAY, music_play_hook);
     set_jump(CI_SFX_PLAY, sfx_play_hook);
     set_jump(CI_SFX_PLAY3D, sfx_play3d_hook);
+    set_jump(0x403E45, dock_reveal_hook);           /* a call (E8): same displacement rule */
 }
 
 static void set_frame_ms(int ms)
@@ -762,6 +811,35 @@ static LONG CALLBACK crash_log(EXCEPTION_POINTERS *ep)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+/* --dump MS:FILE (tests, 17 December 2026: finding game state such as the explored map): every committed
+ * writable region of the process once the run is MS old, as records of u32 base, u32 size, then the bytes. */
+static struct { DWORD ms; char path[MAX_PATH]; } g_dumps[8];
+static int g_ndumps;
+static DWORD WINAPI dump_thread(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < g_ndumps; i++) {
+        while (ci_ms() < g_dumps[i].ms) Sleep(10);
+        HANDLE f = CreateFileA(g_dumps[i].path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE) { lg("dump: can't write %s", g_dumps[i].path); continue; }
+        DWORD total = 0, n;
+        MEMORY_BASIC_INFORMATION mi;
+        for (BYTE *p = (BYTE *)0x10000; p < (BYTE *)0x7FFE0000 && VirtualQuery(p, &mi, sizeof mi); p = (BYTE *)mi.BaseAddress + mi.RegionSize) {
+            DWORD prot = mi.Protect & 0xFF;
+            if (mi.State != MEM_COMMIT || (mi.Protect & PAGE_GUARD) ||
+                !(prot == PAGE_READWRITE || prot == PAGE_WRITECOPY || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY))
+                continue;
+            DWORD hdr[2] = {(DWORD)(UINT_PTR)mi.BaseAddress, (DWORD)mi.RegionSize};
+            WriteFile(f, hdr, sizeof hdr, &n, NULL);
+            WriteFile(f, mi.BaseAddress, (DWORD)mi.RegionSize, &n, NULL);
+            total += (DWORD)mi.RegionSize;
+        }
+        CloseHandle(f);
+        lg("dump: %s (%lu KB)", g_dumps[i].path, (unsigned long)(total / 1024));
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     AddVectoredExceptionHandler(1, crash_log);
@@ -805,6 +883,13 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--record") && i + 1 < argc) record = argv[++i];
         else if (!strcmp(argv[i], "--for") && i + 1 < argc) run_for = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--dump") && i + 1 < argc) {
+            char *c = strchr(argv[++i], ':');
+            if (!c || g_ndumps == 8) { fprintf(stderr, "--dump MS:FILE\n"); return 2; }
+            g_dumps[g_ndumps].ms = strtoul(argv[i], NULL, 10);
+            GetFullPathNameA(c + 1, MAX_PATH, g_dumps[g_ndumps].path, NULL);
+            if (g_ndumps++ == 0) CloseHandle(CreateThread(NULL, 0, dump_thread, NULL, 0, NULL));
+        }
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) GetFullPathNameA(argv[++i], sizeof g_settings_dir, g_settings_dir, NULL);
         else if (!strcmp(argv[i], "--click") && i + 1 < argc) {
             unsigned ms, x, y;
