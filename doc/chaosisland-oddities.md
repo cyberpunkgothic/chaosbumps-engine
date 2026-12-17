@@ -107,6 +107,40 @@ Ghidra decompiles `ci_*.c`. The hidden screens were checked live in our host wit
   `setup\dxinst.exe`, none of which are in the copy. disk2's archive root record has stray bytes ("am\l") where
   disk1 has zeros; harmless (`fsh2.py check` reports no problems in either).
 
+### Second pass (17 December 2026)
+
+Done after the user finished Mission 10 and asked for another sweep. The string table was read with its IDs
+(`.tmp/cicheck/strings.txt`, 220 strings), the level chains and settings compared across Easy (`levelNa`),
+Medium (`levelNb`) and Hard (`levelN`) (Easy / Medium / Hard start `level1a` / `level1b` / `level1`, and the
+Direct Load list labels them the same way).
+
+- **Medium falls into Hard after Mission 7.** `level7B-pre.ldf` says next level `"level8"`, not `"level8B"`. So a
+  Medium game plays Missions 8 to 12 from the Hard files: fewer recruit points in Mission 8 (70 against 80), more
+  aggressive hunters and more T-rexes and tanks in Mission 9, and, since only the Hard chain goes on after
+  Mission 10, Missions 11 and 12 too. `level8B-pre.ldf`, `level9B` and `level10B` are only reachable from Direct
+  Load. Easy's chain is whole. (Easy and Medium are meant to end after Mission 10: `level10A` / `level10B` go to
+  `vid pplant vid ending flag`.)
+- **Easy harder than Hard in places:**
+  - Mission 10: replacement hunter jeeps every 120 on Easy and Medium, 200 on Hard (`Hunter Interval -Jeep`),
+    and wild Stegosaurs every 120 against 180 (with fewer alive at once on Easy: 1 against 3).
+  - Mission 4: at most 3 team members on Easy, 4 on Medium, 3 on Hard.
+  - Mission 1: rogue dinosaur "attack / flee humans" 2 on Easy and Hard, 3 on Medium.
+- **Message text (exe string table):**
+  - 82: "Eggs that you don't hatch can be used  in other levels" (two spaces).
+  - 99: "...to reach the jeeps across the river" and tip 16006 "...click the right mouse button": no full stops.
+  - 141: "the hunter's camp"; tip 16018: "the hunter's best weapons" (hunters').
+  - 153: "You are using a miss-matched Version" (mismatched, lower-case v).
+  - 129 and 146 are the same Electronics Shed message, one with two spaces after the "!" and one with one
+    (Missions 8 and 10).
+  - The research assistant is "Research Assistant" in the game's text (52, tip 16034), "Graduate Student" and
+    `gradstudent` in the level and recruit files.
+- **Checked and fine:** every mission's success message is used by its script; the per-mission tips are the
+  right number for each mission (3, 2, 3, 3, 3, 3, 2, 2, 2, 2, 2, 1; 0x4459C0); the 36 general tips all come
+  round (`NextTip` wraps at 36, 0x445C3E).
+- **The 1997 review's save bug** (team members off screen when saving missing after a load) didn't happen for
+  the user either: Mission 10 save, Sarah sent to the far side of the map, saved, loaded, and she was there.
+  Probably fixed before release.
+
 ## Unused files (in the archives, named by nothing)
 
 Found by `unref.txt`: every archive entry checked against the strings in all ldf files and the exe. Names the
@@ -292,8 +326,10 @@ The user remembered a hidden timer on the power plant mission. There isn't one, 
 
 - **Mission 10 (power plant):** Eddie starts caged by hunter fences at (7, 29), held by the script (level +0x4C)
   rather than in the unit list. The win is Eddie within range of the power plant sensor (`PROXSENSOR` at 50, 29;
-  0x409810), plus a second objective (message 0x93) when a type-30 hunter object is destroyed. Losing Eddie loses
-  the mission.
+  0x409810; message 148), plus a built Science Lab (type 30 on the player's side, finished; message 147, "You
+  have built a Science Lab!"). Freeing him is message 145 (the first fence group destroyed), and an Electronics
+  Shed (type 29) gives message 146. (Corrected 17 December 2026: first written as "a type-30 hunter object
+  destroyed".) Losing Eddie loses the mission.
 - **Test:** Mission 10 left idle for 25.7 minutes: no game over (one team member was killed by a Compy).
 - **What runs on a clock:** spawners only. The game's tick counter (game +0x6E8 per generator) runs at about 7.5
   ticks a second at the default speed (449 in 60 s), and every delay is compared with value × 7, so level-file
