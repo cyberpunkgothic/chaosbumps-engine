@@ -201,6 +201,8 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     /* Mission 2's start-up reveal (level2 class set-up 0x403DF0): mov eax, [edi+0x24]; mov ebp, 0x16 ->
      * call dock_reveal_hook; jmp 0x403E82 (past the shipped corner-triangle loop).  See dock_reveal. */
     {0x403E45, {0x8B, 0x47, 0x24, 0xBD, 0x16, 0x00, 0x00, 0x00}, {0xE8, 0, 0, 0, 0, 0xEB, 0x36, 0x90}, 8, "mission 2 reveals the dock"},
+    /* team member hit (0x423340): push ebx; push esi; mov esi, ecx; push edi -> jmp team_hit_hook.  See team_help. */
+    {0x423340, {0x53, 0x56, 0x8B, 0xF1, 0x57}, {0xE9, 0, 0, 0, 0}, 5, "idle teammates help a teammate who is hit"},
 };
 
 /* Mission 2 shows the wrong place (user, 17 December 2026; same in the original in PCem and in a 1997 video).
@@ -243,6 +245,86 @@ static __declspec(naked) void dock_reveal_hook(void)
         call dock_reveal
         add esp, 4
         popad
+        ret
+    }
+}
+
+/* Teammates help (user's request, 17 December 2026; the original never does, see doc/chaosisland-oddities.md
+ * "Team members don't help each other").  A hit calls only the victim's vtable +0xE4 (team: 0x423340), and team
+ * members have no enemy scan, so an idle member watched a neighbour die.  Ours: when a team member is hit, every
+ * other living team member standing idle (state +0xA4 = 9) within CI_HELP_RANGE tiles (+0x14, +0x18; a tile is
+ * 32 pixels) takes on the attacker with the victim's own rule (0x423340): run (+0x11C) when the attacker's health
+ * (+0x48) is over 3x the helper's strength (0x4503E0) or the helper's health is under 4, else fight (+0x118).
+ * Members walking to an order or working carry on, so orders still win.  No voice (the victim's call is enough).
+ * Not against the baby T-rex (CI_BTREX_VTABLE). */
+#define CI_HELP_RANGE 3
+#define CI_GAME_PTR 0x47BD20                    /* the game; +0x10 is its object list, linked by +0x0C */
+#define CI_STRENGTH 0x4503E0                    /* fastcall unit */
+/* Mission 7's baby T-rex (level UNIT BTREX, class id 0x18; constructor 0x42B070) is type 6 like an adult T-rex
+ * but has its own vtable.  It nips team members (health 10; test run 17 December 2026): helping against it would
+ * gang up on the mission's objective, so it's left to the victim's own (original) reaction. */
+#define CI_BTREX_VTABLE 0x46BB88
+static const DWORD TEAM_VTABLES[] = {0x46A508, 0x46A638, 0x46A768, 0x46A898, 0x46A9C8, 0x46AAF8, 0x46AC28};
+static int is_team(const BYTE *o)
+{
+    DWORD vt = *(const DWORD *)o;
+    for (size_t i = 0; i < sizeof TEAM_VTABLES / sizeof TEAM_VTABLES[0]; i++)
+        if (vt == TEAM_VTABLES[i]) return 1;
+    return 0;
+}
+static int strength(void *o)
+{
+    int r;
+    __asm {
+        mov ecx, o
+        mov eax, CI_STRENGTH
+        call eax
+        mov r, eax
+    }
+    return r;
+}
+static void vcall1(void *o, DWORD off, void *arg)  /* thiscall o->vtable[off](arg) */
+{
+    __asm {
+        push arg
+        mov ecx, o
+        mov eax, [ecx]
+        add eax, off
+        call dword ptr [eax]
+    }
+}
+static void __cdecl team_help(BYTE *victim, BYTE *attacker)
+{
+    if (!attacker || *(int *)(attacker + 0x48) <= 0 || is_team(attacker)) return;
+    if (*(DWORD *)attacker == CI_BTREX_VTABLE) return;  /* the baby T-rex nips; don't gang up on the objective */
+    BYTE *game = *(BYTE **)CI_GAME_PTR;
+    if (!game) return;
+    int vx = *(int *)(victim + 0x14), vy = *(int *)(victim + 0x18);
+    for (BYTE *o = *(BYTE **)(game + 0x10); o; o = *(BYTE **)(o + 0x0C)) {
+        if (o == victim || !is_team(o) || *(int *)(o + 0x48) <= 0 || *(int *)(o + 0xA4) != 9) continue;
+        if (abs(*(int *)(o + 0x14) - vx) > CI_HELP_RANGE || abs(*(int *)(o + 0x18) - vy) > CI_HELP_RANGE) continue;
+        int run = *(int *)(attacker + 0x48) > strength(o) * 3 || *(int *)(o + 0x48) < 4;
+        lg("team help: type %d at (%d, %d) %s type %d (vtable %08lX, health %d), who hit type %d at (%d, %d)", o[0x88],
+           *(int *)(o + 0x14), *(int *)(o + 0x18), run ? "runs from" : "takes on", attacker[0x88],
+           (unsigned long)*(DWORD *)attacker, *(int *)(attacker + 0x48), victim[0x88], vx, vy);
+        vcall1(o, run ? 0x11C : 0x118, attacker);
+    }
+}
+#define CI_TEAM_HIT 0x423340
+static __declspec(naked) void team_hit_hook(void)
+{
+    __asm {
+        pushad
+        push dword ptr [esp + 36]       ; the attacker (after pushad's 32 bytes and the return address)
+        push ecx                        ; the victim
+        call team_help
+        add esp, 8
+        popad
+        push ebx                        ; the instructions the jump replaced
+        push esi
+        mov esi, ecx
+        push edi
+        push CI_TEAM_HIT + 5
         ret
     }
 }
@@ -381,6 +463,7 @@ static void set_music_hook(void)
     set_jump(CI_SFX_PLAY, sfx_play_hook);
     set_jump(CI_SFX_PLAY3D, sfx_play3d_hook);
     set_jump(0x403E45, dock_reveal_hook);           /* a call (E8): same displacement rule */
+    set_jump(CI_TEAM_HIT, team_hit_hook);
 }
 
 static void set_frame_ms(int ms)

@@ -172,3 +172,9 @@ this; there is no "help a teammate" logic anywhere:
 
 So a member only fights when you order it to, or when it's hit itself. Unchanged in ours unless the user
 decides otherwise.
+
+Ours (user's call, 17 December 2026): idle teammates within 3 tiles (`CI_HELP_RANGE` in cihost.c; a tile is 32
+pixels) of a hit team member go after the attacker with the victim's own fight-or-run rule. Members busy with an
+order carry on. Not against Mission 7's baby T-rex (vtable 0x46BB88, level UNIT BTREX): it nips the team, and helpers
+took it from 10 health to 2 in a test. Test runs: Sarah and Nick took on attackers; against a Dilophosaurus (health
+60) the helper ran, as the victim would.
