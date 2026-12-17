@@ -200,7 +200,22 @@ hidden colour:
   working the light out from the palette rather than the shading tables. That would mean rewriting the
   renderer, not just changing the host. Not planned.
 
+## Music, AVIs, and saved games (17 December 2026)
+
+- **Music** isn't waveOut: the 26 `DATA\*.WAV` tunes are read with mmio (0x464E50) and streamed into a
+  DirectSound buffer (88200 bytes, 22050 Hz 8-bit mono, flags 0xE8), so it already plays through our
+  `ci_dsound.c`. A `--wav` recording has sound every second from the castle on (peaks 8000-20000).
+- **The waveOut code** (0x46613C) is the AVI player's audio. None of the AVIs it names are on the disc, so it
+  never runs. Nothing to do.
+- **Saved games** are `save.00`-`save.09` ("G2SV" header, then the name; 0x439700 scans them) in the game's own
+  folder (SETUP). muhost now sends them to the settings folder, like goose2.ini: CreateFileA, DeleteFileA, and
+  GetFileAttributesA go through `redirect()`. Checked: Save, slot 1, typed "TEST", Enter wrote
+  `<settings>\save.00` (119 bytes from the castle), and the Load page lists "TEST" on the next run. Nothing is
+  written to SETUP.
+- Test aid note: the save name takes posted `--key` letters, but Enter must be `--hold` (key state).
+  Comic buttons: Save 110,332; Load 90,228; slot 1 450,160.
+
 ## Next
 
-Main menu and input, sound effects (`.rsrc` WAVs through DirectSound), music (waveOut), the AVI path, then the
-3D game itself. Reference: the user's prepacked copy in `D:\Desktop\DreamWorks reference` (not opened yet).
+The 3D game itself: a play-test by the user (levels, enemies, costume pieces, saving inside a level, the ending).
+Reference: the user's prepacked copy in `D:\Desktop\DreamWorks reference` (not opened yet).

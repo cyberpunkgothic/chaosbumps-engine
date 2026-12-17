@@ -432,23 +432,46 @@ static void seed_goose_ini(const char *to)
     lg("goose2.ini: made %s from %s (best options)", to, in ? from : "nothing");
 }
 
-static HANDLE WINAPI my_CreateFileA(LPCSTR name, DWORD acc, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp,
-                                    DWORD flags, HANDLE tmpl)
+/* Saved games: "save.00"-"save.09" (0x439700 lists them; "G2SV" header), also in the game's folder, so they
+ * move to the settings folder too.  The game only opens them (fopen) and maybe deletes them. */
+static int is_save_name(const char *base)
+{
+    return !_strnicmp(base, "save.", 5) && isdigit((unsigned char)base[5]) && isdigit((unsigned char)base[6]) && !base[7];
+}
+
+/* p = where NAME really lives (the settings folder for goose2.ini and saves); returns NAME itself otherwise */
+static const char *redirect(const char *name, char *p, size_t n)
 {
     const char *base = name ? name + strlen(name) : NULL;
     while (base && base > name && base[-1] != '\\' && base[-1] != '/' && base[-1] != ':') base--;
-    if (base && !_stricmp(base, "goose2.ini")) {
-        char p[MAX_PATH + 64];
-        ci_settings_file("goose2.ini", p, sizeof p);
-        if (p[0]) {
-            if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES) seed_goose_ini(p);
-            static int said;
-            if (!said++ || g_trace) lg("goose2.ini -> %s", p);
-            name = p;
-            return CreateFileA(name, acc, share, sa, disp, flags, tmpl);
-        }
-    }
-    return CreateFileA(name, acc, share, sa, disp, flags, tmpl);
+    if (!base || (_stricmp(base, "goose2.ini") && !is_save_name(base))) return name;
+    ci_settings_file(base, p, n);
+    if (!p[0]) return name;
+    if (!_stricmp(base, "goose2.ini")) {
+        if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES) seed_goose_ini(p);
+        static int said;
+        if (!said++ || g_trace) lg("goose2.ini -> %s", p);
+    } else if (g_trace) lg("%s -> %s", base, p);
+    return p;
+}
+
+static HANDLE WINAPI my_CreateFileA(LPCSTR name, DWORD acc, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp,
+                                    DWORD flags, HANDLE tmpl)
+{
+    char p[MAX_PATH + 64];
+    return CreateFileA(redirect(name, p, sizeof p), acc, share, sa, disp, flags, tmpl);
+}
+
+static BOOL WINAPI my_DeleteFileA(LPCSTR name)
+{
+    char p[MAX_PATH + 64];
+    return DeleteFileA(redirect(name, p, sizeof p));
+}
+
+static DWORD WINAPI my_GetFileAttributesA(LPCSTR name)
+{
+    char p[MAX_PATH + 64];
+    return GetFileAttributesA(redirect(name, p, sizeof p));
 }
 
 /* --- the registry: only read (RegOpenKeyEx, RegQueryValueEx) -----------------------------------------------
@@ -499,6 +522,8 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "GetProcAddress", (void *)my_GetProcAddress},
     {"kernel32.dll", "GetDriveTypeA", (void *)my_GetDriveTypeA},
     {"kernel32.dll", "CreateFileA", (void *)my_CreateFileA},
+    {"kernel32.dll", "DeleteFileA", (void *)my_DeleteFileA},
+    {"kernel32.dll", "GetFileAttributesA", (void *)my_GetFileAttributesA},
     {"kernel32.dll", "FindResourceA", (void *)my_FindResourceA},
     {"kernel32.dll", "LoadResource", (void *)my_LoadResource},
     {"kernel32.dll", "LockResource", (void *)my_LockResource},
