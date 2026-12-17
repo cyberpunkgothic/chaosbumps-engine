@@ -119,7 +119,12 @@ The user watched the intro in `build\x86\muhost.exe`:
   import slots (`tools/re/ghidra/mu_names.txt`, `label` lines in Annotate.java), so the decompile reads
   `imp_GetAsyncKeyState` and so on.
 - New Game plays the story intro (`1.smk`, the same video as the start-up intro); Escape during it returns to
-  the comic.
+  the comic. Played to the end, it ends at the castle.
+- **Arrow keys** don't go through GetAsyncKeyState: scan codes H, K, M, P (the INI's 72/75/77/80) read flags
+  DAT_005169A1-A4, set from WM_KEYDOWN/WM_KEYUP. Test aid `--press FROM:TO:VK` posts key-down (repeating), then key-up.
+  Checked: Up walks to the castle door, Left turns. A raw `--move` doesn't turn the view (no mouse look
+  seen yet; to check in the play-test).
+- Commit f0e650f. Chaos Island's intro checked after the shared changes.
 
 ## Higher colour? (checked 17 December 2026: none to recover)
 
