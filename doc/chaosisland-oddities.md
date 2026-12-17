@@ -207,3 +207,11 @@ level7-end.ldf:
   attacker to get through their summed health. Worked examples: Eddie alone v a jeep loses; Eddie + Nick + Sarah
   win. Four team members v type 9 lose; add the two Pachys and they win. Nothing in the team beats a T-rex (armour
   3 cancels most of their damage).
+- **Enemies do re-target** (read 17 December 2026). (1) Hit by someone new: hunters (shared hit handler 0x452AF0)
+  switch to the hitter unless already in melee (state 2); wild dinosaurs (T-rex 0x43A180) roll their aggression and
+  either run or switch to the hitter, even out of melee with someone else. Raptors (0x43B0E0) also bring up to two
+  pack-mates within 5 tiles with them (+0x144), the original's own "call for help", on the enemy side. (2) Sight:
+  while they stand still (e.g. fighting), wild dinosaurs and hunters re-check what they see (tick 0x438750 /
+  0x429540 over the list at +0xC0). An item's score (0x434520) grows as it gets closer, and if it beats the current
+  action's priority (+0xA8: chase 60, attack 80) they switch. So a helper who joins a fight it can't win becomes
+  the next target. User's call (17 December 2026): when the group would lose, the helpers run as well.
