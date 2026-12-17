@@ -302,6 +302,60 @@ static void lock_pointer(HWND w)
     if (r.right > r.left && r.bottom > r.top) { ClipCursor(&r); g_clipped = 1; }
 }
 
+/* Relative mouse (Mutant; muhost sets ci_mouse_relative).  goose2.exe draws its own pointer and moves it by
+ * deltas: every frame it puts the real pointer on a centre point (SetCursorPos; with FullScreen = yes that's
+ * 320,240, meant as the middle of a 640 x 480 screen), reads it back (GetCursorPos), and each WM_MOUSEMOVE gives
+ * the delta "lParam - that point" (0x497DAA).  In our window 320,240 is a desktop spot, maybe outside it.
+ * Ours: SetCursorPos puts the real pointer in the middle of our picture and GetCursorPos hands back the game's
+ * own point; WM_MOUSEMOVE becomes that point plus the movement in game pixels (real pixels scaled down to the
+ * picture, the part under a game pixel carried over, so slow movement isn't lost).  The real pointer is left
+ * alone while the window isn't the active one, is being moved, or with mouse lock off (F10): then the movement
+ * is measured from where the pointer was last frame.  Tests (scripted) never touch the real pointer; their
+ * moves carry CI_TEST_MOVE in wParam and real ones are dropped. */
+int ci_mouse_relative;
+#define CI_TEST_MOVE 0x10000
+#define CI_MENU_MIN_X 48                             /* a menu pointer's smallest x (0x48120C) */
+static LONG g_rel_gx = CI_W / 2, g_rel_gy = CI_H / 2;   /* the game's centre point */
+static LONG g_rel_cx = -1, g_rel_cy = -1;            /* where the real pointer was put (client pixels) */
+static LONG g_rel_tx, g_rel_ty, g_rel_dx, g_rel_dy;  /* real pixels moved (with carry) / game pixels reported */
+static LONG g_carry_x, g_carry_y;
+
+BOOL WINAPI ci_SetCursorPos(int x, int y)
+{
+    if (!ci_mouse_relative) return SetCursorPos(x, y);
+    HWND w = g_hwnd;
+    LONG sw = g_sw ? g_sw : CI_W, sh = g_sh ? g_sh : CI_H;
+    g_rel_gx = x; g_rel_gy = y;
+    g_carry_x = g_rel_tx - g_rel_dx * sw / CI_W;     /* the last report used up dx game pixels; keep the rest */
+    g_carry_y = g_rel_ty - g_rel_dy * sh / CI_H;
+    g_rel_tx = g_rel_ty = g_rel_dx = g_rel_dy = 0;
+    if (!w || g_scripted || GetForegroundWindow() != w) { g_carry_x = g_carry_y = 0; g_rel_cx = -1; return TRUE; }
+    if (g_lock < 0) g_lock = ci_setting_get("mouselock", 1) != 0;
+    POINT p;
+    if (g_moving || !g_lock) {
+        GetCursorPos(&p);
+        ScreenToClient(w, &p);
+        g_rel_cx = p.x; g_rel_cy = p.y;
+        return TRUE;
+    }
+    p.x = g_rel_cx = g_ox + g_sw / 2;
+    p.y = g_rel_cy = g_oy + g_sh / 2;
+    ClientToScreen(w, &p);
+    return SetCursorPos(p.x, p.y);
+}
+
+static LPARAM relative_move(LPARAM lp)
+{
+    LONG sw = g_sw ? g_sw : CI_W, sh = g_sh ? g_sh : CI_H;
+    if (g_rel_cx < 0) { g_rel_cx = (short)LOWORD(lp); g_rel_cy = (short)HIWORD(lp); }
+    g_rel_tx = (short)LOWORD(lp) - g_rel_cx + g_carry_x;
+    g_rel_ty = (short)HIWORD(lp) - g_rel_cy + g_carry_y;
+    g_rel_dx = g_rel_tx * CI_W / sw;
+    g_rel_dy = g_rel_ty * CI_H / sh;
+    LONG x = g_rel_gx + g_rel_dx, y = g_rel_gy + g_rel_dy;
+    return MAKELPARAM(x < 0 ? 0 : x, y < 0 ? 0 : y);
+}
+
 /* Full screen (ours, user's request 2026-12-12): F11 or Alt+Enter, kept in settings.ini as fullscreen=0/1.  Not
  * a display mode change (never a real 640 x 480 switch): the window becomes a border-less pop-up covering its
  * monitor and the presenter scales the picture into it, keeping its shape, as in a window.  Going back restores
@@ -350,7 +404,16 @@ static void enable_close(HWND w)
 
 static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK) {
+    if (ci_mouse_relative && m == WM_MOUSEMOVE) {
+        if (wp & CI_TEST_MOVE) wp &= ~(WPARAM)CI_TEST_MOVE;   /* a test's move: already the game's point */
+        else if (g_scripted) return 0;               /* the real mouse during a test */
+        else {
+            if (!g_clipped) lock_pointer(w);
+            lp = relative_move(lp);
+        }
+    } else if (ci_mouse_relative && m > WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK) {
+        lp = MAKELPARAM(g_rel_gx, g_rel_gy);         /* the game reads buttons only */
+    } else if (m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK) {
         if (!g_clipped && m == WM_MOUSEMOVE) lock_pointer(w);
         LONG x = (short)LOWORD(lp), y = (short)HIWORD(lp);
         to_game(&x, &y);
@@ -436,6 +499,40 @@ static DWORD WINAPI input_thread(void *arg)
             lg("test: close");
             continue;
         }
+        if (g_in[i].key == CI_MOVE) {           /* --move: one raw movement (relative mouse), split to fit */
+            int dx = g_in[i].x, dy = g_in[i].y;
+            while (dx || dy) {
+                int sx = dx < -g_rel_gx ? -g_rel_gx : dx > 600 ? 600 : dx;
+                int sy = dy < -g_rel_gy ? -g_rel_gy : dy > 600 ? 600 : dy;
+                PostMessageA(w, WM_MOUSEMOVE, CI_TEST_MOVE, MAKELPARAM(g_rel_gx + sx, g_rel_gy + sy));
+                dx -= sx; dy -= sy;
+                Sleep(100);
+            }
+            lg("test: move %d,%d", g_in[i].x, g_in[i].y);
+            continue;
+        }
+        if (ci_mouse_relative && (g_in[i].key == 0 || g_in[i].key == CI_DCLICK)) {
+            /* relative mouse (Mutant): a menu's pointer is 16.16 in its panel (+0x56, +0x5A), moved by the delta
+               times 32000 (0x48120C: about 0.49 pixel a unit) and clamped to x 48.., y 0..  A test pushes it
+               into that corner (5 frames of the largest move up-left), then moves it by (X - 48, Y) / 0.49 */
+            for (int k = 0; k < 5; k++) {
+                PostMessageA(w, WM_MOUSEMOVE, CI_TEST_MOVE, MAKELPARAM(0, 0));
+                Sleep(100);
+            }
+            int ux = g_in[i].x - CI_MENU_MIN_X < 0 ? 0 : g_in[i].x - CI_MENU_MIN_X;
+            PostMessageA(w, WM_MOUSEMOVE, CI_TEST_MOVE, MAKELPARAM(g_rel_gx + (ux * 65536 + 31999) / 32000,
+                                                                   g_rel_gy + (g_in[i].y * 65536 + 31999) / 32000));
+            Sleep(250);
+            int n = g_in[i].key == CI_DCLICK ? 2 : 1;
+            for (int k = 0; k < n; k++) {
+                PostMessageA(w, k ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, MK_LBUTTON, 0);
+                Sleep(100);
+                PostMessageA(w, WM_LBUTTONUP, 0, 0);
+                Sleep(100);
+            }
+            lg("test: %s %d,%d", n == 2 ? "double click" : "click", g_in[i].x, g_in[i].y);
+            continue;
+        }
         if (g_in[i].key == CI_DCLICK) {         /* what Windows sends for a double click (the class has CS_DBLCLKS) */
             g_fx = g_in[i].x; g_fy = g_in[i].y; g_fake = 1;
             LPARAM lp = client_of(g_in[i].x, g_in[i].y);
@@ -457,6 +554,20 @@ static DWORD WINAPI input_thread(void *arg)
             PostMessageA(w, WM_ACTIVATE, on ? WA_ACTIVE : WA_INACTIVE, 0);
             PostMessageA(w, WM_ACTIVATEAPP, (WPARAM)on, 0);
             lg("test: %s", on ? "focus back" : "focus lost");
+            continue;
+        }
+        if (g_in[i].key & CI_PRESS) {           /* --press: key down now, up after x ms (repeats as Windows does) */
+            int vk = g_in[i].key & 0xFFFF;
+            UINT sc = MapVirtualKeyA((UINT)vk, 0);
+            LPARAM ext = (vk >= VK_PRIOR && vk <= VK_DOWN) || vk == VK_INSERT || vk == VK_DELETE ? 1 << 24 : 0;
+            DWORD end = ci_ms() + (DWORD)g_in[i].x;
+            PostMessageA(w, WM_KEYDOWN, (WPARAM)vk, 1 | (sc << 16) | ext);
+            while (ci_ms() < end) {
+                Sleep(33);
+                if (ci_ms() < end) PostMessageA(w, WM_KEYDOWN, (WPARAM)vk, 1 | (sc << 16) | ext | 0x40000000);
+            }
+            PostMessageA(w, WM_KEYUP, (WPARAM)vk, 1 | (sc << 16) | ext | 0xC0000000u);
+            lg("test: pressed key %d for %d ms", vk, g_in[i].x);
             continue;
         }
         if (g_in[i].key) {
@@ -527,13 +638,18 @@ SHORT WINAPI ci_GetKeyState(int vk)
     return held(vk) ? (SHORT)-32768 : GetKeyState(vk);
 }
 
+/* GetAsyncKeyState reads the keyboard whatever window is active: Mutant reads all its keys this way, so typing in
+ * another window would play the game.  Ours: no keys while the game's window isn't the active one. */
 SHORT WINAPI ci_GetAsyncKeyState(int vk)
 {
-    return held(vk) ? (SHORT)-32768 : GetAsyncKeyState(vk);
+    if (held(vk)) return (SHORT)-32768;
+    if (g_hwnd && !g_scripted && GetForegroundWindow() != g_hwnd) return 0;
+    return GetAsyncKeyState(vk);
 }
 
 BOOL WINAPI ci_GetCursorPos(POINT *p)
 {
+    if (ci_mouse_relative) { p->x = g_rel_gx; p->y = g_rel_gy; return TRUE; }
     if (g_fake) { p->x = g_fx; p->y = g_fy; return TRUE; }
     if (!GetCursorPos(p)) return FALSE;
     if (g_hwnd) {

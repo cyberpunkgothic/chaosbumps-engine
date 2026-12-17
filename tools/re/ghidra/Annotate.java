@@ -1,6 +1,7 @@
 // Ghidra headless post-script: apply names / calling conventions to gb.exe and save them in the project.
 // Args: NAMESFILE [AUTO_START AUTO_END]
-//   NAMESFILE lines: ADDR NAME [thiscall|stdcall|cdecl]   ('#' comments; NAME '-' = keep name)
+//   NAMESFILE lines: ADDR NAME [thiscall|stdcall|cdecl|label]   ('#' comments; NAME '-' = keep name;
+//   'label' names data, e.g. an import slot Ghidra left unnamed)
 //   AUTO_START..AUTO_END: functions there whose decompile reads ECX unset become __thiscall.
 // ChaosBumps Engine RE helper; GPL-2.0-or-later.
 //@category ChaosBumps
@@ -28,6 +29,11 @@ public class Annotate extends GhidraScript {
             String[] p = line.trim().split("\\s+");
             if (p.length < 2) continue;
             Address e = toAddr(Long.decode(p[0]));
+            if (p.length > 2 && p[2].equals("label")) {      // data label, e.g. an import slot
+                createLabel(e, p[1], true, SourceType.USER_DEFINED);
+                named++;
+                continue;
+            }
             Function f = getFunctionAt(e);
             if (f == null) {
                 disassemble(e);

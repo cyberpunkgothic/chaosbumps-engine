@@ -42,6 +42,8 @@ renderer and the beast's wandering is simplified; the mummy maze isn't done yet 
   - `winrun.py` - boots a reference Windows 95 pack in DOSBox-X and captures screenshots for comparison.
   - `vfwdec.c` - 32-bit Video for Windows test oracle (decodes frames with an installed codec DLL).
   - `re/dump.py`, `re/xref.py`, `re/vtable.py` - disassembly, cross-reference and vtable helpers for `gb.exe`.
+  - `re/ghidra.sh` (`GAME=gb|ci|mu`) - Ghidra headless import, names (`re/ghidra/*_names.txt`), and decompiles.
+  - `re/memsearch.py` - finds a game variable in host `--dump` files by its values (or changes) at each dump.
 
 ## Not in git
 

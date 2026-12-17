@@ -32,6 +32,8 @@ void ci_input_at(DWORD ms, int key, int x, int y);   /* key 0 = a left click at 
 #define CI_REFOCUS (-2)
 #define CI_CLOSE (-3)                                       /* --close: the window's X (WM_CLOSE) */
 #define CI_DCLICK (-4)                                      /* --dclick: a double click at X, Y */
+#define CI_MOVE (-5)                                        /* --move: relative mouse, a raw DX, DY */
+#define CI_PRESS 0x10000                                    /* --press: key | CI_PRESS, x = ms held (messages) */
 extern volatile LONG g_test_unfocused;          /* --unfocus: the focus the sound mixer sees */
 
 /* ci_ddraw.c: our DirectDraw, drawn scaled into the game's window */
@@ -42,6 +44,8 @@ void ci_record_stop(void);
 /* the game's window: its class's window procedure is wrapped so that mouse positions arrive in game pixels */
 ATOM WINAPI ci_RegisterClassA(const WNDCLASSA *wc);
 BOOL WINAPI ci_GetCursorPos(POINT *p);
+BOOL WINAPI ci_SetCursorPos(int x, int y);
+extern int ci_mouse_relative;                    /* Mutant: the game moves its own pointer by deltas */
 BOOL WINAPI ci_GetWindowRect(HWND w, RECT *r);  /* the game's window: 0, 0, 640, 480, as in full screen */
 void ci_hold_key(DWORD from, DWORD to, int vk);  /* --hold FROM:TO:VK (tests) */
 SHORT WINAPI ci_GetKeyState(int vk);

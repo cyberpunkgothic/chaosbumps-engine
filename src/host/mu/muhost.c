@@ -392,6 +392,7 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
+    {"user32.dll", "SetCursorPos", (void *)ci_SetCursorPos},
     {"user32.dll", "GetKeyState", (void *)ci_GetKeyState},
     {"user32.dll", "GetAsyncKeyState", (void *)ci_GetAsyncKeyState},
     {"advapi32.dll", "RegOpenKeyExA", (void *)my_RegOpenKeyExA},
@@ -620,6 +621,16 @@ int main(int argc, char **argv)
             if (sscanf(argv[++i], "%u:%u,%u", &ms, &x, &y) != 3) { fprintf(stderr, "--dclick MS:X,Y\n"); return 2; }
             ci_input_at(ms, CI_DCLICK, (int)x, (int)y);
         }
+        else if (!strcmp(argv[i], "--press") && i + 1 < argc) {   /* key messages (arrows); --hold = key state */
+            unsigned a, b, vk;
+            if (sscanf(argv[++i], "%u:%u:%u", &a, &b, &vk) != 3 || b < a) { fprintf(stderr, "--press FROM_MS:TO_MS:VK\n"); return 2; }
+            ci_input_at(a, (int)vk | CI_PRESS, (int)(b - a), 0);
+        }
+        else if (!strcmp(argv[i], "--move") && i + 1 < argc) {
+            unsigned ms; int x, y;
+            if (sscanf(argv[++i], "%u:%d,%d", &ms, &x, &y) != 3) { fprintf(stderr, "--move MS:DX,DY\n"); return 2; }
+            ci_input_at(ms, CI_MOVE, x, y);
+        }
         else if (!strcmp(argv[i], "--key") && i + 1 < argc) {
             unsigned ms, vk;
             if (sscanf(argv[++i], "%u:%u", &ms, &vk) != 2) { fprintf(stderr, "--key MS:VK\n"); return 2; }
@@ -658,6 +669,7 @@ int main(int argc, char **argv)
 
     if (map_game()) return 1;
     ci_smack_old_layout = 1;                        /* goose2.exe reads LastRect at Smack +0x378 (1996 smackw32) */
+    ci_mouse_relative = 1;                          /* its own pointer, moved by deltas (ci_ddraw.c) */
     if (record || run_for) g_scripted = 1;
     if (record) ci_record(record);
     if (run_for) CloseHandle(CreateThread(NULL, 0, quit_thread, (void *)(UINT_PTR)run_for, 0, NULL));

@@ -87,6 +87,40 @@ The user watched the intro in `build\x86\muhost.exe`:
   next run starts full screen.
 - `GAME=mu tools/re/ghidra.sh` now works (import done; full decompile in `.tmp/muaggro/all.c`).
 
+## Menu and mouse (17 December 2026)
+
+- **The title is the game's own 3D scene:** after the intro you stand at the castle holding the comic. Escape
+  opens the comic (the menu): New Game, Load, Super Power, Save, Resume, Settings..., About, and Quit. Escape closes it.
+  The Settings page shows Detail HIGH and Screen Size LARGE (from our goose2.ini). Music and Sound Volume are
+  Medium (66/50/66 in the INI); left as they are.
+- **Keys:** every key is read with GetAsyncKeyState (the INI's key numbers are scan codes, mapped with
+  MapVirtualKey). Posted test keys (`--key`) don't reach it; tests use `--hold FROM:TO:VK`. GetAsyncKeyState
+  reads the keyboard whichever window is active, so ours now answers "not pressed" while the game's window
+  isn't the active one (shared `ci_ddraw.c`; Chaos Island too).
+- **Relative mouse:** the game draws its own pointer and works on movement only. Every frame its controls
+  update (0x4915D4) calls SetCursorPos at a centre point: 320,240 with FullScreen = yes (meant as the middle of
+  a 640 x 480 screen), otherwise the desktop's middle. It then reads the point back with GetCursorPos. Each
+  WM_MOUSEMOVE gives the delta "lParam - that point" (0x497DAA). The controls object (DAT_0051649C) keeps the
+  delta at +8/+0xA and an unclamped running total at +4/+6.
+  - A menu's pointer is 16.16 in its panel (+0x56/+0x5A), moved by the delta times 32000 (about 0.49 pixel per
+    unit) and clamped to x 48 to width-48, y 0 to height-48 (0x48120C). The button set hit-tests with it
+    (0x47F8B8, 0x47F348).
+  - Ours (`ci_mouse_relative`, set by muhost):
+    - SetCursorPos puts the real pointer in the middle of our picture, and GetCursorPos hands the game its own point.
+    - WM_MOUSEMOVE becomes that point plus the movement in game pixels. Real pixels are scaled down to the
+      picture, and the part under a game pixel carries over. Like the original at 640 x 480, the pointer moves
+      about half as far as the mouse would move the Windows pointer.
+    - The real pointer is left alone while the window isn't active or is being moved. With mouse lock off
+      (F10), movement is measured from where the pointer was the frame before.
+    - Before, 320,240 landed somewhere on the desktop and the menu couldn't be used.
+  - Tests: real mouse moves are dropped. `--click X,Y` pushes the menu pointer into its corner, then moves it
+    by (X - 48, Y) / 0.49. The new `--move MS:DX,DY` sends a raw movement.
+- Found with the new `tools/re/memsearch.py` (`--dump` files after known `--move`s). Ghidra now names the
+  import slots (`tools/re/ghidra/mu_names.txt`, `label` lines in Annotate.java), so the decompile reads
+  `imp_GetAsyncKeyState` and so on.
+- New Game plays the story intro (`1.smk`, the same video as the start-up intro); Escape during it returns to
+  the comic.
+
 ## Higher colour? (checked 17 December 2026: none to recover)
 
 Unlike HorrorLand (Indeo 3.2 videos are 24-bit, and the original showed them in 256 colours), Mutant has no
