@@ -539,3 +539,14 @@ scrolls with the pointer within 10 pixels of an edge.
 **Test runs can go side by side now.** With `--settings` the game's "already running" lock is private, and scripted runs
 are no longer paused when their window isn't in front (`--unfocus` still works). Each run needs its own copy of the host,
 because the log is written beside it. The same goes for `muhost`.
+
+## Low end graphics mode (18 December 2026)
+
+`lowend=1` in `settings.ini` (default 0) turns on the game's own 8 MB version; the host sets registry `Tile Version` from it
+at every start, so a value saved in `registry.reg` can't keep it on. `setchaos.exe` has two separate boxes: "Always use
+8 MB version" (`Tile Version`, this one) and "Always use low resolution videos" (`LoVideo`, not offered).
+
+- **What changes:** the maps are drawn with a second, simpler set of graphics (ground, cliffs, waterfall, bridges, and so
+  on). Units, menus, and videos looked the same.
+- **Checked:** Mission 1 beside the normal mode; Missions 2 (with our dock reveal), 6, 10, and 12 started and scrolled. A
+  Mission 10 save made with full graphics loads in either mode, in the same place. None was played through.

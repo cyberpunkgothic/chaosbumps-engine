@@ -21,10 +21,15 @@ quality options: they were for slow PCs, and it always runs at full detail. The 
 | Full-colour videos (F9) | `fullcolour=1` | - | - |
 | Smooth actor videos | `smoothactors=1` | - | - |
 | Deinterlace videos (F9) | - | `interlaced=0` | - |
+| Low end graphics mode (starts unticked) | - | `lowend=0` | - |
 | W, A, S, and D | `wasd=1` (mazes, tank game) | `keyscroll=1` (scrolls the map, arrows too) | `wasd=1` |
 
 "Deinterlace" is the user's wording, because people know it: really the black lines between the video's lines are filled by
 doubling each line.
+
+"Low end graphics mode" is the one option that starts unticked. It is Chaos Island's own 8 MB version (`setchaos.exe`:
+"Always use 8 MB version"), in for nostalgia: a separate mode with different map graphics, not a lower quality of the same
+ones, which is why Chaos Island has it and Mutant has nothing like it (the user, 18 December 2026).
 
 The programs' own defaults are the same except full screen, which is off until chosen; the frontend must write
 `fullscreen=1` when it imports a game.

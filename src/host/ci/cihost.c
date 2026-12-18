@@ -1601,6 +1601,11 @@ int main(int argc, char **argv)
     /* the product ID Setup saves; the credits screen shows it, or "Unlicenced Copy" when there's none
        (0x4447EC; not a licence check) */
     reg_set_sz("PID", "ChaosBumps Engine");
+    /* settings.ini lowend=1: the game's own 8 MB mode (setchaos.exe's "Always use 8 MB version"), a second, simpler
+     * set of map graphics.  Set both ways, so registry.reg can't keep it on (user's request, 18 December 2026). */
+    DWORD lowend = ci_setting_get("lowend", 0) != 0;
+    reg_set("Tile Version", REG_DWORD, &lowend, 4);
+    lg("settings: %s", lowend ? "low end graphics mode (8 MB version)" : "full graphics");
     for (int k = 0; k < npreset; k++) {             /* --reg: e.g. GameSpeed=4 (tests) */
         reg_set(preset[k].name, REG_DWORD, &preset[k].v, 4);
         lg("--reg %s = %lu", preset[k].name, (unsigned long)preset[k].v);
