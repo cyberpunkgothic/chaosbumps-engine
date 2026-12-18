@@ -12,7 +12,7 @@ A hidden vector-graphics tank game (Battlezone-like) on the screen of the "Monst
 machine (scene `vv321`, a close-up; not an arcade machine as the first survey said), drawn with GDI lines
 into a 340 x 120 box. Keypad digits are clickable at once (screen y = picture y + 66); 1313 needs nothing
 else first (checked in hlvm). Original-game save: slot 2 "TANK GAME" in MazeReference.bat's disk
-(`.tmp/tanksave/make.py`; disk backup before it `.tmp/mazeref/maze_before_tank.img`).
+until 13 December 2026, when "CHALKBOARD" replaced it.
 
 ## How it starts (vv321's script)
 

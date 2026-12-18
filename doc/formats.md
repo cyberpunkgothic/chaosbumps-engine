@@ -435,8 +435,7 @@ video player (its +0x18 = the current video's script).
 - **Frame rate (our choice, 10 December 2026): a fixed 30 fps loop.** The original loop had no cap, so panning
   and everything run per frame (ONFRAME handlers, e.g. wack's moles: each idle mole has a 1-in-101 chance a
   frame) went faster on faster PCs. At 30 fps wv100's opening pan (128 steps) takes 4.3 s and a mole comes up
-  about every 3.4 s (60 fps: 2.1 s and 1.7 s, which the developer found too fast). `hlvm --fps N` compares;
-  `build/preview/fps_compare_wv100_pan.mp4` and `fps_compare_wack_moles.mp4` show 60 vs 30 side by side.
+  about every 3.4 s (60 fps: 2.1 s and 1.7 s, which the developer found too fast). `hlvm --fps N` compares them.
   The 66 ms animation clock and the video clocks don't depend on it.
 
 **Animations.** Type 2 tick (0x41AFF0, every 66 ms): `count += 1`; when `count >= ticks`: without a sequence
@@ -593,8 +592,8 @@ current block script (0x4108A0), during the one pass it lives. In the scene's sc
   from the original. (A first reading missed this and predicted the glows would swallow clicks.)
 - Coordinates: object and hot-spot positions, and the click point, are **screen** coordinates (640 x 480;
   the 0x4051D0 band is `(480 - picture height) / 2` above and below the picture). A full-screen 320 x 172
-  video is shown doubled, centred at y 68. `build/preview/dc850r1_frame362_hotspots.png`: the paused frame
-  alone (left) and with the glows and hot-spot outlines (right); the glows sit on the pockets. (A first
+  video is shown doubled, centred at y 68. Checked on a
+  paused frame (dc850r1, 362): the glows sit on the pockets. (A first
   version drew sprites and hot spots in picture coordinates, 66 px too low.)
 - `hlvm.py run ... dc850r1.gsf --click X,Y@MS` runs the choice; clicks at (405, 162) and at (401, 215), on
   the glow, both reach `#68A5100F`.
@@ -612,7 +611,7 @@ current block script (0x4108A0), during the one pass it lives. In the scene's sc
   probability 4/10 (`random 1-10 > 6`) the chosen lane is taken anyway, else the wolf catches you: seek 516
   / 609, frames 550-607 with two red flashes (`list_404cc0 1`), the hit sounds, and 2 tokens off `$C000000F`
   each (not below 0/1), then frame 607 restarts in the chosen lane (0 -> 0, 2 -> 180, else 345). Without
-  input it loops for ever. `.tmp/hot/wolfplay.py`-style runs: answering each cue 0.7 s after it escapes at
+  input it loops for ever. In scripted runs, answering each cue 0.7 s after it escapes at
   16.3 s (three dodges) and the scene ends at 33.2 s.
 
 **Sounds at run time.** Both kinds sit on a DirectSound buffer at +0x2C, created with pan and volume control
@@ -873,8 +872,7 @@ and the video's palette (the same as scene wv810's), never doubled (the doubling
 path). `tools/gvd.py rrag_frame()`; all 138 frames decode exactly. Content: a stop-motion big-eyed creature
 peeking in at the bottom left of the gas-valve room (overlay `#574F524D` at (13, 240)); the scene seeks it to
 frames 0, 46 and 92, i.e. separate animations of ~46 frames; its events at frames 82 and 89 are handled by the
-scene. 71 ms a frame. Previews: `build/preview/wv810s7_creature.mp4` (all 138 frames over the scene, 2x crop),
-`build/preview/wv810s7_frames_sheet.png`; `hlvm.py --shot` draws it.
+scene. 71 ms a frame. `hlvm.py --shot` draws it.
 
 Verified: all 260 files' chunks link exactly (or unpack exactly when packed). Rewrapped as AVI, the Indeo files
 decode in ffmpeg with no errors, and so do the RLE8 files now that they are unpacked (checked hp360s1a,
@@ -906,10 +904,7 @@ ffmpeg rejects it ("Mode 0: invalid VQ data") and draws 778-785 on top of 776. I
 of 24 Aug 1996, from the Win95 reference image, run through `tools/vfwdec.c`) accepts it but draws a dark smear
 in 777, a shifted block in 778, and vertical streaks to 785; the key frame at 786 clears it. 780-785 show the
 same streaks in both decoders, so the damage is in the data, and the original game showed a ~0.6 s blemish
-too. On undamaged frames the two decoders agree to 1.3/255. Preview:
-`build/preview/dc850r1_frames775-785_intel_vs_ffmpeg.png` (Intel above, ffmpeg below; frames 775, 776, 777,
-778, 780, 785) and `build/preview/dc850r1_frame777_damage.mp4` (frames 726-831 side by side, normal then
-quarter speed).
+too. On undamaged frames the two decoders agree to 1.3/255.
 
 **Our decoder** (10 December 2026, the developer's choice): FFmpeg's `indeo3.c` taken as source into
 `src/core/ffmpeg/` (FFmpeg n9.1, LGPL 2.1+; changes listed in its README), behind `cb_iv3_*`. `cbtool iv3`

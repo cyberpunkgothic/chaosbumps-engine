@@ -3,7 +3,6 @@
 Once-over of the shipped files and `goose2.exe`, 18 December 2026 (read only; nothing fixed yet). Hidden things
 (the `abracadabra` debug mode, the unreachable debug page, the empty cheat lists, `30.SMK`) are in
 [mutant.md](mutant.md) under "Hidden things". The 1997 bug reports are in [known-bugs.md](known-bugs.md).
-Scratch output: `.tmp/mucheck/` (`strings.txt`, `ui.txt`, `sndtable.txt`).
 
 ## Bugs and oversights in the code
 
@@ -100,8 +99,7 @@ files are untouched, and each fix checks for the 1997 exe's text first (else a "
 - **Text:**
   - Credits: the four "c/o Sandy Schvarr," lines now read "c/o Sandie Schnarr," (repointed: one character
     longer) and "Schvarr Agency" reads "Schnarr Agency" (in place). With the earlier fixes ("Steve Shatzberg"
-    for Tina and Tom, "David J. Wright"), all seen on the credits page (About > Credits; contact sheets in
-    `.tmp/mucheck/credits_sheet*.png`). The longer line fits the panel.
+    for Tina and Tom, "David J. Wright"), all seen on the credits page (About > Credits). The longer line fits the panel.
   - Fan club: "The Official Goosebumps Newsletter" (apostrophe dropped, in place). Checked in memory; the page
     needs clicks to reach that line.
   - Hint: "Get a grip, McGooster!" (repointed; checked in memory; the hint comes up in play).

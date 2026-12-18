@@ -1,11 +1,10 @@
 # Chaos Island: bugs, oversights, leftovers and easter eggs
 
-A once-over of the shipped files (12 December 2026), from the fan-prepacked copy in `.tmp/work/ci`
+A once-over of the shipped files (12 December 2026), from a fan-prepacked copy
 (`data\disk1.cfs`, `data\disk2.cfs`, `setup\CIsland.exe`, `Readme.txt`, `AUTORUN.INF`), done the same way as
-[horrorland-oddities.md](horrorland-oddities.md). The working files are kept locally in `.tmp/ciaudit/`: archive
-listings `disk1.lst` / `disk2.lst`, `exe_strings.txt`, every ldf/ast/udf/txt/pal file in `all/`, `unref.txt`
-(archive entries no ldf or exe string names), `ldfrefs.txt` (every ldf name and the code that loads it), and
-Ghidra decompiles `ci_*.c`. The hidden screens were checked live in our host with the test aids `--hold` and
+[horrorland-oddities.md](horrorland-oddities.md). The
+sweep listed both archives, the exe's strings, the archive entries that no ldf or exe string names, and the code that
+loads each ldf. The hidden screens were checked live in our host with the test aids `--hold` and
 `--dclick` (added for this; see [chaosisland.md](chaosisland.md), "Test aids").
 
 ## Easter eggs and hidden things
@@ -69,7 +68,7 @@ Ghidra decompiles `ci_*.c`. The hidden screens were checked live in our host wit
     `steve2-set.ldf` is unused.
   - "Shelly's Chaos Level" (`shelly`): Mission 10's map with the E3 Chaos AI.
   - "E3 Level 3" and "E3 Chaos Level" (`e3level3`, `e3chaos`, 17 June 1997): the E3 1997 show demo levels.
-  - **All six load and start in our host without an error** (`.tmp/ciaudit/testlv.sh`, `testlv2.sh`: Direct
+  - **All six load and start in our host without an error** (Direct
     Load, briefing, OK). Dino Chaos, Shelly's and E3 Chaos go to team recruiting as usual. Both Steve levels skip
     recruiting and go straight into the game with 1000 supplies and 40 eggs (the game-tips box shows first).
     E3 Level 3 plays Mission 3's cut-scene and briefing first. Nobody played them through.
@@ -110,7 +109,7 @@ Ghidra decompiles `ci_*.c`. The hidden screens were checked live in our host wit
 ### Second pass (17 December 2026)
 
 Done after the developer finished Mission 10 and asked for another sweep. The string table was read with its IDs
-(`.tmp/cicheck/strings.txt`, 220 strings), the level chains and settings compared across Easy (`levelNa`),
+(220 strings), the level chains and settings compared across Easy (`levelNa`),
 Medium (`levelNb`) and Hard (`levelN`) (Easy / Medium / Hard start `level1a` / `level1b` / `level1`, and the
 Direct Load list labels them the same way).
 
@@ -398,14 +397,12 @@ The developer remembered a hidden timer on the power plant mission. There isn't 
   0x44EF64: the world update (0x42D290) runs a unit's +0x24 (0x438740 -> 0x44EA30, the action update), which calls
   the unit's own +0xE0 (0x452B50, a swing at its target +0xB4) at 0x44EF5E. At the crash, EDX held 0x4664A8, a
   marker-class vtable, not a unit one. So that unit's memory had been freed and reused while it was still being
-  updated, or its target had been. No dump was taken; cihost now writes `crash.dmp` on the first crash. Log kept
-  in `.tmp/cicrash/m10-crash-2026-12-17.log`. Not yet known whether the original does it too or the ally help
+  updated, or its target had been. No dump was taken; cihost now writes `crash.dmp` on the first crash. Not yet known whether the original does it too or the ally help
   makes it likelier.
 - **Second try, completed (17 December 2026):** the developer cleared Mission 10 completely (every egg, crate, and
   airdrop, every hunter, dinosaur, and hunter building, the whole map), then sent everyone to the plant one by one
   and won. The mission ran 65 minutes 48 seconds (from the tips box at 17 s to the plant video at 3,965 s; one
-  save at 611 s). The lose watch saw no loss and nothing crashed. Log kept in
-  `.tmp/cicrash/m10-complete-2026-12-17.log`. So there's no timer of an hour or less, and the developer's earlier game
+  save at 611 s). The lose watch saw no loss and nothing crashed. So there's no timer of an hour or less, and the developer's earlier game
   overs (in the original, years ago) are still unexplained.
 - **Music stopped** while the developer was away near the end. Mission 10 makes only one track available (level file
   "Audio Track 5"), the player opens it with looping on, and the game also restarts it whenever the buffer stops

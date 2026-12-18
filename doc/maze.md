@@ -1,7 +1,6 @@
 # The 3D mazes (HorrorLand) - working notes
 
-Started 11 December 2026. What the maze game is, as far as decoded; addresses are gb.exe's. Disassembly
-scratch: `.tmp/maze/re/` (kept locally; `dumpall.py EXE START END` disassembles past data bytes).
+Started 11 December 2026. What the maze game is, as far as decoded; addresses are gb.exe's.
 
 ## Files (disk1.cfs / disk2.cfs)
 
@@ -204,8 +203,8 @@ scratch: `.tmp/maze/re/` (kept locally; `dumpall.py EXE START END` disassembles 
   (closer than their radii together) stays put, turns +0x70 = (angle + 128) & 511 units and wanders on
   in state 1. After every move: within radius + 50 of trail point +0x58, the next point, or at the head,
   wandering afresh (0x40D5C0: state 1). Two beasts that end up overlapping (an arc places a beast without
-  that test) stay parked, turning, since every move bumps the other. Seen in maze 4 (map:
-  `build/preview/maze4_beasts_map.png`, 3000 frames, 11 December 2026): BADGUY_01 and 03 parked from
+  that test) stay parked, turning, since every move bumps the other. Seen in maze 4 (3000 frames,
+  11 December 2026): BADGUY_01 and 03 parked from
   frame 310; state 4's arcs (always the same way round, no wall test) took BADGUY_02 through the corner
   of walls 9 and 10 four times and BADGUY_00 through wall 53 once; and a gap in the level data (no wall
   at x 5120, y 2048-2304) let BADGUY_00 out of the maze and round its outside. Checked against gb.exe
@@ -235,7 +234,7 @@ hp160, vk170, vv260, and bb311 (and changes wv800 and wack.gsf). wv300 sets it o
 Plaza (with 0xC0000012 = 0x56333087), and hp100 sets it again on the first walk back; no script ever
 clears it, so in the original those five drops shut for good early on. For reference shots,
 `MazeReference.bat`'s disk has the save "PLAZA MAZES" (slot 5): hp100 at scroll 3728, by hp102, with the
-flag clear (built from "MAZE TEST" by `.tmp/plazasave/make.py`, 11 December 2026). Checked with it by
+flag clear (built from "MAZE TEST", 11 December 2026). Checked with it by
 the developer: a Plaza maze gate that sits slightly out of line with its walls is the same in the original
 (level data, not our renderer): leave it.
 
@@ -269,9 +268,9 @@ the developer: a Plaza maze gate that sits slightly out of line with its walls i
     send it straight back (in maze 4 that locked BADGUY_01 and 03 in a dead end).
   - *Stuck*: a wanderer that has not moved for 60 frames outside state 0 (in maze 6 BADGUY_02 swapped
     between two walls meeting at a sharp angle, turning on the spot) turns round and walks on.
-  Check (scratch, `.tmp/maze4map/check.py`): mazes 1-9, 3000 frames, no wall crossings and no beast
+  Check: mazes 1-9, 3000 frames, no wall crossings and no beast
   out of the maze or parked, except maze 7's BADGUY_01 and 02, which start shut in behind DOOR_7 and
-  DOOR_5 (the maze's design). Map: `build/preview/maze4_beasts_map_fixed.png`. **The red palette**
+  DOOR_5 (the maze's design). **The red palette**
   (ours: green and blue quartered). **The caught shake** runs one step per 67 ms frame, not 34 ms.
   **Wall texture sides**: side B (the cross >= 0 side) is mirrored so signs read from both sides.
   **Door opening** is instant, as gb.exe's (0x406F60), not animated.
@@ -330,8 +329,7 @@ the developer: a Plaza maze gate that sits slightly out of line with its walls i
   object, 0x402D90, on the actor list). Their texture `EXIT` isn't in mummy.tex, so they are unseen.
   Walking within radius (128) + 100 (0x426A00) touches one (0x4211B0): exit atoi("19_nn") = 19, VK700
   2536. One sits at each of the maze's 25 dead ends, and one (`_25`) just behind the mummy's start, at
-  the corridor's end: map `build/preview/maze10_exits_map.png` (`mmaz.py map` now draws dynamics as
-  green rings).
+  the corridor's end (`mmaz.py map` draws dynamics as green rings).
 - Won = left by an exit (0x422730). Drop 19's mazes-won mask is 0 (0x422900's table has 19 entries on
   the stack; the slot after them, [ebp-0x18], is cleared first), so the mummy maze is never recorded as
   won and always has its 95 tokens. The tokens taken (less any the mummy took) are added on leaving.
@@ -351,7 +349,7 @@ the developer: a Plaza maze gate that sits slightly out of line with its walls i
   (0x4014F0, see formats.md) puts him at 1432. Our VMs had no such wrap until 11 December 2026, and he backed
   round the circle for ever (the developer's play-test). Fixed in both (`wrap_x` in cb_vm.c and hlvm.py); the Python
   run of the fight then plays the pillar and counts the hits 1, 2.
-- Reference saves for the original (`MazeReference.bat`, built by `.tmp/mummysave/make.py` from MAZE TEST):
+- Reference saves for the original (`MazeReference.bat`, built from MAZE TEST):
   slot 3 "MUMMY MAZE" (vk600 at 1179, the maze open: the hot spot is the lower half of the dark doorway left
   of the sarcophagus) and slot 4 "MUMMY FIGHT" (vk700 at 2536), 30 tokens each. They replaced slot 3's old
   "RIDDLE TEST".

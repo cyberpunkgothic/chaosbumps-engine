@@ -5,8 +5,7 @@
 - Like Shimai Engine: games are imported into the engine, from an ISO, ripped files, or the original discs.
 - Grounded in its era: a game compilation for Windows 95/98, themed like Chicago, maybe with Frosting (Plus!).
 - Artwork and logos come from the games' own files, and show only for games that are imported.
-- **Chosen, 18 December 2026: the Windows 95 window with a Plus! style theme per game** (mock-up
-  `.tmp/fe/mock/a.html`, kept locally). The CD-ROM menu mock-up was not chosen.
+- **Chosen, 18 December 2026: the Windows 95 window with a Plus! style theme per game**. The CD-ROM menu mock-up was not chosen.
 
 ## Options (the developer, 18 December 2026)
 
@@ -89,10 +88,10 @@ HorrorLand's and Mutant's (the developer: only what is directly related to the g
 
 ## The package (`tools/package.py`, 18 December 2026)
 
-The developer: the name is final, the version is 1.0, and there is a manual. `python tools\package.py` (after the three build
-scripts) makes `build\ChaosBumps Engine 1.0\` and, in the project's root, `ChaosBumpsEngine-1.0.zip` and
-`ChaosBumpsEngine-1.0-source.zip` (the committed source). Published on 18 December 2026: https://github.com/cyberpunkgothic/chaosbumps-engine, release v1.0.
-Release v1.0.1, the same day, added macOS and Linux ([portable.md](portable.md)), and the file names now say 1.0.1.
+`python tools\package.py` (after the three build scripts) makes the Windows release, with VERSION from the script:
+`build\ChaosBumps Engine VERSION\`, and in the project's root `ChaosBumpsEngine-VERSION.zip` and
+`ChaosBumpsEngine-VERSION-source.zip` (the committed source). The macOS and Linux releases are in [portable.md](portable.md).
+Published so far: 1.0 (Windows) and 1.0.1 (all three systems), both on 18 December 2026.
 
 - **In it:** the launcher, `Manual.html` (made from `MANUAL.md`; Help > Manual or F1), `bin` with the three players and SDL3,
   and `Licences`.

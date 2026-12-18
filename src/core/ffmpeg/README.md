@@ -22,7 +22,7 @@ Smacker video and audio decoders, taken as source in the same way as the Indeo 3
 
 **Check:** `cbtool smk FILE.smk OUT.rgb OUT.pcm` must give the same bytes as FFmpeg (`ffmpeg -i FILE.smk
 -map 0:v -f rawvideo -pix_fmt rgb24 -fps_mode passthrough B.rgb` and `-map 0:a:0 -f u8 B.pcm`). On 12
-December 2026 all 25 Chaos Island videos matched ffmpeg 9.0.2, pictures and sound (`.tmp/smkcmp/all.sh`).
+December 2026 all 25 Chaos Island videos matched ffmpeg 9.0.2, pictures and sound.
 
 # FFmpeg's Indeo Video 3 decoder
 

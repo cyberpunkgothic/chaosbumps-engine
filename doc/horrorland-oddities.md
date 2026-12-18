@@ -1,10 +1,9 @@
 # HorrorLand: bugs, oversights, leftovers and easter eggs
 
-A once-over of the shipped files (12 December 2026), from the fan-merged disc in `.tmp/work/hl`, whose
+A once-over of the shipped files (12 December 2026), from a fan-merged disc whose
 `disk1.cfs`, `disk2.cfs`, `index.mdi` and `gb.exe` match the original two discs byte for byte. The
-working files are kept locally in `.tmp/audit/`: `dis_all.txt` (every script disassembled), `refs.py` (archive
-entries against the names that scripts and gb.exe use), `dead.py` (unreachable code and one-sided
-flags), and Ghidra decompiles `d_*.c`.
+sweep disassembled every script, checked the archives' entries against the names that scripts and gb.exe use, and looked
+for unreachable code and flags that are only set or only read.
 
 ## Shipped bugs
 
@@ -45,7 +44,7 @@ flags), and Ghidra decompiles `d_*.c`.
   names it. It's a 3088x348 panorama of a HorrorLand street under a flat blue sky, with that caption
   and two looping sounds. Probably an early speed-test scene: gb.exe instead times the CPU itself on
   first run (0x40A830, saved as `CPU_PROFILE`) and picks `LowMode`. The street art looks like an early
-  version. Preview: `build/preview/profile1_unused_test_scene.png`.
+  version.
 - **Template leftovers.** About 40 scenes carry the hover handler that sets the "back" pointer with no
   entry point, so it can never run (the scene has no left hot spot). spray.gsf ships its own source
   (below), which shows the template: `OVER_hotspotR` = right, `OVER_hotspotL` = back.
@@ -153,7 +152,7 @@ flags), and Ghidra decompiles `d_*.c`.
   - Shown in ours with a scripted fight (`cbtool --seed 907` dodges the ring roll for 32 rolls; drive with
     `--click 300,300` every 1300 ms plus `--pan -8,6` 1100 ms after each until the first hit; third hit at
     34300 ms). With no click the mummy steps a11 -> a20 through the pan. With `--click 300,300@34340` it
-    plays a38-a52, frames 1-15, through the pan. Logs: `.tmp/mummy/d6.log`, `d7.log`.
+    plays a38-a52, frames 1-15, through the pan.
   - `cbtool --seed N` (new) sets the script's random numbers (default 1). Inputs must be given in time order.
   - **Our fix (the developer's decision, same day): the mummy always recoils at the collapse.** When `#059BA3C2`
     runs in a scene with the mummy `#554D4DA6`, the mummy starts `#56E1E70F` (in-place push, frames 0-15),
@@ -168,7 +167,7 @@ flags), and Ghidra decompiles `d_*.c`.
     was already being pushed) play once and reach 15 as the pan ends. That is 0.4 s a frame on the longest
     pan and 0.13 s on a 62-step one. `CB_ANIM_DEBUG=2` logs these as "step ... (pan)".
     - The first version looped a52 -> a37 instead; the earlier check below was of that version.
-    - Checked: the scripted fight with no click recoils a37-a52 twice through the pan (`.tmp/mummy/d9.log`).
+    - Checked: the scripted fight with no click recoils a37-a52 twice through the pan.
       A forced collapse (`--set 0x80000119=1 --event 0x059BA3C2@500`) recoils in both VMs. The parity
       sweep is 258/258.
 
@@ -198,4 +197,3 @@ flags), and Ghidra decompiles `d_*.c`.
   things (the riddle slot, card looks, and so on) and losing tokens to hits (the vk700 mummy 3 a hit, maze
   catches 3). Every token scene and maze is reachable from `entry.gsf` in the static scene graph (gotos
   plus the maze exit table). Route conditions and which payments are compulsory weren't checked.
-- Tools: `.tmp/mummy/tok.py` (run from `.tmp/dis`) lists every token handler.

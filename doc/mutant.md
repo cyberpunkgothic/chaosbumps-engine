@@ -6,7 +6,7 @@ in `src/host/ci`, shared). Build: `build_mu.bat [OUTDIR]` -> `build\x86\muhost.e
 
 ## The disc
 
-`MUTANT.iso` (the developer's) extracted to `.tmp/work/mu` (419 MB; `SETUP\directx` left out):
+`MUTANT.iso` (the developer's) extracted (419 MB; `SETUP\directx` left out):
 
 - `SETUP\goose2.exe` (16 September 1997, 5.4 MB), `GOOSE2.INI`, `SMACKW32.DLL` (23 September 1996).
 - `DATA\`: 68 `.SMK` videos, 26 `.WAV`, `GOOSE2.ID` (the CD's marker file), and `DX\<n>\` world folders
@@ -85,7 +85,7 @@ The developer watched the intro in `build\x86\muhost.exe`:
 - **Full screen:** F11 or Alt+Enter switches borderless full screen, as in Chaos Island (shared `ci_ddraw.c`).
   It is remembered as `fullscreen=` in the settings folder's `settings.ini`. Checked: F11 in one run, and the
   next run starts full screen.
-- `GAME=mu tools/re/ghidra.sh` now works (import done; full decompile in `.tmp/muaggro/all.c`).
+- `GAME=mu tools/re/ghidra.sh` now works too.
 
 ## Menu and mouse (17 December 2026)
 
@@ -167,7 +167,7 @@ The developer watched the intro in `build\x86\muhost.exe`:
   - The movie table's `wtalk320.avi`, `17.avi`, and `pinkey01.avi` aren't on the disc.
   - **`DATA\30.SMK` is never used:** 18 s, the League of Good Guys celebrating in the Mutant's base (Pinky,
     the Gazelle, the girl on skates, Molecule Man, the ice hero). The exe and the level data never name it.
-    Probably a cut ending. To watch it: `ffmpeg -i .tmp\work\mu\DATA\30.SMK -vf scale=640:-2:flags=neighbor
+    Probably a cut ending. To watch it: `ffmpeg -i DATA\30.SMK -vf scale=640:-2:flags=neighbor
     -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac 30.mp4` (or `ffplay` it directly).
 - **Not secrets but worth knowing:**
   - Finding all 7 costume pieces (boots, gloves, cape, emblem, mask, belt, the whole costume) gives the

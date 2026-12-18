@@ -64,7 +64,7 @@ the real ones, and replace the game's routines piece by piece later (as OpenRCT2
   (0x11 = exclusive + full screen), SetDisplayMode(640, 480, 8), a primary with **2** back buffers (we make
   1; triple buffering only changes timing), Blt, Flip, CreatePalette(0x44 = 8-bit + 256 entries),
   SetPalette, Lock, BltFast, GetDC; it hides the cursor (ShowCursor) and captures the mouse (SetCapture).
-  **The copyright screen shows correctly** (`.tmp/ci/s015.png`). About 3 s in, it reads registry values
+  **The copyright screen shows correctly** About 3 s in, it reads registry values
   KBPS and LoVideo, sets SmackSoundUse and calls SmackOpen on a file handle (flags 0xFF040: it opens the
   video inside the archive through the handle); our stand-in returned nothing and the game crashed later
   (it does check SmackOpen's result; the crash came after).
@@ -77,8 +77,7 @@ the real ones, and replace the game's routines piece by piece later (as OpenRCT2
   (66.66 ms), 11025 Hz mono 8-bit packed audio. The cinematics are **interlaced** (header flag 2: stored
   640 x 240 or 172, shown at twice that with every other line left as it was, normally black); briefings
   and Tutorial are full 640 x 480.
-  **How the game plays one** (CIsland.exe 0x44B860, Ghidra `GAME=ci tools/re/ghidra.sh`, scratch
-  `.tmp/ci_re/smack.c`): SmackSoundUseDirectSound, SmackOpen(file handle inside the archive, 0xFF040 =
+  **How the game plays one** (CIsland.exe 0x44B860, Ghidra `GAME=ci tools/re/ghidra.sh`): SmackSoundUseDirectSound, SmackOpen(file handle inside the archive, 0xFF040 =
   SMACKTRACKS + SMACKFILEHANDLE + SMACKNEEDVOLUME, extra -1), SmackVolumePan(all tracks, volume from its
   setting), centred at (320 - Width / 2, 240 - Height / 2); then until done: PeekMessage, else if
   !SmackWait and not minimised: 0x44B680 = (if NewPalette: Smack->Palette (8-bit RGB at +0x6C) into its
@@ -88,7 +87,7 @@ the real ones, and replace the game's routines piece by piece later (as OpenRCT2
   **Ours** (`src/host/ci/ci_smack.c`): RAD's `Smack` struct layout; a frame is decoded when it becomes
   current (SmackOpen / NextFrame / Goto) so NewPalette is right before SmackDoFrame; interlaced videos
   report double height and fill even lines; one whole-frame rectangle; SmackWait by the clock (with a
-  1 ms sleep: the game polls); no video sound yet. **The intro plays** (`.tmp/ci/v28.png`: the InGen logo).
+  1 ms sleep: the game polls); no video sound yet. **The intro plays** (the InGen logo).
 - **6d, 12 December 2026: DirectSound** (`src/host/ci/ci_dsound.c`, commit `429e35c`). IDirectSound and
   its buffers (duplicates share the data), mixed in software at 44100 Hz 16-bit stereo and played with
   waveOut (8 blocks of 10 ms queued). Linear resampling from each buffer's rate; volume and pan in
@@ -100,7 +99,7 @@ the real ones, and replace the game's routines piece by piece later (as OpenRCT2
   **11025 Hz 8-bit mono** (we mix at 44100 Hz 16-bit instead: no loss to 8 bits), secondary buffers,
   Lock, GetCurrentPosition, Play; its music streams from a multimedia timer (timeSetEvent, 250 ms).
   **Result:** the whole intro plays with its sound (1:44) and **the main menu appears** with its music
-  (`.tmp/ci/x118.png`; `.tmp/ci/run.wav`: the intro peaks at full scale as recorded, the menu music is
+  (the intro peaks at full scale as recorded, the menu music is
   much quieter). Without sound the game had crashed at that point.
 - The default data folder is found from the exe (`build\x86\..\..\.tmp\work\ci`), so it runs from anywhere.
 - Next: the developer's play-test (mouse in the menus, sound levels), then whatever it shows; the registry
@@ -131,7 +130,7 @@ What doesn't, and what the exe and the run's log (`build\x86\cihost.log`) say:
 - `GameSpeed` and `ScrollSpeed` default to 2 when unset (0x43326A), so they aren't the cause.
 - **Videos:** Smacker frames are 256-colour, so (unlike HorrorLand's Indeo) there's no extra colour to
   recover. `Tutorial.smk` and the briefings are soft 640x480 screen recordings, and FFmpeg decodes the
-  tour with the same speckles and smears (`build/preview/ci/tutorial_ffmpeg_2x.mp4`, checked by the developer).
+  tour with the same speckles and smears (checked by the developer).
   Interlaced (header flag 2, every other line): intro, ending, pplant, ship_beach, tvst, and their
   `...a` copies. The `...a` files (8MB mode) have the same frame counts, at a lower data rate.
 - **"8MB mode" (checked 17 December 2026):** the game has two low-spec switches:
@@ -161,8 +160,6 @@ What doesn't, and what the exe and the run's log (`build\x86\cihost.log`) say:
 - Tested: a muted 2-minute run gets through the intro to the main menu, with no errors and 2 back
   buffers made. The intro and the menu call Flip only once, so the pacing only comes into play in the game
   world, which is still untried.
-- Video looks for the interlaced cinematics: `build/preview/ci/chaosisland_video_comparison.mp4`
-  (made by `.tmp/ci/cmp/make.sh`).
 - **The developer's play-test:** the PID showed correctly. Nothing else changed, and Ian's Notes now went quiet
   but repeated 1-2 s when focus came back.
 
@@ -201,7 +198,7 @@ the cause. They stay, as they're right for DirectDraw.
   of the writes, so after focus returns up to 2 s of old sound plays. Now non-global buffers **pause**
   while unfocused. Video soundtracks still run on unheard, because they follow the video clock.
   - Checked with `--unfocus 24000:27000 --wav`: the 3 s gap is silent, and the 0.5 s after it matches
-    nothing in the 2.5 s before it (`.tmp/ci/repeat_check.py`, correlation 0.22).
+    nothing in the 2.5 s before it (correlation 0.22).
 - **Cinematics (the developer's choice):** line doubling is the default, and the original black lines are an
   option. F9 switches between them (swallowed by our window procedure), and the choice is kept in
   `%APPDATA%\ChaosBumps\ChaosIsland\settings.ini` (`interlaced=0/1`). Switching to the original look
@@ -222,7 +219,7 @@ the cause. They stay, as they're right for DirectDraw.
 | `CI_TRACE=MS` (environment) | Traces imports from MS on (budget 20,000 calls) |
 | `CI_DDTRACE=MS` (environment) | Traces Blt, BltFast, Lock, Flip, palette calls (400 lines) |
 | `CI_DSTRACE=MS` (environment) | Traces buffer Play, Stop, Lock, positions (600 lines) |
-| `--dump MS:FILE`, `--poke MS:ADDR=VALUE` | Writable memory to FILE (u32 base, u32 size, bytes per region; `.tmp/ciaggro/objs.py` lists the objects); a DWORD into memory (heap addresses move between runs) |
+| `--dump MS:FILE`, `--poke MS:ADDR=VALUE` | Writable memory to FILE (u32 base, u32 size, bytes per region); a DWORD into memory (heap addresses move between runs) |
 | `CI_TEST_THEFT=MS` (environment) | After MS, the first hunter that can take things and comes within 6 tiles of an ally carries the baby T-rex (Mission 7) |
 | `CI_TEST_RAID=MS` (environment) | After MS, the first such hunter within 8 tiles of a guarded player building attacks it |
 | Lose watch (always on) | Every 100 ms, the mission script's result, team counter, own counters (+0x48..), base camp flag, supplies, cheapest recruit, the game's team slots, and the real team on the map. When the result turns lost, the last snapshots go to the log and memory to `lose-N.dmp` beside cihost.exe. The `lose` cheat bypasses it (it posts the end directly) |
@@ -316,7 +313,7 @@ and PROGRAMMING at 100,60.
 
 - **Launcher:** `ChaosIslandReference.bat` in the project folder. Like `MazeReference.bat`, it is local
   and not published.
-- **What it runs:** a copy of the Collection Chamber PCem pack, in `.tmp\ciref` (661 MB, kept locally):
+- **What it runs:** a copy of the Collection Chamber PCem pack, in the project's `.tmp\ciref` (661 MB):
   - PCem v14;
   - Windows 95 on `HDD\250-WIN95.img`;
   - the game CD `CD\JPC.iso`, byte for byte `CIsland.iso`;
@@ -336,9 +333,9 @@ and PROGRAMMING at 100,60.
 
 - **Measured:** the developer played mission 1 in PCem with the default GameSpeed 2 and ScrollSpeed 2.
   The registry then held `FPS = 0x15`, which is **21 fps** averaged over the session.
-- **How it was read:** `.tmp/ciref_read/export.conf` is a DOSBox-X config. It mounts a copy of the
+- **How it was read:** in DOSBox-X, with a config that mounts a copy of the
   image (`imgmount -size 512,63,16,511`), runs `ver set 7 10`, and runs
-  `regedit /L /R /E e:\all.reg`. The exported registry is in `host/ALL.REG`.
+  `regedit /L /R /E e:\all.reg`.
 - **Compared with ours:** our patched cap holds 15 fps.
   - At the default speed (one sim step every 4 frames) the original makes 5.25 steps a second.
     Ours makes 3.75, so ours runs at 71 % of the original.
@@ -369,7 +366,7 @@ The developer asked for a 30 fps test and a video comparing it with 15 fps sped 
     properly.
 - **Build:** `build_ci.bat [OUTDIR]` builds a test copy (for example `build\x86t`) while
   `build\x86\cihost.exe` is running.
-- **The runs:** three runs with the same route and orders, in `.tmp/ci/fps`. Each sends two
+- **The runs:** three runs with the same route and orders. Each sends two
   team members walking at 35-39 s and again at 50-54 s.
 
 | Run | Options | World frame rate |
@@ -380,10 +377,7 @@ The developer asked for a 30 fps test and a video comparing it with 15 fps sped 
 
 - **B and C** run the simulation at the same 7.5 steps a second and scroll at the same 240 px a
   second.
-- **Video:** `build/preview/ci/chaosisland_fps_comparison.mp4`, 57 s:
-  - all three side by side for 31-66 s;
-  - a 3x close-up of B and C (the waterfall corner) for 44-66 s;
-  - sound from B.
+- The developer compared all three side by side in a video.
 - **Nothing is changed by default:** with no options the host still caps at 15 fps.
 
 ### The developer's choice: C, built in (12 December 2026)
@@ -406,7 +400,7 @@ The developer asked for a 30 fps test and a video comparing it with 15 fps sped 
   - The scroll code carries at most one 32-pixel tile a frame, so 32 is its limit.
 - **Other readers of the settings:** xrefs to 0x47BD3A and 0x47BD3B show only these two places, the
   registry load (0x43327A) and the options screen.
-- **Checked:** a run with no options (`.tmp/ci/fps/D.mp4`) matches run C. The team members are in the
+- **Checked:** a run with no options matches run C. The team members are in the
   same places at 40, 45 and 57 s, and the world runs at 15.0 fps.
 
 ## Settings are saved (12 December 2026)
@@ -442,7 +436,7 @@ The developer asked for a 30 fps test and a video comparing it with 15 fps sped 
     occasions.)" The same review also reports two more bugs: music switched off in Options comes back after
     any non-game menu (such as Save), and double-clicking a character sometimes plays several voice lines at
     once.
-  - **Save code read (12 December 2026; decompiles in `.tmp/ciaudit/ci_save.c`, `ci_sv*.c`, `ci_ld.c`):**
+  - **Save code read (12 December 2026):**
     - Saves are `SAVEGAME.NNN` in the game's folder (`Installed Directory`); since 18 December 2026 ours keeps them in
       the settings folder (doc/frontend.md, "The importer"). The writer is 0x43C7E0: "SHDH",
       version 7, the name, two flag bytes, then the world (0x42D970), the game state (0x437830) and the
@@ -456,7 +450,7 @@ The developer asked for a 30 fps test and a video comparing it with 15 fps sped 
     - After loading, 0x42EB20 turns saved object IDs back into pointers (0x42EAA0). It searches only lists
       +0x10, +0x14 and the +0x20 object's list. Anything that refers to an object in +0x18 by ID would come
       back NULL. Not yet known which list holds what.
-  - **Tests in ours (12 December 2026; `.tmp/cisave/t1`-`t6`):** Mission 1 (three team members, no
+  - **Tests in ours (12 December 2026):** Mission 1 (three team members, no
     dinosaurs). (1) The view moved away from everyone, then save and load in the same run; (2) the same save
     loaded from the main menu after a fresh start; (3) one member walking when saved, the others off screen,
     then loaded from a fresh start. **All three members came back every time.** Not reproduced. Laprad's case
@@ -464,7 +458,6 @@ The developer asked for a 30 fps test and a video comparing it with 15 fps sped 
   - **Next:** a later mission with hatched dinosaur groups (a play-tester save, or scripted on a developer
     level). Then compare the object lists before saving and after loading (a host-side dump of the world's
     lists).
-  - **Test runs write saves into `.tmp/work/ci`** (the game's folder), which the play-tests share.
 
 ## Mouse lock (12 December 2026, commit 1880d86)
 
@@ -496,7 +489,7 @@ The developer asked for a 30 fps test and a video comparing it with 15 fps sped 
   game never sees either key. The mouse lock follows the new size.
 - **Remembered:** `fullscreen=0/1` in `settings.ini`, applied when the window is made. The default is a
   window.
-- **Checked:** `cihost --settings .tmp/ci/full --key 5000:122 --key 7000:122 --for 9000` with
+- **Checked:** `cihost --settings DIR --key 5000:122 --key 7000:122 --for 9000` with
   `fullscreen=1` preset. The log shows full screen on at start (client 2560 x 1440, picture 1920 x 1440 at
   320,0), off at 5 s (1280 x 960), and on again at 7 s; the setting was saved. The mouse in full screen
   goes through the same `to_game` mapping as in a window.
