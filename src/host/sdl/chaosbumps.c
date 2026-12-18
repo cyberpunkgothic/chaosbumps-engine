@@ -15,10 +15,16 @@
  * Saves are GAME0-5.reg files in SDL's pref path (%APPDATA%\ChaosBumps\HorrorLand\), or --saves DIR.  The
  * scenes run at a fixed 30 fps on the interpreter's clock (doc/formats.md, the frame-rate decision).  Sound
  * is mixed as the original's DirectSound did, 6 dB quieter with a soft limiter (the headroom decision).
+ * --icon FILE.ico is the window's icon (the launcher passes the game's).
  * For tests: --click X,Y@MS clicks there at that interpreter time (repeatable); --move X,Y@MS moves the
  * pointer; --key ESC|ENTER|BS|END|SPACE|C@MS presses a key; --256 starts in the
  * 256-colour look; --pan DX,FRAMES@MS pans DX a frame for FRAMES frames from that time; --dump DIR,MS saves
  * the screen as DIR/fTIME.bmp every MS; --raw OUT.s16 copies the sound sent to the device (16-bit mono 22050 Hz, no header). */
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <math.h>
@@ -35,6 +41,7 @@
 #include "cb_maze.h"
 #include "cb_tank.h"
 
+#define TITLE "Goosebumps: Escape from HorrorLand"
 #define FPS 30
 #define PAN 8
 #define W CB_SCREEN_W
@@ -400,9 +407,8 @@ static void render(app *a)
         cb_view_rgb_at(v.pic, v.objs, (u32)v.nobjs, v.scroll, 0, 0, a->screen, a->pal, draw_overlay, a);
     } else cb_view_rgb(v.pic, v.objs, (u32)v.nobjs, v.scroll, a->screen, a->pal, draw_overlay, a);
     char t[200];
-    snprintf(t, sizeof t, "ChaosBumps Engine - %s%s%s", v.name ? v.name : "", a->colour256 ? " (256 colours)" : "",
-             a->status);
-    SDL_SetWindowTitle(a->win, t);
+    snprintf(t, sizeof t, TITLE "%s", a->status);           /* with what went wrong, if the game has stopped */
+    if (strcmp(t, SDL_GetWindowTitle(a->win))) SDL_SetWindowTitle(a->win, t);
 }
 
 /* --- settings: settings.ini beside the saves (the user's folder, or --saves): fullscreen, mouselock,
@@ -824,9 +830,6 @@ static int run_maze(app *a)
             const u8 *c = pal + 3 * pix[i];
             a->screen[i] = (u32)c[0] << 16 | (u32)c[1] << 8 | c[2];
         }
-        char t[200];
-        snprintf(t, sizeof t, "ChaosBumps Engine - %s (tokens %d)", name, cb_maze_tokens(m));
-        SDL_SetWindowTitle(a->win, t);
         present(a);
         if (a->dump_dir && frame % 5 == 0) {
             char path[1024];
@@ -892,6 +895,24 @@ static int slot_read(void *ctx, int slot, char *label, size_t labelsz, u8 **blob
     return cb_slot_read(save_dir, slot, label, labelsz, blob, n);
 }
 
+/* the window's icons, a size for each place (title bar, taskbar and Alt+Tab), from the launcher's icon.ico (--icon) */
+static void set_icon(SDL_Window *win, const char *path)
+{
+#ifdef _WIN32
+    HWND w = SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    wchar_t p[1024];
+    if (!w || !MultiByteToWideChar(CP_UTF8, 0, path, -1, p, 1024)) return;
+    for (int big = 0; big < 2; big++) {
+        int n = GetSystemMetrics(big ? SM_CXICON : SM_CXSMICON);
+        HANDLE i = LoadImageW(NULL, p, IMAGE_ICON, n, n, LR_LOADFROMFILE);
+        if (i) SendMessageW(w, WM_SETICON, big ? ICON_BIG : ICON_SMALL, (LPARAM)i);
+        else SDL_Log("icon %s (%d): error %lu", path, n, GetLastError());
+    }
+#else
+    (void)win; (void)path;
+#endif
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -905,6 +926,7 @@ int main(int argc, char **argv)
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ChaosBumps Engine", "No game archives found there.", NULL);
         return 1;
     }
+    SDL_SetAppMetadata(TITLE, NULL, NULL);                  /* the name the volume mixer shows */
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
@@ -915,7 +937,7 @@ int main(int argc, char **argv)
         if (a.audio) SDL_ResumeAudioStreamDevice(a.audio);
     }
     if (!a.audio) SDL_Log("no sound: %s", SDL_GetError());
-    if (!SDL_CreateWindowAndRenderer("ChaosBumps Engine", W * 2, H * 2, SDL_WINDOW_RESIZABLE, &a.win, &a.ren)) {
+    if (!SDL_CreateWindowAndRenderer(TITLE, W * 2, H * 2, SDL_WINDOW_RESIZABLE, &a.win, &a.ren)) {
         fprintf(stderr, "window: %s\n", SDL_GetError());
         return 1;
     }
@@ -957,6 +979,7 @@ int main(int argc, char **argv)
             if (a.dump_every <= 0) a.dump_every = 1000;
             a.dump_dir = dir;
         }
+        else if (!strcmp(argv[i], "--icon") && i + 1 < argc) set_icon(a.win, argv[++i]);
         else if (!strcmp(argv[i], "--saves") && i + 1 < argc) {
             snprintf(save_dir, sizeof save_dir, "%s", argv[++i]);
             size_t l = strlen(save_dir);

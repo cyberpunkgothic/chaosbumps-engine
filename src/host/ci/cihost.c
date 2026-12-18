@@ -40,6 +40,7 @@
 #include <string.h>
 
 const char ci_game_name[] = "Chaos Island";
+const char ci_window_title[] = "The Lost World: Chaos Island";
 static FILE *g_log;
 static DWORD g_t0;
 static CRITICAL_SECTION g_lock;
@@ -1624,6 +1625,7 @@ int main(int argc, char **argv)
             GetFullPathNameA(c + 1, MAX_PATH, g_dumps[g_ndumps].path, NULL);
             if (g_ndumps++ == 0) CloseHandle(CreateThread(NULL, 0, dump_thread, NULL, 0, NULL));
         }
+        else if (!strcmp(argv[i], "--icon") && i + 1 < argc) GetFullPathNameA(argv[++i], MAX_PATH, ci_icon_path, NULL);   /* the window's */
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) GetFullPathNameA(argv[++i], sizeof g_settings_dir, g_settings_dir, NULL);
         else if (!strcmp(argv[i], "--click") && i + 1 < argc) {
             unsigned ms, x, y;

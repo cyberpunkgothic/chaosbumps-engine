@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
+#define NAME "Goosebumps: Attack of the Mutant"
+#define FILE "muhost.exe"
+#include "../../frontend/version.rc2"

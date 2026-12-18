@@ -1,1 +1,5 @@
-1 ICON "launcher.ico"
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
+#define NAME "ChaosBumps Engine"
+#define FILE "ChaosBumpsEngine.exe"
+#include "version.rc2"

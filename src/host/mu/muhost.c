@@ -28,6 +28,7 @@
 #include <wctype.h>
 
 const char ci_game_name[] = "Attack of the Mutant";
+const char ci_window_title[] = "Goosebumps: Attack of the Mutant";
 static FILE *g_log;
 static DWORD g_t0;
 static CRITICAL_SECTION g_lock;
@@ -871,6 +872,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--stats")) stats = 1;
         else if (!strcmp(argv[i], "--record") && i + 1 < argc) record = argv[++i];
         else if (!strcmp(argv[i], "--for") && i + 1 < argc) run_for = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--icon") && i + 1 < argc) GetFullPathNameA(argv[++i], MAX_PATH, ci_icon_path, NULL);   /* the window's */
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) GetFullPathNameA(argv[++i], sizeof g_settings_dir, g_settings_dir, NULL);
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {
             char *c = strchr(argv[++i], ':');

@@ -590,7 +590,7 @@ int cb_import_remove(int g, const wchar_t *games, cb_report *r)
     DeleteFileW(p);
     put(p, CB_PATH, L"%ls\\SETUP\\runlog.txt", dir);    /* Mutant's own log */
     if (g == CB_MU && DeleteFileW(p)) drop_dirs(p, wcslen(dir));
-    put(p, CB_PATH, L"%ls\\wallpaper.bmp", dir);        /* made by the launcher (cb_art.c) */
+    put(p, CB_PATH, L"%ls\\" CB_ICON_FILE, dir);
     DeleteFileW(p);
     if (!RemoveDirectoryW(dir)) put(r->note, 1024, L"%ls was kept: it has files the import didn't put there.\n", dir);
     return 0;

@@ -16,6 +16,6 @@ cb_image *cb_image_scale(const cb_image *s, int w, int h, int smooth);
 
 cb_image *cb_art_cover(int g, const wchar_t *gdir);             /* setup95.exe's picture */
 cb_image *cb_art_icon(int g, const wchar_t *gdir, int big);     /* the largest icon, or the 16 x 16 one */
-cb_image *cb_art_wall(int g, const wchar_t *gdir);              /* 800 x 600; made once (some seconds), kept as wallpaper.bmp */
+int cb_art_icon_file(int g, const wchar_t *gdir);               /* writes GDIR\icon.ico, 16 to 256, unless it's there; 0 = ok */
 
 #endif

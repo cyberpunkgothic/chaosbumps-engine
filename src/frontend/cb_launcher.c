@@ -2,21 +2,23 @@
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 /* The launcher: a Windows 95 window with a Plus! style theme for each game (doc/frontend.md).
  *
- * Everything is drawn here, in the mock-up's units (a 640 x 536 window on an 800 x 600 desktop) times g_s, into one
- * bitmap: the theme colours, the edges, the menus, and the boxes, which are part of the same picture.  Drawing also
- * lists what can be clicked (g_hit), so what's on top is all that answers.  Full screen shows the game's wallpaper
- * with the window in the middle; otherwise the window alone is on the user's own desktop.
+ * Everything is drawn here, in the mock-up's units (a 640 x 536 window) times g.s, into one bitmap: the theme colours,
+ * the edges, the menus, and the boxes, which are part of the same picture.  Drawing also lists what can be clicked
+ * (g.hit), so what's on top is all that answers.
  *
- *   ChaosBumpsEngine [--games DIR] [--settings DIR] [--script FILE]
+ *   ChaosBumpsEngine [--play NAME] [--games DIR] [--settings DIR] [--script FILE]
+ * --play (the desktop icons) starts a game at once, NAME being its folder's (HorrorLand, ChaosIsland, or Mutant); the
+ * launcher stays out of sight and ends with it.
  * --script (tests) runs without showing a window; each line is one of: click X Y, key VK, alt VK, drop PATH, wait MS,
- * idle (until no copying or art work is left), shot FILE.bmp, scale S, quit.  X and Y are the window's units. */
+ * idle (until no copying is left), shot FILE.bmp, scale S, quit.  X and Y are the window's units.
+ * Its desktop icons go in the settings folder's Desktop, not the user's. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <windowsx.h>
 #include <commdlg.h>
 #include <dbt.h>
 #include <shellapi.h>
-#include <shobjidl.h>
+#include <shlobj.h>
 
 #include <locale.h>
 #include <math.h>
@@ -36,13 +38,13 @@
 
 /* --- themes and texts ---------------------------------------------------------------------------------------- */
 
-typedef struct theme { unsigned face, lt, hi, sh, dk, t1, t2, win, sel, dis, desk; } theme;
+typedef struct theme { unsigned face, lt, hi, sh, dk, t1, t2, win, sel, dis; } theme;
 
 static const theme THEME[CB_NGAMES + 1] = {
-    {0x9c93b5, 0xbdb5d1, 0xe6e0f3, 0x5d5476, 0x1b1428, 0x12330a, 0x4fae2b, 0xeef4df, 0x2b6e19, 0x5d5476, 0x1c1730},
-    {0xc4a878, 0xdac59c, 0xf7eacb, 0x7d6238, 0x2a1a08, 0x5c1606, 0xe8851c, 0xfdf5de, 0x97320b, 0x7d6238, 0x222a44},
-    {0x9a9ccb, 0xbbbde0, 0xe8e9fb, 0x55578a, 0x12103a, 0x25085e, 0xc41a78, 0xf1eeff, 0x5b1b9c, 0x55578a, 0x3a0a35},
-    {0xc0c0c0, 0xdfdfdf, 0xffffff, 0x808080, 0x000000, 0x000080, 0x1084d0, 0xffffff, 0x000080, 0x808080, 0x008080},
+    {0x9c93b5, 0xbdb5d1, 0xe6e0f3, 0x5d5476, 0x1b1428, 0x12330a, 0x4fae2b, 0xeef4df, 0x2b6e19, 0x5d5476},
+    {0xc4a878, 0xdac59c, 0xf7eacb, 0x7d6238, 0x2a1a08, 0x5c1606, 0xe8851c, 0xfdf5de, 0x97320b, 0x7d6238},
+    {0x9a9ccb, 0xbbbde0, 0xe8e9fb, 0x55578a, 0x12103a, 0x25085e, 0xc41a78, 0xf1eeff, 0x5b1b9c, 0x55578a},
+    {0xc0c0c0, 0xdfdfdf, 0xffffff, 0x808080, 0x000000, 0x000080, 0x1084d0, 0xffffff, 0x000080, 0x808080},
 };
 
 static const struct { const wchar_t *name, *year; } GAME[CB_NGAMES] = {
@@ -99,8 +101,8 @@ enum { D_NONE, D_WIZ, D_OPT, D_ABOUT, D_MSG };
 enum { P_WHERE, P_LOOKING, P_FOUND, P_COPYING, P_DISC, P_DONE };            /* the wizard's pages */
 enum { SRC_ISO, SRC_FOLDER, SRC_DISC };
 enum {
-    ID_NONE, ID_MIN, ID_MAX, ID_CLOSE, ID_MENU, ID_ITEM, ID_GAME, ID_PLAY, ID_OPTIONS, ID_ADD, ID_ADD2, ID_REMOVE, ID_EXIT,
-    ID_MATCH, ID_STD, ID_FULL, ID_ABOUT, ID_COMBO, ID_COMBOITEM, ID_OK, ID_CANCEL, ID_TAB, ID_CHECK, ID_SRC, ID_BROWSE,
+    ID_NONE, ID_MIN, ID_CLOSE, ID_MENU, ID_ITEM, ID_GAME, ID_PLAY, ID_OPTIONS, ID_ADD, ID_ADD2, ID_REMOVE, ID_EXIT,
+    ID_MATCH, ID_STD, ID_DESK, ID_WIZDESK, ID_ABOUT, ID_COMBO, ID_COMBOITEM, ID_OK, ID_CANCEL, ID_TAB, ID_CHECK, ID_SRC, ID_BROWSE,
     ID_BACK, ID_NEXT, ID_PICK, ID_YESREMOVE, ID_UP, ID_DOWN, ID_PGUP, ID_PGDN, ID_THUMB
 };
 
@@ -111,10 +113,9 @@ static struct {
     HDC dc;
     HBITMAP bmp;
     unsigned *bits;
-    int cw, ch, ox, oy;                     /* the picture's size, and where the window is in it */
+    int cw, ch;                             /* the picture's size */
     double s;
-    int full, hidden, playing;
-    RECT normal;                            /* where the window was before full screen */
+    int hidden, playing, once;              /* once: started by a desktop icon */
     HFONT font[6];
     hit hit[64];
     int nhit;
@@ -123,6 +124,7 @@ static struct {
     int menu, menu_hot, combo;              /* menu: 0 none, else 1-3 */
     int dialog, cur, match, have[CB_NGAMES];
     int tab, ticked[NOPTION];
+    int linked, want_link;                  /* the chosen game has a desktop icon; the one being added is to get one */
     int about_y, about_h, about_view, drag_y, drag_from;
     wchar_t msg_title[64], msg[900];
     int msg_remove;
@@ -137,17 +139,15 @@ static struct {
     cb_report report;
     int result;
     /* pictures: the game's own, and as scaled for g.s */
-    cb_image *cover[CB_NGAMES], *icon[CB_NGAMES], *small_[CB_NGAMES], *wall[CB_NGAMES];
-    cb_image *scover[CB_NGAMES], *sicon[CB_NGAMES], *ssmall[CB_NGAMES], *swall[CB_NGAMES], *banner;
+    cb_image *cover[CB_NGAMES], *icon[CB_NGAMES], *small_[CB_NGAMES];
+    cb_image *scover[CB_NGAMES], *sicon[CB_NGAMES], *ssmall[CB_NGAMES], *banner;
     int banner_theme;
-    volatile LONG walls;                    /* wallpapers being made */
-    int wall_tried[CB_NGAMES];
     wchar_t games[CB_PATH], settings[CB_PATH], exe[CB_PATH];
     FILE *script;
     ULONGLONG wait_until;
-} g = {.cur = -1, .match = 1, .full = 1, .s = 1};
+} g = {.cur = -1, .match = 1, .want_link = 1, .s = 1};
 
-enum { WM_SCANNED = WM_APP, WM_COPIED, WM_NEEDDISC, WM_WALL, WM_GAMEOVER };
+enum { WM_SCANNED = WM_APP, WM_COPIED, WM_NEEDDISC, WM_GAMEOVER, WM_PLAYNOW };
 enum { F_TEXT, F_BOLD, F_BOLD12, F_BOLD13, F_BOLD15, F_ITALIC };
 
 static void act(int id, int arg);
@@ -210,7 +210,6 @@ static void save_own(void)
     if (g.hidden && !g.script) return;
     ini_path(L"", L"launcher.ini", p);
     ini_set(p, "matchgame", g.match);
-    ini_set(p, "fullscreen", g.full);
     if (g.cur >= 0) ini_set(p, "game", g.cur);
 }
 
@@ -220,18 +219,8 @@ static void drop(cb_image **i) { cb_image_free(*i); *i = NULL; }
 
 static void drop_scaled(void)
 {
-    for (int k = 0; k < CB_NGAMES; k++) { drop(&g.scover[k]); drop(&g.sicon[k]); drop(&g.ssmall[k]); drop(&g.swall[k]); }
+    for (int k = 0; k < CB_NGAMES; k++) { drop(&g.scover[k]); drop(&g.sicon[k]); drop(&g.ssmall[k]); }
     drop(&g.banner);
-}
-
-static unsigned __stdcall wall_thread(void *arg)
-{
-    int k = (int)(INT_PTR)arg;
-    wchar_t dir[CB_PATH];
-    cb_import_path(k, g.games, dir, CB_PATH);
-    cb_image *i = cb_art_wall(k, dir);
-    PostMessageW(g.w, WM_WALL, k, (LPARAM)i);
-    return 0;
 }
 
 /* what's imported now, with its pictures */
@@ -246,15 +235,10 @@ static void refresh(void)
             g.cover[k] = cb_art_cover(k, dir);
             g.icon[k] = cb_art_icon(k, dir, 1);
             g.small_[k] = cb_art_icon(k, dir, 0);
-            if (!g.wall_tried[k]) {
-                uintptr_t t = _beginthreadex(NULL, 0, wall_thread, (void *)(INT_PTR)k, 0, NULL);
-                g.wall_tried[k] = 1;
-                if (t) { g.walls++; CloseHandle((HANDLE)t); }
-            }
+            cb_art_icon_file(k, dir);
         } else if (!g.have[k] && had) {
-            drop(&g.cover[k]); drop(&g.icon[k]); drop(&g.small_[k]); drop(&g.wall[k]);
-            drop(&g.scover[k]); drop(&g.sicon[k]); drop(&g.ssmall[k]); drop(&g.swall[k]);
-            g.wall_tried[k] = 0;
+            drop(&g.cover[k]); drop(&g.icon[k]); drop(&g.small_[k]);
+            drop(&g.scover[k]); drop(&g.sicon[k]); drop(&g.ssmall[k]);
         }
     }
     if (g.cur < 0 || !g.have[g.cur]) {
@@ -283,8 +267,8 @@ static void blit(const cb_image *i, int x, int y)
 
 static theme T;         /* the theme being drawn */
 
-static int X(double x) { return g.ox + (int)floor(x * g.s + .5); }
-static int Y(double y) { return g.oy + (int)floor(y * g.s + .5); }
+static int X(double x) { return (int)floor(x * g.s + .5); }
+static int Y(double y) { return (int)floor(y * g.s + .5); }
 static int L(double v) { int k = (int)floor(v * g.s + .5); return k < 1 ? 1 : k; }
 static COLORREF cr(unsigned c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); }
 static RECT R(double x, double y, double w, double h) { RECT r = {X(x), Y(y), X(x + w), Y(y + h)}; return r; }
@@ -415,11 +399,6 @@ static void caption_button(double x, double y, int id)
     int a = X(x) + d, b = Y(y) + d;
 #define BOX(u, v, w, h) fill_dev((RECT){a + L(u), b + L(v), a + L(u) + L(w), b + L(v) + L(h)}, 0)
     if (id == ID_MIN) BOX(4, 9, 6, 2);
-    if (id == ID_MAX && !g.full) { BOX(3, 2, 9, 2); BOX(3, 2, 1, 9); BOX(11, 2, 1, 9); BOX(3, 10, 9, 1); }
-    if (id == ID_MAX && g.full) {
-        BOX(5, 2, 6, 2); BOX(10, 2, 1, 6); BOX(5, 2, 1, 3); BOX(9, 7, 2, 1);
-        BOX(3, 5, 6, 2); BOX(3, 5, 1, 6); BOX(8, 5, 1, 6); BOX(3, 10, 6, 1);
-    }
     if (id == ID_CLOSE) for (int k = 0; k < 7; k++) { BOX(4 + k, 3 + k, 2, 1); BOX(4 + k, 9 - k, 2, 1); }
 #undef BOX
 }
@@ -442,7 +421,7 @@ static void group(double x, double y, double w, double h, const wchar_t *s)
 static void round_dot(double cx, double cy, double rad, unsigned c)
 {
     int x0 = X(cx - rad) - 1, x1 = X(cx + rad) + 1, y0 = Y(cy - rad) - 1, y1 = Y(cy + rad) + 1;
-    double px = g.ox + cx * g.s, py = g.oy + cy * g.s, pr = rad * g.s;
+    double px = cx * g.s, py = cy * g.s, pr = rad * g.s;
     GdiFlush();
     for (int v = max(0, y0); v <= y1 && v < g.ch; v++)
         for (int u = max(0, x0); u <= x1 && u < g.cw; u++) {
@@ -562,29 +541,29 @@ static void icon_at(int k, double x, double y)          /* in a 48 x 48 space, a
     if (i) blit(i, X(x + 24) - i->w / 2, Y(y + 24) - i->h / 2);
 }
 
-static const struct { const wchar_t *text, *keys; int id; } ITEM[3][7] = {
-    {{L"&Play", NULL, ID_PLAY}, {L"&Options...", NULL, ID_OPTIONS}, {L"-"}, {L"A&dd Game...", NULL, ID_ADD},
-     {L"&Remove...", NULL, ID_REMOVE}, {L"-"}, {L"E&xit", NULL, ID_EXIT}},
-    {{L"&Match the Game", NULL, ID_MATCH}, {L"&Windows Standard", NULL, ID_STD}, {L"-"}, {L"&Full Screen", L"F11", ID_FULL}},
-    {{L"&About ChaosBumps Engine...", NULL, ID_ABOUT}}};
+#define NITEM 8
+static const struct { const wchar_t *text; int id; } ITEM[3][NITEM] = {
+    {{L"&Play", ID_PLAY}, {L"&Options...", ID_OPTIONS}, {L"Desktop &Icon", ID_DESK}, {L"-"}, {L"A&dd Game...", ID_ADD},
+     {L"&Remove...", ID_REMOVE}, {L"-"}, {L"E&xit", ID_EXIT}},
+    {{L"&Match the Game", ID_MATCH}, {L"&Windows Standard", ID_STD}},
+    {{L"&About ChaosBumps Engine...", ID_ABOUT}}};
 static const struct { const wchar_t *name; double x, w; } MENU[3] = {{L"&Game", 3, 40}, {L"&View", 43, 36}, {L"&Help", 79, 36}};
 
-static int item_on(int id) { return (id != ID_PLAY && id != ID_OPTIONS && id != ID_REMOVE) || g.cur >= 0; }
+static int item_on(int id) { return (id != ID_PLAY && id != ID_OPTIONS && id != ID_DESK && id != ID_REMOVE) || g.cur >= 0; }
 
 static void draw_menu(int m)
 {
     double h = 6, y = 43;
-    for (int i = 0; i < 7 && ITEM[m][i].text; i++) h += ITEM[m][i].text[0] == L'-' ? 8 : 18;
+    for (int i = 0; i < NITEM && ITEM[m][i].text; i++) h += ITEM[m][i].text[0] == L'-' ? 8 : 18;
     frame(MENU[m].x, 40, 178, h);
-    for (int i = 0; i < 7 && ITEM[m][i].text; i++) {
+    for (int i = 0; i < NITEM && ITEM[m][i].text; i++) {
         if (ITEM[m][i].text[0] == L'-') { rule(MENU[m].x + 4, y + 3, 170); y += 8; continue; }
         int on = item_on(ITEM[m][i].id), hot = g.menu_hot == i;
         if (hot) fill(MENU[m].x + 3, y, 172, 18, T.sel);
         UINT how = DT_SINGLELINE | DT_VCENTER;
         if (!on) { if (hot) text(MENU[m].x + 21, y, 150, 18, ITEM[m][i].text, F_TEXT, T.dis, how); else disabled_text(MENU[m].x + 21, y, 150, 18, ITEM[m][i].text, F_TEXT, how); }
         else text(MENU[m].x + 21, y, 150, 18, ITEM[m][i].text, F_TEXT, hot ? 0xFFFFFF : 0, how);
-        if (ITEM[m][i].keys) text(MENU[m].x + 21, y, 140, 18, ITEM[m][i].keys, F_TEXT, hot ? 0xFFFFFF : 0, how | DT_RIGHT);
-        int tick = (ITEM[m][i].id == ID_MATCH && g.match) || (ITEM[m][i].id == ID_STD && !g.match) || (ITEM[m][i].id == ID_FULL && g.full);
+        int tick = (ITEM[m][i].id == ID_MATCH && g.match) || (ITEM[m][i].id == ID_STD && !g.match) || (ITEM[m][i].id == ID_DESK && g.cur >= 0 && g.linked);
         if (tick) for (int k = 0; k < 7; k++) fill(MENU[m].x + 8 + k, y + 4 + (k < 3 ? 3 + k : 7 - k), 1, 2, hot ? 0xFFFFFF : 0);
         add_hit(MENU[m].x + 3, y, 172, 18, on ? ID_ITEM : ID_NONE, i, 0, letter(ITEM[m][i].text));
         y += 18;
@@ -596,8 +575,7 @@ static void draw_main(void)
     wchar_t s[300];
     frame(0, 0, MAIN_W, MAIN_H);
     title_bar(3, 3, MAIN_W - 6, TITLE, g.cur >= 0 ? scaled(&g.ssmall[g.cur], g.small_[g.cur]) : NULL);
-    caption_button(586, 5, ID_MIN);
-    caption_button(602, 5, ID_MAX);
+    caption_button(602, 5, ID_MIN);
     caption_button(620, 5, ID_CLOSE);
     for (int m = 0; m < 3; m++) {
         if (g.menu == m + 1) fill(MENU[m].x, 21, MENU[m].w, 19, T.sel);
@@ -632,7 +610,7 @@ static void draw_main(void)
         button(372, 230, 100, 23, L"Add Game...", ID_ADD2, 0);
     }
 
-    group(10, 366, 196, 52, L"Desktop theme");
+    group(10, 366, 196, 52, L"Theme");
     sunk(20, 380, 176, 23, T.win);
     text(26, 380, 140, 23, g.match ? L"Match the game" : L"Windows Standard", F_TEXT, 0, LINE);
     { RECT r = R(178, 382, 16, 19); fill_dev(r, T.face); ring(&r, T.hi, T.dk); ring(&r, T.lt, T.sh); }
@@ -731,6 +709,7 @@ static void draw_wizard(void)
             put(s, 900, L"The files the game needs will be copied into the Games folder. Your original is not changed, and you will not need it to play.%ls",
                 g.adding >= 0 && g.found[g.adding] != cb_import_discs(g.adding) ? L"\n\nThis game came on two discs. You will be asked for the other one." : L"");
             para(px, at + 12, 300, s, F_TEXT, 0);
+            check(px, y + 270, 290, L"Put an icon on the desktop", g.want_link, 0, ID_WIZDESK, 0);
         }
         nt = L"&Import";
         break;
@@ -874,15 +853,6 @@ static void draw(void)
     int look = g.match && g.cur >= 0 ? g.cur : CB_NGAMES;
     T = THEME[look];
     g.nhit = 0;
-    if (g.full) {
-        cb_image *w = look < CB_NGAMES ? g.wall[look] : NULL;
-        if (w && !g.swall[look]) {
-            double k = max((double)g.cw / w->w, (double)g.ch / w->h);
-            g.swall[look] = cb_image_scale(w, max(g.cw, (int)(w->w * k)), max(g.ch, (int)(w->h * k)), 1);
-        }
-        if (w && g.swall[look]) blit(g.swall[look], (g.cw - g.swall[look]->w) / 2, (g.ch - g.swall[look]->h) / 2);
-        else fill_dev((RECT){0, 0, g.cw, g.ch}, T.desk);
-    }
     draw_main();
     if (g.dialog) g.nhit = 0;                           /* only the box on top answers */
     if (g.dialog == D_WIZ) draw_wizard();
@@ -894,7 +864,7 @@ static void draw(void)
 
 static void redraw(void) { if (g.w) InvalidateRect(g.w, NULL, FALSE); }
 
-/* --- size and full screen ------------------------------------------------------------------------------------ */
+/* --- size ---------------------------------------------------------------------------------------------------- */
 
 static void make_fonts(void)
 {
@@ -907,11 +877,11 @@ static void make_fonts(void)
     }
 }
 
-static void make_surface(int w, int h, double s)
+static void make_surface(double s)
 {
+    int w = (int)(MAIN_W * s), h = (int)(MAIN_H * s);
     BITMAPINFO b = {{sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB}};
     if (s != g.s || !g.font[0]) { g.s = s; make_fonts(); drop_scaled(); }
-    else for (int k = 0; k < CB_NGAMES; k++) drop(&g.swall[k]);
     if (!g.dc) { g.dc = CreateCompatibleDC(NULL); SetBkMode(g.dc, TRANSPARENT); }
     void *bits = NULL;
     HBITMAP n = CreateDIBSection(g.dc, &b, DIB_RGB_COLORS, &bits, NULL, 0);
@@ -919,31 +889,19 @@ static void make_surface(int w, int h, double s)
     SelectObject(g.dc, n);
     if (g.bmp) DeleteObject(g.bmp);
     g.bmp = n; g.bits = bits; g.cw = w; g.ch = h;
-    g.ox = g.full ? (w - (int)(MAIN_W * s)) / 2 : 0;
-    g.oy = g.full ? (h - (int)(MAIN_H * s)) / 2 : 0;
 }
 
 /* the largest quarter step at which a W x H layout fits */
 static double fit(double w, double h, double lw, double lh) { double k = floor(min(w / lw, h / lh) * 4) / 4; return k < 1 ? 1 : k; }
 
-static void place(int full)
+static void place(void)                                 /* in the middle of its screen */
 {
     MONITORINFO m = {sizeof m};
     GetMonitorInfoW(MonitorFromWindow(g.w, MONITOR_DEFAULTTOPRIMARY), &m);
-    int sw = m.rcMonitor.right - m.rcMonitor.left, sh = m.rcMonitor.bottom - m.rcMonitor.top;
+    if (g.hidden) m.rcWork = (RECT){0, 0, 1600, 1200};
     int ww = m.rcWork.right - m.rcWork.left, wh = m.rcWork.bottom - m.rcWork.top;
-    if (g.hidden) { sw = 1600; sh = 1200; ww = sw; wh = sh; m.rcMonitor = m.rcWork = (RECT){0, 0, sw, sh}; }
-    g.full = full;
-    if (full) {
-        make_surface(sw, sh, fit(sw, sh, 800, 600));
-        SetWindowPos(g.w, NULL, m.rcMonitor.left, m.rcMonitor.top, sw, sh, SWP_NOZORDER | SWP_NOACTIVATE);
-    } else {
-        double s = fit(ww, wh, 800, 640);
-        int w = (int)(MAIN_W * s), h = (int)(MAIN_H * s), x = m.rcWork.left + (ww - w) / 2, y = m.rcWork.top + (wh - h) / 2;
-        if (g.normal.right) { x = g.normal.left; y = g.normal.top; }
-        make_surface(w, h, s);
-        SetWindowPos(g.w, NULL, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    make_surface(fit(ww, wh, 800, 640));
+    SetWindowPos(g.w, NULL, m.rcWork.left + (ww - g.cw) / 2, m.rcWork.top + (wh - g.ch) / 2, g.cw, g.ch, SWP_NOZORDER | SWP_NOACTIVATE);
     redraw();
 }
 
@@ -1169,8 +1127,8 @@ static void play(void)
     set[wcslen(set) - 1] = 0;                           /* no '\' before the closing quote */
     plain_path(dir);
     plain_path(set);
-    if (k == CB_HL) put(cmd, 4 * CB_PATH, L"\"%ls\" \"%ls\\data\" --saves \"%ls\"", exe, dir, set);
-    else put(cmd, 4 * CB_PATH, L"\"%ls\" --settings \"%ls\" \"%ls\"", exe, set, dir);
+    if (k == CB_HL) put(cmd, 4 * CB_PATH, L"\"%ls\" \"%ls\\data\" --icon \"%ls\\" CB_ICON_FILE L"\" --saves \"%ls\"", exe, dir, dir, set);
+    else put(cmd, 4 * CB_PATH, L"\"%ls\" --icon \"%ls\\" CB_ICON_FILE L"\" --settings \"%ls\" \"%ls\"", exe, dir, set, dir);
     if (g.hidden) { message(L"Test", L"%ls", cmd); return; }
     STARTUPINFOW si = {sizeof si};
     PROCESS_INFORMATION pi;
@@ -1187,6 +1145,60 @@ static void play(void)
     CloseHandle((HANDLE)t);
     g.playing = 1;
     ShowWindow(g.w, SW_HIDE);
+}
+
+/* --- icons on the desktop ------------------------------------------------------------------------------------ */
+
+static int link_new(IShellLinkW **s, IPersistFile **f)
+{
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)s))) return 0;
+    if (SUCCEEDED((*s)->lpVtbl->QueryInterface(*s, &IID_IPersistFile, (void **)f))) return 1;
+    (*s)->lpVtbl->Release(*s);
+    return 0;
+}
+
+/* The icon of game K: a shortcut that runs us with --play.  Found by those arguments, so another program's shortcut of
+ * the same name (the original game's, say) is never taken for ours.  OP: 'f' is there one, 'm' make it, 'd' delete it;
+ * 1 = there was / it worked. */
+static int desk_icon(int k, int op)
+{
+    static const wchar_t *const FORM[] = {L"%ls\\%ls.lnk", L"%ls\\%ls (ChaosBumps).lnk"};
+    wchar_t desk[CB_PATH], p[2][CB_PATH], args[CB_PATH], had[CB_PATH], t[CB_PATH];
+    int ours = -1, spare = -1, ok = 0;
+    if (g.hidden) { put(desk, CB_PATH, L"%ls\\Desktop", g.settings); CreateDirectoryW(desk, NULL); }
+    else {
+        wchar_t *d = NULL;
+        if (FAILED(SHGetKnownFolderPath(&FOLDERID_Desktop, 0, NULL, &d))) return 0;
+        put(desk, CB_PATH, L"%ls", d);
+        CoTaskMemFree(d);
+    }
+    put(args, CB_PATH, L"--play %ls", CB_GAME_DIR[k]);
+    IShellLinkW *s;
+    IPersistFile *f;
+    for (int i = 1; i >= 0; i--) {
+        put(p[i], CB_PATH, FORM[i], desk, GAME[k].name);
+        if (GetFileAttributesW(p[i]) == INVALID_FILE_ATTRIBUTES) { spare = i; continue; }
+        if (!link_new(&s, &f)) return 0;
+        if (SUCCEEDED(f->lpVtbl->Load(f, p[i], STGM_READ)) && SUCCEEDED(s->lpVtbl->GetArguments(s, had, CB_PATH)) && !_wcsicmp(had, args)) ours = i;
+        f->lpVtbl->Release(f);
+        s->lpVtbl->Release(s);
+    }
+    if (op == 'f') ok = ours >= 0;
+    else if (op == 'd') ok = ours >= 0 && DeleteFileW(p[ours]);
+    else if ((ours >= 0 || spare >= 0) && link_new(&s, &f)) {       /* one of ours is written anew: the program may have moved */
+        GetModuleFileNameW(NULL, t, CB_PATH);
+        s->lpVtbl->SetPath(s, t);
+        s->lpVtbl->SetArguments(s, args);
+        s->lpVtbl->SetWorkingDirectory(s, g.exe);
+        s->lpVtbl->SetDescription(s, CB_GAME_NAME[k]);
+        cb_import_path(k, g.games, t, CB_PATH);
+        wcsncat(t, L"\\" CB_ICON_FILE, CB_PATH - wcslen(t) - 1);
+        s->lpVtbl->SetIconLocation(s, t, 0);
+        ok = SUCCEEDED(f->lpVtbl->Save(f, p[ours >= 0 ? ours : spare], TRUE));
+        f->lpVtbl->Release(f);
+        s->lpVtbl->Release(s);
+    }
+    return ok;
 }
 
 /* --- what the buttons do ------------------------------------------------------------------------------------- */
@@ -1216,13 +1228,13 @@ static void act(int id, int arg)
     if (id != ID_MENU) { g.menu = 0; if (id != ID_COMBO) g.combo = 0; }
     switch (id) {
     case ID_MIN: ShowWindow(g.w, SW_MINIMIZE); break;
-    case ID_MAX: case ID_FULL:
-        if (!g.full && !g.hidden) GetWindowRect(g.w, &g.normal);
-        place(!g.full);
-        save_own();
-        break;
     case ID_CLOSE: case ID_EXIT: SendMessageW(g.w, WM_CLOSE, 0, 0); return;
-    case ID_MENU: g.menu = was == arg + 1 ? 0 : arg + 1; g.menu_hot = -1; g.combo = 0; break;
+    case ID_DESK:
+        if (g.cur < 0) break;
+        if (!desk_icon(g.cur, desk_icon(g.cur, 'f') ? 'd' : 'm')) message(TITLE, L"The desktop icon can't be changed.");
+        break;
+    case ID_WIZDESK: g.want_link = !g.want_link; set_focus(ID_WIZDESK, 0); break;
+    case ID_MENU: g.linked = g.cur >= 0 && desk_icon(g.cur, 'f'); g.menu = was == arg + 1 ? 0 : arg + 1; g.menu_hot = -1; g.combo = 0; break;
     case ID_ITEM: if (was) act(ITEM[was - 1][arg].id, 0); return;
     case ID_GAME: g.cur = arg; set_focus(ID_GAME, arg); save_own(); break;
     case ID_PLAY: play(); break;
@@ -1238,14 +1250,17 @@ static void act(int id, int arg)
     case ID_ADD: case ID_ADD2: open_wizard(NULL); break;
     case ID_REMOVE:
         if (g.cur < 0) break;
-        message(L"Remove Game", L"Remove %ls from your games?\n\nThe imported copy is deleted. Your saves are kept.", GAME[g.cur].name);
+        message(L"Remove Game", L"Remove %ls from your games?\n\nThe imported copy and its desktop icon are deleted. Your saves are kept.", GAME[g.cur].name);
         g.msg_remove = 1;
         break;
     case ID_YESREMOVE: {
         int k = g.cur;
         close_dialog();
         if (k < 0 || cb_import_remove(k, g.games, &g.report)) message(L"Remove Game", L"%ls", g.report.error);
-        else if (g.report.note[0]) message(L"Remove Game", L"%ls", g.report.note);
+        else {
+            desk_icon(k, 'd');
+            if (g.report.note[0]) message(L"Remove Game", L"%ls", g.report.note);
+        }
         refresh();
         break;
     }
@@ -1357,10 +1372,10 @@ static int can_focus(int id, int arg)
 static void step_item(int step)                         /* the next menu line that isn't a rule */
 {
     int m = g.menu - 1, i = g.menu_hot;
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k <= NITEM; k++) {
         i += step;
-        if (i < 0) i = 6;
-        if (i > 6) i = 0;
+        if (i < 0) i = NITEM - 1;
+        if (i >= NITEM) i = 0;
         if (ITEM[m][i].text && ITEM[m][i].text[0] != L'-') break;
     }
     g.menu_hot = i;
@@ -1369,14 +1384,13 @@ static void step_item(int step)                         /* the next menu line th
 static int key_down(int vk, int alt)                    /* 1 = used */
 {
     int up = vk == VK_UP, dn = vk == VK_DOWN;
-    if (vk == VK_F11 || (alt && vk == VK_RETURN)) { act(ID_FULL, 0); return 1; }
     if (alt && vk == VK_F4) { act(ID_CLOSE, 0); return 1; }
     if (g.menu) {
         if (vk == VK_ESCAPE || vk == VK_MENU || vk == VK_F10) g.menu = 0;
         else if (up || dn) step_item(dn ? 1 : -1);
         else if (vk == VK_LEFT || vk == VK_RIGHT) { g.menu = (g.menu - 1 + (vk == VK_LEFT ? 2 : 1)) % 3 + 1; g.menu_hot = -1; step_item(1); }
         else if (vk == VK_RETURN) { if (g.menu_hot >= 0 && item_on(ITEM[g.menu - 1][g.menu_hot].id)) act(ID_ITEM, g.menu_hot); }
-        else for (int i = 0; i < 7 && ITEM[g.menu - 1][i].text; i++)
+        else for (int i = 0; i < NITEM && ITEM[g.menu - 1][i].text; i++)
             if (letter(ITEM[g.menu - 1][i].text) == vk && item_on(ITEM[g.menu - 1][i].id)) { act(ID_ITEM, i); break; }
         redraw();
         return 1;
@@ -1469,9 +1483,9 @@ static void script_step(void)
     else if (sscanf(line, "alt %d", &x) == 1) { SendMessageW(g.w, WM_SYSKEYDOWN, x, 1 << 29); SendMessageW(g.w, WM_SYSKEYUP, x, 1 << 29); SendMessageW(g.w, WM_SYSKEYUP, VK_MENU, 0); }
     else if (sscanf(line, "wait %d", &x) == 1) g.wait_until = GetTickCount64() + x;
     else if (sscanf(line, "shot %1099[^\n]", arg) == 1) save_shot(arg);
-    else if (sscanf(line, "scale %lf", &s) == 1) { if (g.full) make_surface((int)(800 * s), (int)(600 * s), s); else make_surface((int)(MAIN_W * s), (int)(MAIN_H * s), s); }
+    else if (sscanf(line, "scale %lf", &s) == 1) make_surface(s);
     else if (sscanf(line, "drop %1099[^\n]", arg) == 1) { wchar_t w[CB_PATH]; MultiByteToWideChar(CP_UTF8, 0, arg, -1, w, CB_PATH); if (g.dialog == D_WIZ && g.page == P_DISC) put(g.path[g.src], CB_PATH, L"%ls", w); else open_wizard(w); }
-    else if (!strcmp(line, "idle") && ((g.busy && g.page != P_DISC) || g.walls)) _fseeki64(g.script, -(long long)strlen(line) - 1, SEEK_CUR), g.wait_until = GetTickCount64() + 50;
+    else if (!strcmp(line, "idle") && g.busy && g.page != P_DISC) _fseeki64(g.script, -(long long)strlen(line) - 1, SEEK_CUR), g.wait_until = GetTickCount64() + 50;
     else if (!strcmp(line, "quit")) PostQuitMessage(0);
 }
 
@@ -1491,11 +1505,11 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_ERASEBKGND: return 1;
     case WM_NCHITTEST:                                  /* the title bar moves the window */
-        if (g.full || g.dialog || g.menu) break;
+        if (g.dialog || g.menu) break;
         ScreenToClient(w, &p);
-        if (p.y >= Y(3) && p.y < Y(21) && p.x < X(584)) return HTCAPTION;
+        if (p.y >= Y(3) && p.y < Y(21) && p.x < X(600)) return HTCAPTION;
         break;
-    case WM_NCLBUTTONDBLCLK: if (wp == HTCAPTION) { act(ID_MAX, 0); return 0; } break;
+    case WM_NCLBUTTONDBLCLK: if (wp == HTCAPTION) return 0; break;      /* there is no larger size */
     case WM_LBUTTONDOWN: SetCapture(w); mouse_down(p); return 0;
     case WM_LBUTTONUP: {
         int down = g.down;                              /* ReleaseCapture sends WM_CAPTURECHANGED, which forgets it */
@@ -1528,7 +1542,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     case WM_DEVICECHANGE:
         if (g.dialog == D_WIZ && (wp == DBT_DEVICEARRIVAL || wp == DBT_DEVICEREMOVECOMPLETE)) { first_drive(); redraw(); }
         return TRUE;
-    case WM_DISPLAYCHANGE: if (!g.hidden) { g.normal.right = 0; place(g.full); } return 0;
+    case WM_DISPLAYCHANGE: if (!g.hidden) place(); return 0;
     case WM_DPICHANGED: return 0;
     case WM_TIMER: script_step(); return 0;
     case WM_SCANNED: scanned((struct scan *)lp); redraw(); return 0;
@@ -1544,22 +1558,26 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         close_source();
         if (g.result == 1) close_dialog();
         else { g.page = P_DONE; set_focus(ID_NEXT, 0); }
-        if (!g.result) { refresh(); g.cur = g.adding; save_own(); }
-        redraw();
-        return 0;
-    case WM_WALL:
-        g.walls--;
-        if (g.have[wp]) { drop(&g.wall[wp]); drop(&g.swall[wp]); g.wall[wp] = (cb_image *)lp; }
-        else cb_image_free((cb_image *)lp);
+        if (!g.result) {
+            refresh();
+            g.cur = g.adding;
+            if (g.want_link) desk_icon(g.cur, 'm');
+            save_own();
+        }
         redraw();
         return 0;
     case WM_GAMEOVER:
         g.playing = 0;
+        if (g.once && !wp) { DestroyWindow(w); return 0; }      /* the desktop icon's game is over */
+        g.once = 0;
         ShowWindow(w, SW_SHOW);
         if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
         SetForegroundWindow(w);
         if (wp) message(TITLE, L"%ls stopped unexpectedly (code %08X).", CB_GAME_NAME[lp], (unsigned)wp);
         redraw();
+        return 0;
+    case WM_PLAYNOW:                                    /* a desktop icon, with the launcher already open */
+        if (!g.playing && !g.dialog && wp < CB_NGAMES && g.have[wp]) { act(ID_GAME, (int)wp); act(ID_PLAY, 0); }
         return 0;
     case WM_CLOSE:
         if (g.busy && g.dialog == D_WIZ && (g.page == P_COPYING || g.page == P_DISC || g.disc_scan)) { act(ID_CANCEL, 0); return 0; }  /* stop the copy first */
@@ -1596,13 +1614,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     GetModuleFileNameW(NULL, g.exe, CB_PATH);
     wchar_t *e = wcsrchr(g.exe, L'\\');
     if (e) e[1] = 0;
+    int now = -1;
     for (int i = 1; argv && i + 1 < argc; i += 2) {
-        if (!wcscmp(argv[i], L"--games")) GetFullPathNameW(argv[i + 1], CB_PATH, g.games, NULL);
+        if (!wcscmp(argv[i], L"--play")) { for (int k = 0; k < CB_NGAMES; k++) if (!_wcsicmp(argv[i + 1], CB_GAME_DIR[k])) now = k; }
+        else if (!wcscmp(argv[i], L"--games")) GetFullPathNameW(argv[i + 1], CB_PATH, g.games, NULL);
         else if (!wcscmp(argv[i], L"--settings")) GetFullPathNameW(argv[i + 1], CB_PATH, g.settings, NULL);
         else if (!wcscmp(argv[i], L"--script")) { g.script = _wfopen(argv[i + 1], L"rb"); g.hidden = 1; if (!g.script) return 2; }
     }
     HWND other = g.hidden ? NULL : FindWindowW(CLASS, NULL);
-    if (other) { if (IsIconic(other)) ShowWindow(other, SW_RESTORE); SetForegroundWindow(other); return 0; }
+    if (other) {
+        DWORD pid;
+        GetWindowThreadProcessId(other, &pid);
+        AllowSetForegroundWindow(pid);                  /* it passes this on to the game */
+        if (now >= 0) PostMessageW(other, WM_PLAYNOW, now, 0);
+        else { if (IsIconic(other)) ShowWindow(other, SW_RESTORE); SetForegroundWindow(other); }
+        return 0;
+    }
     if (!g.settings[0]) {
         if (GetEnvironmentVariableW(L"APPDATA", p, CB_PATH - 20) == 0) return 1;
         put(g.settings, CB_PATH, L"%ls\\ChaosBumps", p);
@@ -1610,7 +1637,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (!g.games[0]) find_games();
     ini_path(L"", L"launcher.ini", p);
     g.match = ini_get(p, "matchgame", 1);
-    g.full = ini_get(p, "fullscreen", 1);
     g.cur = ini_get(p, "game", -1);
     if (g.cur < 0 || g.cur >= CB_NGAMES) g.cur = -1;
     g.answer = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -1620,17 +1646,23 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     c.lpfnWndProc = proc;
     c.hInstance = inst;
     c.hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512));
-    c.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
-    c.lpszClassName = CLASS;
+    c.hIcon = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
+    c.hIconSm = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+    c.lpszClassName = g.hidden ? CLASS L"Test" : CLASS;         /* a test is never taken for the open launcher */
     RegisterClassExW(&c);
-    g.w = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, CLASS, TITLE, WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, 0, 0, 640, 536,
+    g.w = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, c.lpszClassName, TITLE, WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, 0, 0, 640, 536,
                           NULL, NULL, inst, NULL);
     if (!g.w) return 1;
     refresh();
     set_focus(g.cur >= 0 ? ID_GAME : ID_ADD, g.cur >= 0 ? g.cur : 0);
-    place(g.full);
+    place();
+    if (now >= 0 && g.have[now]) {
+        g.cur = now;
+        play();
+        g.once = g.playing;
+    } else if (now >= 0) message(TITLE, L"%ls isn't in your games. Choose Add Game to import it.", CB_GAME_NAME[now]);
     if (g.script) SetTimer(g.w, 1, 15, NULL);
-    else { ShowWindow(g.w, show == SW_HIDE ? SW_SHOW : show); SetForegroundWindow(g.w); }
+    else if (!g.once) { ShowWindow(g.w, show == SW_HIDE ? SW_SHOW : show); SetForegroundWindow(g.w); }
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
     return 0;

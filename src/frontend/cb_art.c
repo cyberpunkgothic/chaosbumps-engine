@@ -3,8 +3,8 @@
 /* The launcher's pictures (cb_art.h, doc/frontend.md).
  *   Cover: setup95.exe, resource 111, type "DIB" (a whole BMP file) or HorrorLand's "ZDIB" (the same, packed).
  *   Icon: the .ico beside the game, or the exe's own; by size and colour depth, as the files also hold 1-bit ones.
- *   Wallpaper: HorrorLand, the Full Moon Cafe street (scene wv180); Chaos Island, the palms in intro.smk, its lines
- *   closed up, blurred, and darkened; Mutant, the castle at the end of 1.SMK, lightened. */
+ *   Icon file: those icons again at every size Windows asks for.  The games' own .ico files won't do: at 48 x 48
+ *   Windows would take Chaos Island's cartoon animal. */
 #include "cb_art.h"
 
 #include <math.h>
@@ -12,12 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../core/cb_fsh2.h"
-#include "../core/cb_gsf.h"
-#include "../core/ffmpeg/cb_smk.h"
-
-#define CI_FRAME 860
-#define MU_FRAME 4000
+#include "../core/cb_types.h"
 
 cb_image *cb_image_new(int w, int h)
 {
@@ -205,17 +200,18 @@ static int choose(const u8 *e, int n, int step, int size)
     return best;
 }
 
-cb_image *cb_art_icon(int g, const wchar_t *gdir, int big)
+/* the 48 x 48 in Chaos Island's files is another game's cartoon animal, so its size is fixed here */
+static const struct { const wchar_t *ico, *exe, *id; int big; } A[CB_NGAMES] = {
+    {L"setup\\hland.ico", L"setup95.exe", MAKEINTRESOURCEW(102), 48},
+    {L"setup\\lwk.ico", L"setup\\CIsland.exe", MAKEINTRESOURCEW(102), 32},
+    {L"SETUP\\GOOSE2.ICO", L"SETUP\\goose2.exe", L"GOOSE2_ICON", 32}};
+
+static cb_image *icon_of(int g, const wchar_t *gdir, int size)          /* the one of just that size, or NULL */
 {
-    /* the 48 x 48 in Chaos Island's files is another game's cartoon animal, so its size is fixed here */
-    static const struct { const wchar_t *ico, *exe, *id; int big; } A[CB_NGAMES] = {
-        {L"setup\\hland.ico", L"setup95.exe", MAKEINTRESOURCEW(102), 48},
-        {L"setup\\lwk.ico", L"setup\\CIsland.exe", MAKEINTRESOURCEW(102), 32},
-        {L"SETUP\\GOOSE2.ICO", L"SETUP\\goose2.exe", L"GOOSE2_ICON", 32}};
     wchar_t p[CB_PATH];
     size_t n;
     cb_image *i = NULL;
-    int size = big ? A[g].big : 16, k;
+    int k;
     _snwprintf(p, CB_PATH, L"%ls\\%ls", gdir, A[g].ico);
     p[CB_PATH - 1] = 0;
     u8 *d = whole_file(p, &n);
@@ -234,164 +230,56 @@ cb_image *cb_art_icon(int g, const wchar_t *gdir, int big)
         }
         FreeLibrary(m);
     }
-    if (!i && !big) { cb_image *b = cb_art_icon(g, gdir, 1); i = cb_image_scale(b, 16, 16, 0); cb_image_free(b); }
     return i;
 }
 
-/* --- wallpapers ---------------------------------------------------------------------------------------------- */
-
-static int utf8(const wchar_t *w, char *out, int n) { return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, n, NULL, NULL) > 0; }
-
-/* NAME out of disk1.cfs or disk2.cfs (fopen takes UTF-8: the launcher sets that locale) */
-static u8 *from_archives(const wchar_t *gdir, const char *name, size_t *n)
+cb_image *cb_art_icon(int g, const wchar_t *gdir, int big)
 {
-    for (int k = 1; k <= 2; k++) {
-        wchar_t p[CB_PATH];
-        char q[CB_PATH * 3];
-        cb_fsh2 a;
-        _snwprintf(p, CB_PATH, L"%ls\\data\\disk%d.cfs", gdir, k);
-        p[CB_PATH - 1] = 0;
-        if (!utf8(p, q, sizeof q) || cb_fsh2_open(&a, q)) continue;
-        const cb_fsh2_entry *e = cb_fsh2_find(&a, name);
-        u8 *d = e ? cb_fsh2_read(&a, e, n) : NULL;
-        cb_fsh2_close(&a);
-        if (d) return d;
-    }
-    return NULL;
-}
-
-/* fill W x H with S, cutting what's over; CX = how far across the cut is taken from (0 left, 1 right) */
-static cb_image *cover(const cb_image *s, int w, int h, double cx)
-{
-    double k = s ? max((double)w / s->w, (double)h / s->h) : 1;
-    cb_image *b = s ? cb_image_scale(s, max(w, (int)(s->w * k + .5)), max(h, (int)(s->h * k + .5)), 1) : NULL, *d = b ? cb_image_new(w, h) : NULL;
-    for (int y = 0, x0 = d ? (int)((b->w - w) * cx) : 0, y0 = d ? (b->h - h) / 2 : 0; d && y < h; y++)
-        memcpy(d->px + (size_t)y * w, b->px + (size_t)(y + y0) * b->w + x0, (size_t)w * 4);
-    cb_image_free(b);
-    return d;
-}
-
-static void blur(cb_image *i, int r)                    /* box, twice each way: near enough a Gaussian */
-{
-    int big = max(i->w, i->h);
-    unsigned *t = malloc((size_t)big * 4);
-    for (int pass = 0; t && pass < 4; pass++) {
-        int across = pass & 1, n = across ? i->w : i->h, m = across ? i->h : i->w, st = across ? 1 : i->w;
-        for (int l = 0; l < m; l++) {
-            unsigned *p = i->px + (size_t)l * (across ? i->w : 1);
-            for (int k = 0; k < n; k++) {
-                unsigned c[3] = {0}, cnt = 0;
-                for (int q = max(0, k - r); q <= min(n - 1, k + r); q++, cnt++) {
-                    unsigned v = p[(size_t)q * st];
-                    c[0] += v >> 16 & 255; c[1] += v >> 8 & 255; c[2] += v & 255;
-                }
-                t[k] = 0xFF000000 | c[0] / cnt << 16 | c[1] / cnt << 8 | c[2] / cnt;
-            }
-            for (int k = 0; k < n; k++) p[(size_t)k * st] = t[k];
-        }
-    }
-    free(t);
-}
-
-static cb_image *smk_frame(u8 *d, size_t n, int frame)
-{
-    cb_smk *v = d ? cb_smk_open(d, n) : NULL;
-    cb_image *i = NULL;
-    int ok = v != NULL, stride;
-    for (int k = 0; ok && k <= frame && k < (int)v->frames; k++) ok = cb_smk_next(v) >= 0;
-    if (ok && (i = cb_image_new((int)v->width, (int)v->height)) != NULL) {
-        const uint8_t *px = cb_smk_pixels(v, &stride);
-        const uint32_t *pal = cb_smk_palette(v);
-        for (int y = 0; y < i->h; y++) for (int x = 0; x < i->w; x++) i->px[y * i->w + x] = 0xFF000000 | pal[px[y * stride + x]];
-    }
-    if (v) cb_smk_close(v);
+    cb_image *i = icon_of(g, gdir, big ? A[g].big : 16);
+    if (!i && !big) { cb_image *b = icon_of(g, gdir, A[g].big); i = cb_image_scale(b, 16, 16, 0); cb_image_free(b); }
     return i;
 }
 
-static cb_image *make_wall(int g, const wchar_t *gdir)
-{
-    size_t n;
-    cb_image *s = NULL, *d = NULL;
-    if (g == CB_HL) {
-        u8 *f = from_archives(gdir, "wv180.gsf", &n);
-        cb_gsf gs;
-        if (!f) return NULL;
-        memset(&gs, 0, sizeof gs);
-        if (!cb_gsf_load(&gs, f, n)) {
-            const cb_obj *sc = cb_gsf_scene(&gs);
-            if (sc && sc->pixels && (s = cb_image_new((int)sc->w, (int)sc->h)) != NULL)
-                for (u32 k = 0; k < sc->w * sc->h; k++) {
-                    const u8 *c = sc->palette + sc->pixels[k] * 3;
-                    s->px[k] = 0xFF000000 | c[0] << 16 | c[1] << 8 | c[2];
-                }
-        }
-        cb_gsf_free(&gs);
-        d = cover(s, 800, 600, .78);
-    } else if (g == CB_CI) {
-        u8 *f = from_archives(gdir, "intro.smk", &n);
-        cb_image *a = smk_frame(f, n, CI_FRAME);
-        free(f);
-        if (a) {                                        /* each line was shown twice; the picture is rows 33-206 of 240 */
-            int top = a->h * 33 / 240, rows = a->h * 174 / 240;
-            cb_image *c = cb_image_new(a->w, rows);
-            if (c) memcpy(c->px, a->px + (size_t)top * a->w, (size_t)rows * a->w * 4);
-            s = cb_image_scale(c, a->w, rows * 2, 1);
-            cb_image_free(c);
-        }
-        cb_image_free(a);
-        d = cover(s, 800, 600, .5);
-        if (d) {
-            blur(d, 2);
-            for (int k = 0; k < 800 * 600; k++) {
-                unsigned p = d->px[k];
-                d->px[k] = 0xFF000000 | (p >> 16 & 255) * 11 / 20 << 16 | (p >> 8 & 255) * 11 / 20 << 8 | (p & 255) * 11 / 20;
-            }
-        }
-    } else {
-        wchar_t p[CB_PATH];
-        _snwprintf(p, CB_PATH, L"%ls\\DATA\\1.SMK", gdir);
-        p[CB_PATH - 1] = 0;
-        u8 *f = whole_file(p, &n);
-        s = smk_frame(f, n, MU_FRAME);
-        free(f);
-        d = cover(s, 800, 600, .5);
-        for (int k = 0; d && k < 800 * 600; k++) {      /* a night scene, and mostly behind the window: lighter */
-            unsigned c = d->px[k], o = 0xFF000000;
-            for (int b = 0; b < 24; b += 8) { unsigned v = (c >> b & 255) * 8 / 5; o |= min(v, 255) << b; }
-            d->px[k] = o;
-        }
-    }
-    cb_image_free(s);
-    return d;
-}
 
-cb_image *cb_art_wall(int g, const wchar_t *gdir)
+/* --- one icon file for the desktop and the game's window ------------------------------------------------------ */
+
+static void le(u8 *p, unsigned v, int n) { for (int i = 0; i < n; i++) p[i] = (u8)(v >> 8 * i); }
+
+int cb_art_icon_file(int g, const wchar_t *gdir)
 {
+    static const int SIZE[] = {16, 20, 24, 32, 40, 48, 64, 96, 128, 256};
+    enum { N = sizeof SIZE / sizeof SIZE[0] };
     wchar_t p[CB_PATH];
-    size_t n;
-    _snwprintf(p, CB_PATH, L"%ls\\wallpaper.bmp", gdir);
+    u8 head[6 + 16 * N] = {0, 0, 1, 0, N};
+    _snwprintf(p, CB_PATH, L"%ls\\" CB_ICON_FILE, gdir);
     p[CB_PATH - 1] = 0;
-    u8 *d = whole_file(p, &n);
-    cb_image *i = d && n > 54 && d[0] == 'B' ? dib(d + 14, n - 14, 40, 0) : NULL;
-    free(d);
-    if (i || (i = make_wall(g, gdir)) == NULL) return i;
-    FILE *f = _wfopen(p, L"wb");
-    if (f) {
-        size_t row = ((size_t)i->w * 3 + 3) / 4 * 4;
-        struct { BITMAPFILEHEADER f; BITMAPINFOHEADER b; } h;       /* packed to 2 by windows.h: 14 + 40 */
-        u8 *r = calloc(row, 1);
-        memset(&h, 0, sizeof h);
-        h.f.bfType = 0x4D42; h.f.bfOffBits = 54; h.f.bfSize = (DWORD)(54 + row * i->h);
-        h.b.biSize = 40; h.b.biWidth = i->w; h.b.biHeight = i->h; h.b.biPlanes = 1; h.b.biBitCount = 24;
-        fwrite(&h.f, 14, 1, f);
-        fwrite(&h.b, 40, 1, f);
-        for (int y = i->h - 1; r && y >= 0; y--) {
-            for (int x = 0; x < i->w; x++) { unsigned c = i->px[y * i->w + x]; r[x * 3] = (u8)c; r[x * 3 + 1] = (u8)(c >> 8); r[x * 3 + 2] = (u8)(c >> 16); }
-            fwrite(r, row, 1, f);
-        }
-        int bad = !r || ferror(f);
-        free(r);
-        if (fclose(f) || bad) DeleteFileW(p);
+    if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) return 0;
+    cb_image *big = cb_art_icon(g, gdir, 1);
+    FILE *f = big ? _wfopen(p, L"wb") : NULL;
+    unsigned at = sizeof head;
+    for (int i = 0; i < N; i++) {                       /* 32-bit pictures with an alpha channel, and an empty mask */
+        int n = SIZE[i], mask = (n + 31) / 32 * 4 * n;
+        u8 *e = head + 6 + 16 * i;
+        e[0] = e[1] = (u8)n;                            /* 256 is written 0 */
+        le(e + 4, 1, 2); le(e + 6, 32, 2); le(e + 8, 40 + n * n * 4 + mask, 4); le(e + 12, at, 4);
+        at += 40 + n * n * 4 + mask;
     }
-    return i;
+    int ok = f && fwrite(head, sizeof head, 1, f) == 1;
+    for (int i = 0; ok && i < N; i++) {
+        int n = SIZE[i];
+        size_t len = 40 + (size_t)n * n * 4 + (size_t)(n + 31) / 32 * 4 * n;
+        cb_image *s = n == 16 ? cb_art_icon(g, gdir, 0) : n <= big->w ? icon_of(g, gdir, n) : NULL;
+        if (!s) s = cb_image_scale(big, n, n, 0);
+        u8 *b = s ? calloc(len, 1) : NULL;
+        if (b) {
+            le(b, 40, 4); le(b + 4, n, 4); le(b + 8, 2 * n, 4); le(b + 12, 1, 2); le(b + 14, 32, 2);
+            for (int y = 0; y < n; y++) memcpy(b + 40 + (size_t)(n - 1 - y) * n * 4, s->px + (size_t)y * n, (size_t)n * 4);
+        }
+        ok = b && fwrite(b, len, 1, f) == 1;
+        free(b);
+        cb_image_free(s);
+    }
+    cb_image_free(big);
+    if (f && (fclose(f) || !ok)) { DeleteFileW(p); ok = 0; }
+    return ok ? 0 : -1;
 }

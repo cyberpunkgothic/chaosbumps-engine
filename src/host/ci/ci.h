@@ -12,6 +12,8 @@
 #define CI_H 480
 
 void lg(const char *fmt, ...);                  /* cihost.c: timestamped log line */
+extern const char ci_window_title[];            /* and its whole name, for the window */
+extern char ci_icon_path[MAX_PATH];             /* ci_ddraw.c: --icon FILE, the window's icon (the launcher's icon.ico) */
 extern const char ci_game_name[];               /* the host's game, for our own messages ("Chaos Island") */
 DWORD ci_ms(void);                              /* cihost.c: ms since the host started (the log's clock) */
 extern int g_trace;

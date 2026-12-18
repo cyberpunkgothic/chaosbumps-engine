@@ -9,6 +9,7 @@
 #include <windows.h>
 
 enum { CB_HL, CB_CI, CB_MU, CB_NGAMES };
+#define CB_ICON_FILE L"icon.ico"         /* in a game's folder; made by the launcher (cb_art.c) */
 #define CB_PATH 1024
 
 typedef struct cb_source cb_source;

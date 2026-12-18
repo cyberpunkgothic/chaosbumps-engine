@@ -62,13 +62,19 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
 
 ## The launcher (`src/frontend/cb_launcher.c`, `build\ChaosBumpsEngine.exe`, 18 December 2026)
 
-- **Drawing:** one bitmap in the mock-up's units (640 x 536 window, 800 x 600 desktop) times a scale in quarter steps that
-  fits the screen. Everything, boxes and menus too, is drawn by us; only Browse opens a Windows dialog.
-- **Full screen (the default, F11 or the maximise button):** the game's wallpaper with the window in the middle, as in the
-  mock-up. Otherwise just the window, on the user's own desktop. Remembered in `launcher.ini` with the theme and last game.
-- **Pictures (`cb_art.c`):** read from the imported game. Wallpapers: HorrorLand, scene `wv180` (Full Moon Cafe); Chaos
-  Island, frame 860 of `intro.smk`; Mutant, frame 4000 of `1.SMK` (the castle, without the hand). Made once, in the
-  background (up to 3 s), and kept as `wallpaper.bmp` in the game's folder, which Remove deletes.
+- **Drawing:** one bitmap in the mock-up's units (640 x 536) times a scale in quarter steps that fits the screen.
+  Everything, boxes and menus too, is drawn by us; only Browse opens a Windows dialog.
+- **Always a window** (the user, 18 December 2026): no full screen, so no wallpapers either. The first version had both.
+- **Pictures (`cb_art.c`):** read from the imported game.
+- **Icons (the user, 18 December 2026: every game has its own on the desktop, title bar, and so on):** the launcher writes
+  `icon.ico` in the game's folder, 16 to 256 pixels, each from the best original picture. The games' own `.ico` files won't
+  do: at 48 x 48 Windows would show Chaos Island's cartoon animal. The launcher passes it to the players (`--icon`), which
+  set the title bar and taskbar sizes separately, and name their windows with the game's whole name.
+- **Desktop icons:** "Put an icon on the desktop" when importing (ticked), or Game > Desktop Icon. A shortcut that runs the
+  launcher with `--play HorrorLand` (`ChaosIsland`, `Mutant`): it stays out of sight and ends with the game. Ours are known
+  by those arguments, so another shortcut of the same name is left alone. Remove takes ours away.
+- **The program files** carry the engine's own icon and each game's name (`src/frontend/version.rc2`), as no game art may be
+  in what we give out.
 - **Playing:** runs `chaosbumps.exe`, `cihost.exe`, or `muhost.exe` (from `bin`, its own folder, or `x86`), hides, and comes
   back when the game ends. An exit code other than 0 is reported; the hosts give 0 whenever the game ends itself.
 - **Games folder:** `Games` beside the program, or `%LOCALAPPDATA%\ChaosBumps\Games` if that can't be written.
@@ -76,7 +82,7 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
 - **Tests:** `--games DIR --settings DIR --script FILE` runs it without showing a window (commands at the top of the source).
   Clicks and keys go through the window procedure: the first version's called the click code directly, and so missed that
   no button answered the mouse (ReleaseCapture sends WM_CAPTURECHANGED, which dropped the click; found by the user).
-  `tools/test_launcher.py` clicks every control.
+  `tools/test_launcher.py` clicks every control. Desktop icons made in a test go in its settings folder's `Desktop`.
 
 ## The importer (`src/frontend/cb_import.c`, 18 December 2026)
 

@@ -674,6 +674,21 @@ BOOL WINAPI ci_GetCursorPos(POINT *p)
     return TRUE;
 }
 
+/* The window's name and icons: the game's whole name, and for each place (title bar, taskbar and Alt+Tab) the picture of
+ * the right size.  Without --icon the game's own icon stays. */
+char ci_icon_path[MAX_PATH];
+
+static void name_window(HWND w)
+{
+    SetWindowTextA(w, ci_window_title);
+    for (int big = 0; big < 2 && ci_icon_path[0]; big++) {
+        int n = GetSystemMetrics(big ? SM_CXICON : SM_CXSMICON);
+        HANDLE i = LoadImageA(NULL, ci_icon_path, IMAGE_ICON, n, n, LR_LOADFROMFILE);
+        if (i) SendMessageA(w, WM_SETICON, big ? ICON_BIG : ICON_SMALL, (LPARAM)i);
+        else lg("icon %s (%d): error %lu", ci_icon_path, n, GetLastError());
+    }
+}
+
 /* the game asks for a full-screen top-most pop-up; we make it an ordinary window, the largest whole multiple
  * of 640 x 480 that fits the desktop's work area (at least 1x), centred */
 static void make_window(HWND w)
@@ -696,6 +711,7 @@ static void make_window(HWND w)
     SetWindowPos(w, HWND_NOTOPMOST, wa.left + (wa.right - wa.left - ww) / 2, wa.top + (wa.bottom - wa.top - wh) / 2,
                  ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     lg("window made %d x %d (picture %dx)", ww, wh, k);
+    name_window(w);
     enable_close(w);
     lg("Close in the system menu: %s", GetMenuState(GetSystemMenu(w, FALSE), SC_CLOSE, MF_BYCOMMAND) & MF_GRAYED
        ? "still greyed" : "enabled");
