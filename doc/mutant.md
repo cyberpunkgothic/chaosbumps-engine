@@ -189,7 +189,7 @@ The user watched the intro in `build\x86\muhost.exe`:
 Unlike HorrorLand (Indeo 3.2 videos are 24-bit, and the original showed them in 256 colours), Mutant has no
 hidden colour:
 - **Videos:** every video the game plays is Smacker, which is always 256 colours per frame. The movie table
-  (0x4DF988, 70 entries of 0x1E bytes) also names `wtalk320.avi`, `17.avi`, and `pinkey01.avi` (four times). None
+  (0x4DF988, 80 entries of 0x1E bytes) also names `wtalk320.avi`, `17.avi`, and `pinkey01.avi` (four times). None
   is on the disc: they're leftovers. The Cinepak path (ICOpen 'vidc'/'CVID', `movie\video.cpp`) decodes to an
   8-bit 320x240 surface anyway. SmackColorRemap (to the video's own palette, 254 colours) moves 2 of the
   intro's colours to near ones; that's the only loss.
@@ -205,8 +205,21 @@ hidden colour:
 - **Music** isn't waveOut: the 26 `DATA\*.WAV` tunes are read with mmio (0x464E50) and streamed into a
   DirectSound buffer (88200 bytes, 22050 Hz 8-bit mono, flags 0xE8), so it already plays through our
   `ci_dsound.c`. A `--wav` recording has sound every second from the castle on (peaks 8000-20000).
-- **The waveOut code** (0x46613C) is the AVI player's audio. None of the AVIs it names are on the disc, so it
-  never runs. Nothing to do.
+- **The waveOut code** (0x46613C) is the AVI player's audio. None of the AVIs it names are on the disc. Nothing
+  to do.
+- **Does the game ask for the AVIs? (checked 18 December 2026)** The movie table at 0x4DF988 has 80 entries
+  (0-0x4F, 0x1E bytes each; not 70). AVI entries: 1 `wtalk320.avi`, 2 `17.avi`, 3, 4, 24, and 33
+  `pinkey01.avi`. The only reader is the movie player 0x436DA4, which takes the number in EDX; its 84 call sites
+  all pass constants. Of the AVI numbers only **33** is ever asked for:
+  - 0x444F15, in the player object's message handler (0x444460, vtable 0x4D9A74, set up at 0x43FA6C): on
+    message 0x20E, if the player's heading (+0x46) is within 0xFA4 of 0x2000 and +0x56 (high word) > 0x800.
+  - Message 0x20E is sent only by the enemy in `game\enemies\flo.cpp` (0x412B12): on its message 0x4C, when its
+    byte +0x60 is 1. Whether any level has such a Flo, and in that spot, isn't known yet.
+  - 1, 2, 3, 4, and 24 are never asked for.
+  - **A missing AVI is harmless:** test with `--poke 11500:4df988=5023801` (New Game's entry 0 pointed at
+    `pinkey01.avi`). The runlog says "Error: cannot open movie ...pinkey01.avi", the movie is skipped, and the
+    game carries on to the castle. No crash, no message box. The same happens on a real install, so this is the
+    original's behaviour.
 - **Saved games** are `save.00`-`save.09` ("G2SV" header, then the name; 0x439700 scans them) in the game's own
   folder (SETUP). muhost now sends them to the settings folder, like goose2.ini: CreateFileA, DeleteFileA, and
   GetFileAttributesA go through `redirect()`. Checked: Save, slot 1, typed "TEST", Enter wrote
