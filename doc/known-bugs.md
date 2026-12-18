@@ -1,7 +1,8 @@
 # Known bugs reported for the three games (outside sources)
 
 Collected 12 December 2026 from what was published at the time. Our own finds from the shipped files are in
-[horrorland-oddities.md](horrorland-oddities.md) and [chaosisland-oddities.md](chaosisland-oddities.md).
+[horrorland-oddities.md](horrorland-oddities.md), [chaosisland-oddities.md](chaosisland-oddities.md), and
+[mutant-oddities.md](mutant-oddities.md).
 
 **Sources.** Microsoft handled DreamWorks Interactive's support (manufacturing, sales and support; DWI was a
 Microsoft / DreamWorks SKG joint venture), so the official bug lists are:
@@ -45,9 +46,13 @@ video cards, Windows NT or AutoRun are left out below: our hosts replace all of 
 | No hot keys for unit groups. | Laprad | A missing feature, not a bug. |
 | The desktop stays at 640 x 480 after quitting; black or grey start screen; hang at the DreamWorks logo on slow PCs; "Could not initialize DirectSound". | FAQ; KB Q177712, Q177496, Q177711, Q175944, Q181665 | Not applicable: our host never switches the display mode or uses real DirectX, and mixes its own sound. |
 
-## Attack of the Mutant (for later: the game isn't hosted yet)
+## Attack of the Mutant
 
-| Bug | Source | Note for when we get there |
+Hosted since step 7. Checked 18 December 2026: see [mutant-oddities.md](mutant-oddities.md) ("The 1997 reports,
+checked"). In short: the runaway player is the joystick (bad centring, 25 % dead zone), not saves; the countdown
+really is sound only; the exe doesn't import Wsock32.
+
+| Bug | Source | Note from before hosting |
 |---|---|---|
 | **The character runs forward or keeps turning left with no input.** Causes given: an uncalibrated joystick, or **a damaged saved game** (`Save.00`-`Save.09` in `Program Files\DreamWorks Interactive\Mutant`). Fix: calibrate, untick Joystick/Gamepad in Settings > Controls, or delete the bad save. | FAQ; KB Q177055 | Check how a save can be damaged and what in it steers the player; centre the joystick ourselves; maybe validate saves on load. |
 | The "Countdown to Total World Conversion" can't be heard with Sound Volume off. Critical timers and hints are sound only ("can be played to completion without sound"). | FAQ; KB Q173478 | A design gap: consider an on-screen timer or captions. |
