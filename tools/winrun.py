@@ -6,7 +6,7 @@
                                        [--keys "SECS:keys;..."] [--fresh] [--img IMG]
 
 PACK is a folder holding the Win95 hard-disk image (*.img, or HDD/*.img) and CD/*.iso, e.g.
-"D:/Desktop/DreamWorks reference/HorrorLand (DOSBox)".  The disk image is copied to .tmp/winrun/<pack>.img
+"HorrorLand (DOSBox)".  The disk image is copied to .tmp/winrun/<pack>.img
 first (Windows writes to it), so the pack is never touched; --fresh re-copies it, otherwise a previous
 copy is reused (faster, but carries over state from earlier runs).  --img boots a given image (e.g. a copy
 with test saves imported, see doc/formats.md "The shell") as it is.

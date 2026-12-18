@@ -323,7 +323,7 @@ and PROGRAMMING at 100,60.
   - the game CD `CD\JPC.iso`, byte for byte `CIsland.iso`;
   - the machine: a Pentium on a 430VX board, S3 ViRGE/375, AWE32, Voodoo, 128 MB.
 - **The copy was checked:** the disk, CD, PCem.exe and config SHA-1s match the pack. The original pack in
-  `D:\Desktop\DreamWorks reference` isn't touched.
+  the reference folder isn't touched.
 - **Windowed:** the pack's own `Run.bat` adds `--fullscreen`.
 - **To rebuild:** copy the pack's folder over `.tmp\ciref` again.
 - **First use planned:** measure the original's frame rate.

@@ -262,7 +262,7 @@ HorrorLand opening 4.7, a scene 6.9, maze 10 3.9. Mutant with the fix, same tool
 
 ## Reference copy (18 December 2026)
 
-- The user's pack `D:\Desktop\DreamWorks reference\GB2\Install-GB2.exe` (+ `.D01`, `.D02`, about 489 MB) is a
+- The user's pack `Install-GB2.exe` (+ `.D01`, `.D02`, about 489 MB) is a
   Collection Chamber Clickteam Install Creator installer. It was unpacked **without running it** by
   `tools/cicx.py` into `.tmp\muref` (111 files, 757.7 MB, every file's zlib/bzip2 stream complete at its listed
   size). The original pack is never touched.

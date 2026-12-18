@@ -6,8 +6,11 @@ Plays three DreamWorks Interactive games on 64-bit Windows 10 and 11, from your 
 - *The Lost World: Chaos Island* and *Goosebumps: Attack of the Mutant* (both 1997), by running the original programs
   with our own graphics, sound, and input around them.
 
-A launcher imports the games from discs, disc images, or folders. [MANUAL.md](MANUAL.md) is for players; the rest of this
-page is for developers. No game files are included.
+**Download:** [the latest release](https://github.com/cyberpunkgothic/chaosbumps-engine/releases/latest). Unzip it, run `ChaosBumpsEngine.exe`, and add your games from
+their discs, disc images, or folders. No game files are included.
+
+[MANUAL.md](MANUAL.md) is for players: adding games, options, keys, and what has been fixed in each game. The rest of this
+page is for developers.
 
 Build (Windows, Visual Studio 2022 Build Tools): `tools\get_sdl3.bat` once (SDL 3.4.22), then `build.bat`, `build_ci.bat`,
 and `build_mu.bat`. `python tools\package.py` then makes the folder and zip that people get.
@@ -48,7 +51,7 @@ renderer (doc/maze.md).
   Player test options: `--click X,Y@MS`, `--move X,Y@MS` (the pointer; either turns the real mouse off),
   `--pan DX,FRAMES@MS` (a scripted pan, mouse off), `--dump DIR,MS`
   (the screen every MS of scene time), `--raw OUT.s16` (the sound sent to the device), `--256`, `--sharp` (actor videos as the original drew them).
-- `doc/formats.md` - file formats and engine behaviour, worked out from the game files and `gb.exe`.
+- `doc/` - working notes, in which "the user" is the author. `formats.md` - file formats and engine behaviour, worked out from the game files and `gb.exe`.
 - `tools/` - Python tools (run with the project `.venv`):
   - `package.py` - the finished folder and zip; `test_launcher.py` - clicks every control of the launcher.
   - `fsh2.py` - `.cfs` archive reader; `gsf.py` - scene files; `gvd.py` - video files; `gbhash.py` - name hashes.
@@ -70,6 +73,16 @@ renderer (doc/maze.md).
 - `build/` - preview clips and screenshots (contain game footage).
 - `third_party/` - SDL3 (fetched by `tools\get_sdl3.bat`).
 - `.venv/`, `.tmp/` scratch.
+
+## How this was made
+
+This project is a collaboration between its author and an AI: Claude (by Anthropic), working through Claude Code. The AI
+wrote most of the code, tools, and documentation under the author's direction, including the reading of the original
+programs and file formats, and drew the icon. The author set the goals and made the design decisions: which games to
+include, what the launcher should be, which of the originals' bugs are put right and which are kept, how Chaos Island's
+allies should help each other, and where the original look stays on offer. He also judged the results against the original
+games and play-tested the builds, finding many of the problems himself. Commits made with the AI's help carry a
+`Co-Authored-By: Claude` line.
 
 ## Licence
 

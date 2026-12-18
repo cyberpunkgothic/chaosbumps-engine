@@ -149,7 +149,7 @@ These were all in the original games. Look away if you'd rather find them yourse
 
 ## Licence
 
-ChaosBumps Engine is copyright © 2026 cyberpunkgothic. It is free software under the GNU General Public License, version 2 or later, and comes with no warranty. It uses video decoders from FFmpeg (GNU Lesser General Public License, version 2.1 or later) and SDL 3 (zlib licence). The full texts are in the `Licences` folder.
+ChaosBumps Engine is copyright © 2026 cyberpunkgothic. It is free software under the GNU General Public License, version 2 or later, and comes with no warranty. It uses video decoders from FFmpeg (GNU Lesser General Public License, version 2.1 or later) and SDL 3 (zlib licence). The full texts are in the `Licences` folder, and the source code is at https://github.com/cyberpunkgothic/chaosbumps-engine.
 
 This is an unofficial fan project. It isn't affiliated with or endorsed by DreamWorks, Scholastic, Parachute Press, or Universal. The games and their names belong to their owners.
 
