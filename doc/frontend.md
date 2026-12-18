@@ -20,8 +20,11 @@ quality options: they were for slow PCs, and it always runs at full detail. The 
 | Keep the pointer inside the game (F10) | `mouselock=1` | `mouselock=1` | `mouselock=1` |
 | Full-colour videos (F9) | `fullcolour=1` | - | - |
 | Smooth actor videos | `smoothactors=1` | - | - |
-| Fill in the missing lines in videos (F9) | - | `interlaced=0` | - |
+| Deinterlace videos (F9) | - | `interlaced=0` | - |
 | W, A, S, and D | `wasd=1` (mazes, tank game) | `keyscroll=1` (scrolls the map, arrows too) | `wasd=1` |
+
+"Deinterlace" is the user's wording, because people know it: really the black lines between the video's lines are filled by
+doubling each line.
 
 The programs' own defaults are the same except full screen, which is off until chosen; the frontend must write
 `fullscreen=1` when it imports a game.
