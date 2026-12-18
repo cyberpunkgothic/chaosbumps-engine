@@ -6,7 +6,7 @@ in `src/host/ci`, shared). Build: `build_mu.bat [OUTDIR]` -> `build\x86\muhost.e
 
 ## The disc
 
-`MUTANT.iso` (the user's) extracted to `.tmp/work/mu` (419 MB; `SETUP\directx` left out):
+`MUTANT.iso` (the developer's) extracted to `.tmp/work/mu` (419 MB; `SETUP\directx` left out):
 
 - `SETUP\goose2.exe` (16 September 1997, 5.4 MB), `GOOSE2.INI`, `SMACKW32.DLL` (23 September 1996).
 - `DATA\`: 68 `.SMK` videos, 26 `.WAV`, `GOOSE2.ID` (the CD's marker file), and `DX\<n>\` world folders
@@ -30,7 +30,7 @@ in `src/host/ci`, shared). Build: `build_mu.bat [OUTDIR]` -> `build\x86\muhost.e
   `<Data Drive>data\goose2.id` (0x491F3E). If that fails it tries every drive A-Z for a CD-ROM holding it, then shows
   "Missing CD" (Retry / Cancel). Ours: the data folder.
 - "PID": the copyright screen (0x48B360) shows the product ID Setup saved, or "Attack of the Mutant is not /
-  properly installed" without one (the user saw this in the first build). Only text, not a licence check, as
+  properly installed" without one (the developer saw this in the first build). Only text, not a licence check, as
   Chaos Island's "Unlicenced Copy". Ours: "ChaosBumps Engine".
 - DirectDraw: SetCooperativeLevel 0x51, 640 x 480 x 8, one back buffer; system-memory surfaces 640 x 480,
   320 x 240 (video), 480 x 24 (two strips).
@@ -51,7 +51,7 @@ in `src/host/ci`, shared). Build: `build_mu.bat [OUTDIR]` -> `build\x86\muhost.e
 
 ## First play-test (17 December 2026)
 
-The user watched the intro in `build\x86\muhost.exe`:
+The developer watched the intro in `build\x86\muhost.exe`:
 
 - **Crash at the end of the intro** (0x466EA8 reading 0x1B). The game prints SmackSummary's figures to its
   debug log after a video (0x466C43). Its SmackSum is 20 dwords on the stack (ebp-0x60 to -0x10), with the video's
@@ -128,7 +128,7 @@ The user watched the intro in `build\x86\muhost.exe`:
 
 ## Play-test 2 (17 December 2026): mouse fine, WASD, sound effects
 
-- User: the mouse feels fine, arrow keys work, and the mouse turns the view in the 3D scene. Asked for WASD; no sound effects.
+- The developer: the mouse feels fine, arrow keys work, and the mouse turns the view in the 3D scene. Asked for WASD; no sound effects.
 - **The game's own log:** the command-line word `abracadabra` (`muhost ... -- abracadabra`) makes it write
   `runlog.txt` in SETUP (DAT_005169A7, 0x4975F0), and likely its debug keys too (DAT_005169A0: F1 help, F2 frame
   rate, F3 detail, F4 letterbox). It showed "sound not loaded (pdsb==0, sound 16(WALK_TILE_1))" for every effect.
@@ -240,9 +240,9 @@ hidden colour:
 - `--stats` in the castle: Flip, Blt, Lock, and the text calls all 25.0 a second; **timeGetTime about 30 million
   a second**: the spin keeps one CPU core busy the whole time the 3D game runs (and during movies the
   GetVerticalBlankStatus spin, see above).
-- Window X / Alt+F4: the shared confirm ("Quit Attack of the Mutant?") checked by the user.
+- Window X / Alt+F4: the shared confirm ("Quit Attack of the Mutant?") checked by the developer.
 
-### CPU fix (user's request, 18 December 2026)
+### CPU fix (the developer's request, 18 December 2026)
 
 - **3D game:** `patch_frame_wait` replaces the 23-byte spin at 0x493A17 with a call to `frame_wait`, which
   sleeps (1 ms timer, `timeBeginPeriod(1)`) until 2 ms before the game's due time, yields the rest, and gives the
@@ -262,19 +262,19 @@ HorrorLand opening 4.7, a scene 6.9, maze 10 3.9. Mutant with the fix, same tool
 
 ## Reference copy (18 December 2026)
 
-- The user's pack `Install-GB2.exe` (+ `.D01`, `.D02`, about 489 MB) is a
+- The developer's pack `Install-GB2.exe` (+ `.D01`, `.D02`, about 489 MB) is a
   Collection Chamber Clickteam Install Creator installer. It was unpacked **without running it** by
   `tools/cicx.py` into `.tmp\muref` (111 files, 757.7 MB, every file's zlib/bzip2 stream complete at its listed
   size). The original pack is never touched.
 - Contents: DOSBox SVN-Daum renamed `Run.exe`, `dosbox.conf` (S3 Trio64, Pentium, dynamic core, `cycles=max 105%`,
   512 MB, Glide emulation, windowed, Direct3D output), Windows 95 on `250.img`, and the CD as `CD\GB2.iso`
   (label "Mutant OEM"). Its goose2.exe is byte-identical to ours.
-- `MutantReference.bat` (project root, not in git) checks for `.tmp\muref\250.img` and runs
+- `MutantReference.bat` (local, not published) checks for `.tmp\muref\250.img` and runs
   `Run.exe -conf dosbox.conf` there. Shut Windows 95 down before closing DOSBox (Ctrl+F9).
 - Frame rate in the reference: the game's own counter (debug mode with `abracadabra` on the command line, then
   F2), the same one used for ours (25 fps cap).
 
-## Palette ends: castle windows (user's play-test, 18 December 2026)
+## Palette ends: castle windows (the developer's play-test, 18 December 2026)
 
 - **Bug:** the lit windows above the castle door (the "eyes") were black in ours, white in the reference copy.
 - **Cause:** goose2 makes its palette with `CreatePalette(DDPCAPS_8BIT)` only (flags 0x4, no `DDPCAPS_ALLOW256`).
@@ -283,18 +283,18 @@ HorrorLand opening 4.7, a scene 6.9, maze 10 3.9. Mutant with the fix, same tool
 - **Fix (ci_ddraw.c `pal_lock_ends`):** palettes made without ALLOW256 keep 0 black and 255 white on create and
   every SetEntries; GetCaps returns the real flags. Castle now matches the reference. Chaos Island asks for
   ALLOW256 (0x44), so it is unchanged: screenshots at 5, 20, and 30 s are identical to the old build.
-- **User confirmed** (18 December 2026). It also fixed the lobby vases: their highlight's centre was black, now
+- **The developer confirmed** (18 December 2026). It also fixed the lobby vases: their highlight's centre was black, now
   white as meant. Any other black spot in a highlight or light was probably this same bug.
 - **Frame cap in the reference:** the pack's goose2.exe is byte-identical, so the same 40 ms limiter (0x493A17)
   caps it at 25 fps; on slow hardware it can only run slower, never faster.
 
 ## Next
 
-The 3D game itself: a play-test by the user (levels, enemies, costume pieces, saving inside a level, the ending),
+The 3D game itself: a play-test by the developer (levels, enemies, costume pieces, saving inside a level, the ending),
 with the reference copy above to compare against.
 
 ## Options (18 December 2026)
 
-The frontend shows no quality options for Mutant (the user's choice): `goose2.ini` already starts at full detail. New in
+The frontend shows no quality options for Mutant (the developer's choice): `goose2.ini` already starts at full detail. New in
 `settings.ini`: `wasd=0` turns W, A, S, and D off (default on; both checked at the castle). Test runs (`--settings`) get a
 private copy of the game's "already running" lock, so they can go side by side.

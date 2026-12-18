@@ -35,7 +35,7 @@ from gbhash import gbhash
 import hltank
 
 ANIM_MS = 66                    # gb.exe 0x411308: object lists tick every 0x42 ms
-FPS = 30                        # our engine's loop rate (user, 10 December 2026; the original had no cap)
+FPS = 30                        # our engine's loop rate (the developer, 10 December 2026; the original had no cap)
 FRAME_MS = 1000 / FPS
 ONFRAME, BACKGROUND, POINTER = gbhash('ONFRAME'), gbhash('BACKGROUND'), gbhash('POINTER')
 LEAVING, DROP, OVER, EXIT = gbhash('LEAVING'), gbhash('DROP'), gbhash('OVER'), gbhash('EXIT')
@@ -551,7 +551,7 @@ class VM:
         return True
 
     def sunglasses_covered(self, h):
-        """Our fix, not the original's (asked for by the user, 12 December 2026; Microsoft KB Q158339; as
+        """Our fix, not the original's (asked for by the developer, 12 December 2026; Microsoft KB Q158339; as
         cb_vm.c).  hp340's sunglasses drops (#56D1EE5E/5F left statue, #56D1EE60/61 right) remove the pair
         before checking whether that statue is already covered ($80000087 / $80000088), so a second pair was
         destroyed and the scarab refused for good.  Ours skips the drop: the pair stays in the hand."""
@@ -562,7 +562,7 @@ class VM:
         return False
 
     def collapse_recoil(self, h):
-        """Our fix, not the original's (asked for by the user, 12 December 2026; as cb_vm.c).  vk700: at the
+        """Our fix, not the original's (asked for by the developer, 12 December 2026; as cb_vm.c).  vk700: at the
         ceiling's collapse (#059BA3C2) the mummy #554D4DA6 always recoils from the torch.  In gb.exe that needs
         a torch click in the ~130 ms between the third hit and the collapse; otherwise it is attacking.  It goes
         into its in-place push #56E1E70F (a37-a52, frames 0-15), from the frame it is on if already being
@@ -1071,7 +1071,7 @@ class VM:
         60 / (measured frame rate + 1), at most 64.  The game measured frames / elapsed ms; on our fixed clock
         that is ceil(1000 / frame ms) - 1 (30 fps: 29, so 32 / 16 / 8 px a frame).  Then the 66 ms clock catches
         up (0x41124F), so animations, the shake and animation-posted events go on through a scripted pan and the
-        purse slide, which call this every step (vk700's mummy flails during the collapse pan, as the user saw
+        purse slide, which call this every step (vk700's mummy flails during the collapse pan, as the developer saw
         in the original, 12 December 2026); after a pass there is nothing left to catch up."""
         sc = self.scene
         if sc is None:
@@ -1921,7 +1921,7 @@ def draw_overlay(vm, o, im):
     im.paste(fr.crop((l, t, r, b)), (vm.screen_x(o) + o['rect'][0] + l, o['y'] + o['rect'][1] + t - pic_y), mask)
 
 
-HEADROOM_DB = 6                 # our engine's choice (user, 10 December 2026): mix 6 dB below the original
+HEADROOM_DB = 6                 # our engine's choice (the developer, 10 December 2026): mix 6 dB below the original
 
 
 def limit(v, full=32767.0, knee=0.8):

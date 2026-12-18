@@ -2,7 +2,7 @@
 
 A once-over of the shipped files (12 December 2026), from the fan-prepacked copy in `.tmp/work/ci`
 (`data\disk1.cfs`, `data\disk2.cfs`, `setup\CIsland.exe`, `Readme.txt`, `AUTORUN.INF`), done the same way as
-[horrorland-oddities.md](horrorland-oddities.md). Scratch work (not in git) is in `.tmp/ciaudit/`: archive
+[horrorland-oddities.md](horrorland-oddities.md). The working files are kept locally in `.tmp/ciaudit/`: archive
 listings `disk1.lst` / `disk2.lst`, `exe_strings.txt`, every ldf/ast/udf/txt/pal file in `all/`, `unref.txt`
 (archive entries no ldf or exe string names), `ldfrefs.txt` (every ldf name and the code that loads it), and
 Ghidra decompiles `ci_*.c`. The hidden screens were checked live in our host with the test aids `--hold` and
@@ -109,7 +109,7 @@ Ghidra decompiles `ci_*.c`. The hidden screens were checked live in our host wit
 
 ### Second pass (17 December 2026)
 
-Done after the user finished Mission 10 and asked for another sweep. The string table was read with its IDs
+Done after the developer finished Mission 10 and asked for another sweep. The string table was read with its IDs
 (`.tmp/cicheck/strings.txt`, 220 strings), the level chains and settings compared across Easy (`levelNa`),
 Medium (`levelNb`) and Hard (`levelN`) (Easy / Medium / Hard start `level1a` / `level1b` / `level1`, and the
 Direct Load list labels them the same way).
@@ -138,12 +138,12 @@ Direct Load list labels them the same way).
   right number for each mission (3, 2, 3, 3, 3, 3, 2, 2, 2, 2, 2, 1; 0x4459C0); the 36 general tips all come
   round (`NextTip` wraps at 36, 0x445C3E).
 - **The 1997 review's save bug** (team members off screen when saving missing after a load) didn't happen for
-  the user either: Mission 10 save, Sarah sent to the far side of the map, saved, loaded, and she was there.
+  the developer either: Mission 10 save, Sarah sent to the far side of the map, saved, loaded, and she was there.
   Probably fixed before release.
 
 #### Fixed in ours (17 December 2026)
 
-The user's call: fix the chain, mirror the difficulty mix-ups, fix the typos but leave the Research Assistant /
+The developer's call: fix the chain, mirror the difficulty mix-ups, fix the typos but leave the Research Assistant /
 Graduate Student names. All in `cihost.c` as the game runs; the game's files are untouched.
 
 - **Level files** (`LDF_FIXES`): the game reads a `.ldf` one value at a time (opener 0x41AF50, value reader
@@ -198,13 +198,13 @@ code builds from patterns (`levelN-pre.ldf`, `credits_*N`, `*a.smk` low-res vide
 
 Mission 2 starts with part of the map revealed as a hint. It's meant to be the dock where the ship waits
 (objective "reach the dock"; `level2-end.ldf` proximity sensor ID 0 at tile 20, 25), but the shipped game
-reveals a rock out at sea in the far bottom-right corner instead. The user found this, and it happens in the
+reveals a rock out at sea in the far bottom-right corner instead. The developer found this, and it happens in the
 original too: in PCem, and in a video of the 1997 game. The reveal is hard-coded in the level2 class set-up
 (0x403DF0, shared by the normal, easy and medium Mission 2 and the developers' `steve` levels). It marks cells
 explored (map cell 0x42D590(map, x, y), byte +3, bit 2; the `clear` cheat sets the same bit everywhere) in a
-fixed triangle, x >= 22 and x + y >= 49. **Ours (the user's call):** cihost patches 0x403E45 to skip that loop
+fixed triangle, x >= 22 and x + y >= 49. **Ours (the developer's call):** cihost patches 0x403E45 to skip that loop
 and reveal, instead, x 18-22 and y 26-27 just below the dock (10 cells: the end of the pier and the
-ship; tightened to the user's sketch). The dock's row and those above stay dark: the minimap shows units in explored cells, three hunter scouts
+ship; tightened to the developer's sketch). The dock's row and those above stay dark: the minimap shows units in explored cells, three hunter scouts
 camp at 19-20, 22-24. The original hint gave no enemies away. Saves made in Mission 2 keep the reveal they
 were made with. Found with the new `--dump MS:FILE` test aid (writable memory) and the minimap.
 
@@ -216,12 +216,12 @@ sample (17 December 2026: forced with `--poke 18000:47BD58=9`, where 0x47BD58 pi
 table at 0x477808 and is random while out of 0-9, plus the cheat console's `lose`). The long pause before the
 music is the game's streamer (0x43D610 / tick 0x43D8F0 / fill 0x43D7B0): a 2 s looping buffer in quarter-second
 chunks; at end of file it fills silence and calls Play(0), so the buffer plays to its end. The music waits for
-that, and with a 2.51 s line that's about 1.6 s of padding. Shorter lines end near the buffer's end. The user
+that, and with a 2.51 s line that's about 1.6 s of padding. Shorter lines end near the buffer's end. The developer
 decided to leave both as they are (the other game-over lines are fine).
 
 ## Team members don't help each other (as designed; read 17 December 2026)
 
-The user saw idle team members standing next to a teammate who was being killed. The original's code does exactly
+The developer saw idle team members standing next to a teammate who was being killed. The original's code does exactly
 this; there is no "help a teammate" logic anywhere:
 
 - A hit (unit step 0x44EA30, attack state 2) only calls the victim's vtable +0xE4 "I've been hit" method. Nobody
@@ -235,7 +235,7 @@ this; there is no "help a teammate" logic anywhere:
   for 0x46DCC0's class). The team vtable is only 0x130 long and has neither. The team's step function (0x4222C0)
   has no case for idle (9), so an idle member never looks for enemies.
 
-So a member only fights when you order it to, or when it's hit itself. Unchanged in ours unless the user
+So a member only fights when you order it to, or when it's hit itself. Unchanged in ours unless the developer
 decides otherwise.
 
 Ours, first version (165a74b, superseded): idle teammates within 3 tiles used the victim's own rule, and the
@@ -277,7 +277,7 @@ level7-end.ldf:
   while they stand still (e.g. fighting), wild dinosaurs and hunters re-check what they see (tick 0x438750 /
   0x429540 over the list at +0xC0). An item's score (0x434520) grows as it gets closer, and if it beats the current
   action's priority (+0xA8: chase 60, attack 80) they switch. So a helper who joins a fight it can't win becomes
-  the next target. User's call (17 December 2026): when the group would lose, the helpers run as well.
+  the next target. The developer's call (17 December 2026): when the group would lose, the helpers run as well.
 
 ### Ours: allies help as a group (17 December 2026)
 
@@ -340,7 +340,7 @@ danger yet, so when the group would lose, nobody moves.
 
 ## Hidden timers (read 17 December 2026)
 
-The user remembered a hidden timer on the power plant mission. There isn't one, in that mission or any other.
+The developer remembered a hidden timer on the power plant mission. There isn't one, in that mission or any other.
 
 - **Where a timer would be:** each mission's script is a level class (factory 0x42BD20; Mission N uses `levelN`).
   The level files hold no time key, only spawn delays. Every place a script sets "lost" (its +0xC = 2) was read:
@@ -377,7 +377,7 @@ The user remembered a hidden timer on the power plant mission. There isn't one, 
   | Supply drop (`AIRDROP` at 18, 9; set by the script, 0x409A00) | 600 (~9.3 min) | 240 (~3.7 min) | | 4 |
 
   Mission 11's supply drop is 900 / 180, 2 drops (0x409C50).
-- **First guess (wrong):** a jeep or tank killing Eddie (15 health) on the way. The user ruled it out: it happens at
+- **First guess (wrong):** a jeep or tank killing Eddie (15 health) on the way. The developer ruled it out: it happens at
   the end of the mission, with the whole map seen, every hunter building gone, and the whole team, Eddie included,
   alive and on screen on the way to the plant. So it's still unexplained.
 - **How a mission ends:** only through the script's result (+0xC). Each frame 0x420D0C sees it non-zero, posts a
@@ -391,7 +391,7 @@ The user remembered a hidden timer on the power plant mission. There isn't one, 
   (Missions 7 and 10), and nothing takes a unit off the map except death (0x42CE20 is called only from corpse
   removal at 0x452852 and 0x4529DC).
 - **Lose watch (17 December 2026):** cihost now logs the script's counters and the game's team slots every 100 ms.
-  On a loss it writes the last snapshots and a memory dump (`lose-N.dmp`), so the user's next Mission 10 loss will
+  On a loss it writes the last snapshots and a memory dump (`lose-N.dmp`), so the developer's next Mission 10 loss will
   show which check fired (see the test-aid table in [chaosisland.md](chaosisland.md)).
 - **First try ended in a crash (17 December 2026, 54 minutes in, Mission 10):** a desktop notification took focus,
   and the game crashed on the click back. EXCEPTION C0000005 at 0x00030000 (a jump into junk), return address
@@ -401,13 +401,13 @@ The user remembered a hidden timer on the power plant mission. There isn't one, 
   updated, or its target had been. No dump was taken; cihost now writes `crash.dmp` on the first crash. Log kept
   in `.tmp/cicrash/m10-crash-2026-12-17.log`. Not yet known whether the original does it too or the ally help
   makes it likelier.
-- **Second try, completed (17 December 2026):** the user cleared Mission 10 completely (every egg, crate, and
+- **Second try, completed (17 December 2026):** the developer cleared Mission 10 completely (every egg, crate, and
   airdrop, every hunter, dinosaur, and hunter building, the whole map), then sent everyone to the plant one by one
   and won. The mission ran 65 minutes 48 seconds (from the tips box at 17 s to the plant video at 3,965 s; one
   save at 611 s). The lose watch saw no loss and nothing crashed. Log kept in
-  `.tmp/cicrash/m10-complete-2026-12-17.log`. So there's no timer of an hour or less, and the user's earlier game
+  `.tmp/cicrash/m10-complete-2026-12-17.log`. So there's no timer of an hour or less, and the developer's earlier game
   overs (in the original, years ago) are still unexplained.
-- **Music stopped** while the user was away near the end. Mission 10 makes only one track available (level file
+- **Music stopped** while the developer was away near the end. Mission 10 makes only one track available (level file
   "Audio Track 5"), the player opens it with looping on, and the game also restarts it whenever the buffer stops
   (0x40C1F0, from the screen tick 0x41BC80). In a test, the track played on unbroken for 5 minutes, paused with
   focus loss (state 3), and came back on focus. Not reproduced. cihost now logs music changes (music watch).

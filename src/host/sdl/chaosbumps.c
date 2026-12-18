@@ -449,7 +449,7 @@ static void settings_save(void)
     fclose(f);
 }
 
-/* Mouse lock (ours, user's request 2026-12-12): while the window has focus the pointer is kept inside the
+/* Mouse lock (ours, the developer's request 2026-12-12): while the window has focus the pointer is kept inside the
  * picture, so it can sit right on the edge, where the pan is fastest, instead of leaving the window and
  * stopping the pan.  Windows lifts it when the window loses focus (Alt+Tab); F10 switches it, remembered. */
 static void mouse_lock_update(app *a)
@@ -1020,7 +1020,7 @@ int main(int argc, char **argv)
     if (want_full < 0) want_full = set_fullscreen;    /* as it was left last time */
     if (want_full) SDL_SetWindowFullscreen(a.win, true);
     if (a.npans || a.nclicks || a.maze_keys || a.dump_dir || a.raw)
-        set_mouselock = 0;                          /* scripted test runs never hold the user's mouse (not saved) */
+        set_mouselock = 0;                          /* scripted test runs never hold the developer's mouse (not saved) */
     mouse_lock_update(&a);
     cb_vm_set_slots(a.vm, slot_read, slot_write, NULL);
     for (int s = 0; s < a.nscenes; s++)
@@ -1084,7 +1084,7 @@ int main(int argc, char **argv)
         }
         if (d) cb_vm_scroll_by(a.vm, d);
         {   /* the tank game reads the arrows and Shift as they are held (GetAsyncKeyState); WASD as well is ours
-             * (user's request, 12 December 2026).  Space fires through the scene's KEY_SPACE, as in the original. */
+             * (the developer's request, 12 December 2026).  Space fires through the scene's KEY_SPACE, as in the original. */
             const bool *ks = SDL_GetKeyboardState(NULL);
             cb_vm_set_keys(a.vm, (ks[SDL_SCANCODE_LEFT] || (set_wasd && ks[SDL_SCANCODE_A]) ? CB_TANK_LEFT : 0)
                                  | (ks[SDL_SCANCODE_RIGHT] || (set_wasd && ks[SDL_SCANCODE_D]) ? CB_TANK_RIGHT : 0)

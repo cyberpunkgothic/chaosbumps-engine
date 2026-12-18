@@ -7,7 +7,7 @@ Working notes. Little-endian throughout.
 Used by Goosebumps: Escape from HorrorLand (`disk1.cfs`, `disk2.cfs`) and The Lost World: Chaos Island
 (`disk1.cfs`, `disk2.cfs`). Attack of the Mutant does not use it (loose files).
 
-**No disc swap in ours (the user's decision, 12 December 2026).** gb.exe opens one disc's archive at a
+**No disc swap in ours (the developer's decision, 12 December 2026).** gb.exe opens one disc's archive at a
 time, and when a file is on the other disc it draws "Please insert disk %i into the drive. Press Enter
 when ready..." (0x4065B0, using `index.mdi` and `diskid.N`). It does this even on the fan-merged disc,
 which has both archives; the first time is between the forest and Vampire Village (bb310, `xx_vv.gvd`,
@@ -393,14 +393,14 @@ video player (its +0x18 = the current video's script).
   shown only when it is what's held (with an item held the original would show both; not checked). The
   player moves the real mouse too (cb_vm_take_warp).
 - **Sprites and the black bands:** scene sprites stay inside the picture's rows, but the hand shows over
-  the bands (both seen in the original by the user, 10 December 2026). The sprite draw's own cull (0x444678 /
+  the bands (both seen in the original by the developer, 10 December 2026). The sprite draw's own cull (0x444678 /
   0x44467C) is against the full 640 x 480 screen, so the cut to the picture is elsewhere (not found). Ours:
   screen-fixed sprites (flag 1, which the hand and anything held have) are cut only by the screen, the rest
   by the picture.
 - **Pan** (0x411B50): range R = +0x30; a target below 8 on a wrapping picture means R; the step is -8 when
   the scroll is above the target by less than R / 2 or below it by more, else +8 (0 when there); then 8 px per
   drawn frame (no timer: speed depended on the PC) until within 8 or R / 8 frames. Each frame runs the edge
-  scroll, **which also runs the 66 ms ticks, catching up** (0x4111F0 -> 0x404920, same clock as the pass; found 12 December 2026 after the user saw vk700's mummy flail during the collapse pan in the original), so animations, the shake and animation-posted events go on through a pan and the purse slide. Both VMs: `anim_catchup` at the end of `edge_scroll`.
+  scroll, **which also runs the 66 ms ticks, catching up** (0x4111F0 -> 0x404920, same clock as the pass; found 12 December 2026 after the developer saw vk700's mummy flail during the collapse pan in the original), so animations, the shake and animation-posted events go on through a pan and the purse slide. Both VMs: `anim_catchup` at the end of `edge_scroll`.
   With game +0x34 clear it does one still frame even when already there; we do none. Each step parks
   the pointer at (320, 0) with SetCursorPos, so the edge scroll inside it scrolls nothing (its ticks still run); both VMs do this and
   the player moves the real mouse there (10 December 2026).
@@ -424,7 +424,7 @@ video player (its +0x18 = the current video's script).
   the drop number. The VM stops with CB_STOP_MAZE after the video; the player plays the maze and calls
   cb_vm_maze_end, which sets the mazes-won bits and the tokens and loads where the exit leads (or the scene
   the drop left).
-- **Maze-drop sound sync (our fix, not the original's; the user's request, 10 December 2026).** All 18 drops
+- **Maze-drop sound sync (our fix, not the original's; the developer's request, 10 December 2026).** All 18 drops
   play the fall sound #33C7BE27 (5.4 s, identical bytes everywhere; 1.6 s of silence, the slide, the grate's
   clank from 4.54 s) and then a video whose last frame, the biggest change, is the grate flying open: frame
   64 of the 65-frame wv*r1 videos (4.27 s), 65 of the 66-frame ones (4.33 s), 33 of dc900r1 (2.2 s). In the
@@ -435,7 +435,7 @@ video player (its +0x18 = the current video's script).
 - **Frame rate (our choice, 10 December 2026): a fixed 30 fps loop.** The original loop had no cap, so panning
   and everything run per frame (ONFRAME handlers, e.g. wack's moles: each idle mole has a 1-in-101 chance a
   frame) went faster on faster PCs. At 30 fps wv100's opening pan (128 steps) takes 4.3 s and a mole comes up
-  about every 3.4 s (60 fps: 2.1 s and 1.7 s, which the user found too fast). `hlvm --fps N` compares;
+  about every 3.4 s (60 fps: 2.1 s and 1.7 s, which the developer found too fast). `hlvm --fps N` compares;
   `build/preview/fps_compare_wv100_pan.mp4` and `fps_compare_wack_moles.mp4` show 60 vs 30 side by side.
   The 66 ms animation clock and the video clocks don't depend on it.
 
@@ -589,7 +589,7 @@ current block script (0x4108A0), during the one pass it lives. In the scene's sc
   for the whole pause: blocks load as frames are shown, 0x41CED2 in 0x41CBB0) lie over 46-55 % of each hot
   spot and have no handler, but they never take the click: a video scene has no scene picture (height 0), so
   the 0x4051D0 band leaves only row 240 "inside the picture", and everywhere else only flag-0x1000 objects can
-  be hit. The click falls through to the hot spot, so clicking the glowing pocket works, as the user remembers
+  be hit. The click falls through to the hot spot, so clicking the glowing pocket works, as the developer remembers
   from the original. (A first reading missed this and predicted the glows would swallow clicks.)
 - Coordinates: object and hot-spot positions, and the click point, are **screen** coordinates (640 x 480;
   the 0x4051D0 band is `(480 - picture height) / 2` above and below the picture). A full-screen 320 x 172
@@ -727,7 +727,7 @@ request that op 1E sub 1 left in game +4 after each one. At the end it unloads, 
 
 **Options** (`options.gsf`; switch 0x42083C): the menu reads SAVE GAME, LOAD GAME, CONTINUE, RESTART, SCORE, ABOUT, QUIT. 0 = **quit** (+0x54 = 1, the
 quit flag); 1 = continue (back); 2 = save (calls the stow 0x40F850 first, but the options menu has already parked the game's held object and
-holds its own pointer, so it does nothing: a held item stays held in the save; user-tested with the chalk,
+holds its own pointer, so it does nothing: a held item stays held in the save; tested by the developer with the chalk,
 13 December 2026); 3 = restore; 4 = new game (clear every variable 0x40BCE0, mazes
 won = 0, drop a held item, reload `purse.gsf`, go to `ENTRY.GSF`); 5 = show the page named in a2
 (`score.gsf`, `about.gsf`; 0x420860 runs it the same way).
@@ -847,7 +847,7 @@ audio chunks but no preload/WAVEFORMAT: the maze entrances (wv101r1, wv102r1, wv
 frame 16; bb110s1a, bb311r1, hp*r1, vk*s1, vv*r1: 29392 from frame 17). With no preload gb.exe skips the
 WAVEFORMAT and never makes the video's sound buffer (0x41D9F2 jumps past 0x412550, its only caller), and the
 frame-audio code tests the buffer and drops the audio (0x41C7DE, 0x41D3A9): **these tracks are never heard**.
-Found 10 December 2026 when the user heard a hiss over wv220's trash-can fall that the original doesn't have.
+Found 10 December 2026 when the developer heard a hiss over wv220's trash-can fall that the original doesn't have.
 
 **Object blocks** (gb.exe 0x41C8D0; 147 blocks in 18 files, all parse exactly): a list of objects as in `.gsf`
 files: type 0x15 = the script for this stretch of video (92), type 0x11 = hot spots on the video (64), type 6 =
@@ -892,7 +892,7 @@ the display; its 66 ms wait is a poll timeout, not the clock. The clock stops wh
 (0x41D3F7), but nothing waits for it. A video scene's loop (0x411A2C) ends there, the player is closed
 (0x41D350, no wait), and the goto (0x411C50) loads the next scene with the last frame still on screen,
 so any hold after a transition video is the next scene's load time (vk700.gsf is 2.1 MB); no timed hold was
-found (checked 11 December 2026 for vk710r1, after the user saw the ringless hand held in the original;
+found (checked 11 December 2026 for vk710r1, after the developer saw the ringless hand held in the original;
 3-4 s there and after Lizzy's fire video). **Our fix:** the player holds a transition's last frame 2 s
 (`TRANSITION_HOLD_MS`, cb_vm.c; not when skipped, Space ends it). hlvm stops at the video's end as before. The approved opening preview (15 fps) is right;
 `hlvm` uses 1000/15 ms for 66.
@@ -911,7 +911,7 @@ too. On undamaged frames the two decoders agree to 1.3/255. Preview:
 778, 780, 785) and `build/preview/dc850r1_frame777_damage.mp4` (frames 726-831 side by side, normal then
 quarter speed).
 
-**Our decoder** (10 December 2026, user's choice): FFmpeg's `indeo3.c` taken as source into
+**Our decoder** (10 December 2026, the developer's choice): FFmpeg's `indeo3.c` taken as source into
 `src/core/ffmpeg/` (FFmpeg n9.1, LGPL 2.1+; changes listed in its README), behind `cb_iv3_*`. `cbtool iv3`
 gives **byte-identical** yuv410p output to FFmpeg 9.0.2 for all 253 Indeo videos (82,872 pictures). The only
 frame it rejects is dc850r1's 777 above (the player holds 776). `hpwvl`'s last six chunks (1020-1025) hold
@@ -923,7 +923,7 @@ Colour: BT.601, limited range, chroma interpolated between the 4 x 4 block centr
 `-sws_flags bilinear+accurate_rnd+full_chroma_int` exactly on wv100v1sm and to within 2/255 elsewhere.
 ffmpeg's default (fast) conversion is about 2/255 darker throughout (flat grey Y 112 gives 110 there, 112
 here; the "(110, 110, 110)" grey above was read through the fast path). **The 256-colour look** (the
-user's option) maps video colours to the nearest colour of the screen palette (the scene's; a bare video's
+the developer's option) maps video colours to the nearest colour of the screen palette (the scene's; a bare video's
 own).
 
 **Smooth actor videos (our choice, 10 December 2026).** In full colour the player draws cut-out (matte)

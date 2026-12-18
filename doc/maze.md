@@ -1,7 +1,7 @@
 # The 3D mazes (HorrorLand) - working notes
 
 Started 11 December 2026. What the maze game is, as far as decoded; addresses are gb.exe's. Disassembly
-scratch: `.tmp/maze/re/` (not in git; `dumpall.py EXE START END` disassembles past data bytes).
+scratch: `.tmp/maze/re/` (kept locally; `dumpall.py EXE START END` disassembles past data bytes).
 
 ## Files (disk1.cfs / disk2.cfs)
 
@@ -236,7 +236,7 @@ Plaza (with 0xC0000012 = 0x56333087), and hp100 sets it again on the first walk 
 clears it, so in the original those five drops shut for good early on. For reference shots,
 `MazeReference.bat`'s disk has the save "PLAZA MAZES" (slot 5): hp100 at scroll 3728, by hp102, with the
 flag clear (built from "MAZE TEST" by `.tmp/plazasave/make.py`, 11 December 2026). Checked with it by
-the user: a Plaza maze gate that sits slightly out of line with its walls is the same in the original
+the developer: a Plaza maze gate that sits slightly out of line with its walls is the same in the original
 (level data, not our renderer): leave it.
 
 ## Our implementation (src/core/cb_maze.c) and what is still to do
@@ -248,7 +248,7 @@ the user: a Plaza maze gate that sits slightly out of line with its walls is the
 - Ours, to be checked against the original: **the renderer** (a column ray caster: walls by their
   textures and heights, floors and ceilings from the nearest wall's side, sprites standing on the floor at
   their texture size in world units; rows outside the view left black). **Matched on 11 December 2026 to
-  a DOSBox-X capture of maze 3's start** (`MazeReference.bat`, not in git: the original with a save at the
+  a DOSBox-X capture of maze 3's start** (`MazeReference.bat`, kept locally: the original with a save at the
   village trash can): equal-angle columns as gb.exe's; a vertical scale of 470 and the horizon at row 236
   (door frame edges within 3 pixels); shade step = distance^2 / 90000 (fitted on floor, walls and the
   door frame; the original's own rule not found). A per-pixel depth buffer, so tokens and the beast hide
@@ -349,7 +349,7 @@ the user: a Plaza maze gate that sits slightly out of line with its walls is the
   sequence (dx -3 a step), and if his getrect x is in 1600-1700 (the broken pillar) the pillar sequence and
   the roof fall follow. He starts at x -1568, so he only reaches the pillar's x after the per-pass wrap
   (0x4014F0, see formats.md) puts him at 1432. Our VMs had no such wrap until 11 December 2026, and he backed
-  round the circle for ever (user play-test). Fixed in both (`wrap_x` in cb_vm.c and hlvm.py); the Python
+  round the circle for ever (the developer's play-test). Fixed in both (`wrap_x` in cb_vm.c and hlvm.py); the Python
   run of the fight then plays the pillar and counts the hits 1, 2.
 - Reference saves for the original (`MazeReference.bat`, built by `.tmp/mummysave/make.py` from MAZE TEST):
   slot 3 "MUMMY MAZE" (vk600 at 1179, the maze open: the hot spot is the lower half of the dark doorway left

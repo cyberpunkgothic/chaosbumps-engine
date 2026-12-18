@@ -286,7 +286,7 @@ static void to_game(LONG *x, LONG *y)
     *y = gy < 0 ? 0 : gy >= CI_H ? CI_H - 1 : gy;
 }
 
-/* Mouse lock (ours, user's request 2026-12-12): the map scrolls when the pointer is at an edge, and in a window
+/* Mouse lock (ours, the developer's request 2026-12-12): the map scrolls when the pointer is at an edge, and in a window
  * it was easy to overshoot onto the desktop.  While the window is active the real pointer is kept inside the
  * picture.  It starts once the pointer is in the window (so a click on the title bar can still drag it), is
  * lifted while the window is moved or sized and when it loses focus; F10 switches it, kept in settings.ini.
@@ -365,7 +365,7 @@ static LPARAM relative_move(LPARAM lp)
     return MAKELPARAM(x < 0 ? 0 : x, y < 0 ? 0 : y);
 }
 
-/* Full screen (ours, user's request 2026-12-12): F11 or Alt+Enter, kept in settings.ini as fullscreen=0/1.  Not
+/* Full screen (ours, the developer's request 2026-12-12): F11 or Alt+Enter, kept in settings.ini as fullscreen=0/1.  Not
  * a display mode change (never a real 640 x 480 switch): the window becomes a border-less pop-up covering its
  * monitor and the presenter scales the picture into it, keeping its shape, as in a window.  Going back restores
  * the window's last place and size. */
@@ -398,7 +398,7 @@ static void set_fullscreen(HWND w, int on)
        (long)g_sw, (long)g_sh, (long)g_ox, (long)g_oy);
 }
 
-/* The window's X (ours, user's request 2026-12-12).  The game greys out Close in the system menu right after
+/* The window's X (ours, the developer's request 2026-12-12).  The game greys out Close in the system menu right after
  * making its window (0x433xxx: EnableMenuItem(GetSystemMenu, SC_CLOSE, MF_GRAYED)) and its window procedure
  * ignores WM_CLOSE: on the real thing the window was a title-less full-screen pop-up.  Ours is an ordinary
  * window, so Close is enabled again, and WM_CLOSE (the X, Alt+F4) asks first, then ends the run as --for does.
@@ -415,7 +415,7 @@ void (*ci_msg_hook)(UINT m, WPARAM wp, LPARAM lp);  /* a host's look at every me
 
 static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
-    /* a scripted run isn't paused by whatever the user does meanwhile, or by other runs beside it (--unfocus still is) */
+    /* a scripted run isn't paused by whatever the developer does meanwhile, or by other runs beside it (--unfocus still is) */
     if (g_scripted && !g_test_unfocused && ((m == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) || (m == WM_ACTIVATEAPP && !wp)))
         return 0;
     if (ci_msg_hook) ci_msg_hook(m, wp, lp);

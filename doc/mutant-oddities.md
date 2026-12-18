@@ -85,7 +85,7 @@ Scratch output: `.tmp/mucheck/` (`strings.txt`, `ui.txt`, `sndtable.txt`).
 
 ## Fixed in ours (18 December 2026)
 
-The user's choice: the music name, the joystick, and the text. All in `muhost.c`, as the game loads; the game's
+The developer's choice: the music name, the joystick, and the text. All in `muhost.c`, as the game loads; the game's
 files are untouched, and each fix checks for the 1997 exe's text first (else a "skipped" log line). The log says
 "text fixes: 14 made".
 
