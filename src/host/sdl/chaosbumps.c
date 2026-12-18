@@ -100,7 +100,7 @@ typedef struct app {
     float *acc;
     s16 *pcm;
     int bufcap;
-    int stall, late;                            /* --stall; the sound has fallen behind (send_audio) */
+    int stall, late, dry;                            /* --stall; the sound has fallen behind (send_audio) */
     FILE *raw;                  /* --raw: a copy of what goes to the device (tests) */
     int maze_pending;           /* the interpreter stopped at a 3D maze */
     const char *maze_keys;      /* --maze-keys (tests): one frame per letter, as cbtool maze */
@@ -576,6 +576,8 @@ static int key_pan(app *a)
 
 /* --- the loop ---------------------------------------------------------------------------------------------- */
 
+#define AHEAD (1000.0 / FPS)
+
 static void pace(app *a, double vm_t)
 {
     if (a->quit) return;
@@ -590,16 +592,17 @@ static void pace(app *a, double vm_t)
 /* --- sound: everything up to the interpreter's time goes to the device -------------------------------------- */
 
 /* The N samples in a->pcm.  After a stall the game catches up in a burst, and its sound would then wait behind what's
- * already queued and stay late for good.  So once it's over 0.12 s late, pieces are left out until it has caught up. */
+ * already queued and stay late for good.  So once it's over 0.09 s late, pieces are left out until it has caught up. */
 static void send_audio(app *a, int n)
 {
     if (!a->audio) return;
     int late = SDL_GetAudioStreamQueued(a->audio) * 500 / RATE;     /* ms not yet played */
-    if (late > 120) a->late = 1;
-    else if (late <= 70) a->late = 0;
+    if (late > 90) a->late = 1;
+    else if (late <= 45) a->late = 0;
     if (a->late) return;
     if (late == 0) {                                    /* ran dry (or the start): a little slack first */
-        static const s16 quiet[RATE / 20] = {0};
+        static const s16 quiet[RATE * 3 / 100] = {0};
+        a->dry++;
         SDL_PutAudioStreamData(a->audio, quiet, sizeof quiet);
     }
     SDL_PutAudioStreamData(a->audio, a->pcm, n * (int)sizeof *a->pcm);
@@ -646,7 +649,7 @@ static void stall(app *a, double vm_t)
     static double next = 2000, say = 500;
     if (!a->stall) return;
     if (vm_t >= say) {
-        SDL_Log("%8.0f ms  %d ms of sound waiting", vm_t, a->audio ? SDL_GetAudioStreamQueued(a->audio) * 500 / RATE : 0);
+        SDL_Log("%8.0f ms  %d ms of sound waiting, ran dry %d times", vm_t, a->audio ? SDL_GetAudioStreamQueued(a->audio) * 500 / RATE : 0, a->dry);
         say = vm_t + 500;
     }
     if (vm_t >= next) { SDL_Delay((Uint32)a->stall); next = vm_t + 2000; }
@@ -662,7 +665,7 @@ static void on_frame(cb_vm *vm, void *ctx)
     present(a);
     cb_vm_view v;
     cb_vm_view_info(vm, &v);
-    mix_to(a, v.t);
+    mix_to(a, v.t + AHEAD);                             /* what's heard while this picture is up: sounds start on frames */
     if (a->dump_dir && v.t >= a->dump_next) {
         char path[1024];
         snprintf(path, sizeof path, "%s/f%06d.bmp", a->dump_dir, (int)v.t);
@@ -947,6 +950,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
+#ifdef __APPLE__
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");    /* half the usual wait */
+#endif
     if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16, 1, RATE};
         a.audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);

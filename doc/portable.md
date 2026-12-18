@@ -64,9 +64,14 @@ faults showed in HorrorLand, both in the shared player, so Windows had them too:
 - **Sound late in the videos:** after a stall, the game caught up, but its sound stayed queued, up to 0.3 s late. It now
   leaves pieces out until it has caught up (`send_audio`). `--stall MS` tests this: it makes the game stand still every two
   seconds, and logs how much sound is waiting.
+  A steady lag was left, about 100 ms of it ours. The player now mixes one frame ahead and keeps a smaller cushion (30 ms,
+  not 50). Sound effects that start at once begin a frame later, so that none is cut short; videos' soundtracks stay in step.
 - **Uneven dots in the skies:** at sizes that aren't a whole multiple of 640 x 480 (1080 lines is 2.25 times), some pixels
   came out wider than others, which spoils dithering. The picture now uses SDL's `SDL_SCALEMODE_PIXELART`, which is the same
   as before at whole multiples.
+
+**The sky on the developer's TV** still looked wrong: single dots shone brighter than solid areas of the same colour, with dark
+edges around them. Screenshots from the same Mac are right, so it is the TV's sharpening, which hits dithering hardest.
 
 **Not checked on a Mac:** playing any game through, and the fixes above.
 On Linux, real speakers, full screen, the mouse lock, real discs, and playing a game through are still to be tried.

@@ -218,6 +218,8 @@ typedef struct cb_seg {         /* plays virtual[off .. off+total), virtual[k] =
     double rate, gain;
     int loop, has_cut, has_from;
     double cut, from;
+    int heard;                  /* it has been in a mix */
+    double late;                /* ms: the player mixes a frame ahead, so a sound that starts at once starts this much later */
 } cb_seg;
 
 typedef struct cb_sound {
@@ -1398,7 +1400,7 @@ static void overlay_sound(cb_vm *vm, cb_obj *o, cb_overlay *ov, s64 frame, int s
     else {
         const u8 *p; size_t n;
         ov_audio(vm, ov, frame, &p, &n);
-        snd_open(o->ovsnd, vm->t, p, n, 0, (s64)n, 0);
+        snd_open(o->ovsnd, vm->t, p, n, 0, (s64)n, 0)->heard = 1;      /* never late: it stays with its picture */
     }
 }
 
@@ -2996,15 +2998,21 @@ static void mix_segs(cb_vm *vm, s64 i0, int n, int rate, double until, float *ac
     for (int si = 0; si < vm->nsnds; si++) {
         cb_sound *snd = vm->snds[si];
         for (int g = 0; g < snd->nsegs; g++) {
-            const cb_seg *s = &snd->segs[g];
+            cb_seg *s = &snd->segs[g];
             if (once_only && s->loop) continue;
+            if (!s->heard) {
+                double miss = (double)i0 * 1000 / rate - s->t0;
+                s->heard = 1;
+                if (miss > 1 && miss < 50 && !s->has_from) s->late = miss;     /* else its first moment would be lost */
+            }
+            double t0 = s->t0 + s->late;
             s64 L = s->loop ? (s64)s->srclen : s->total;
             if (L <= 0 || !s->srclen) continue;
-            double frm = s->has_from ? s->from : s->t0;
-            double end = s->has_cut ? s->cut : until;
+            double frm = s->has_from ? s->from : t0;
+            double end = s->has_cut ? s->cut + s->late : until;
             if (end > until) end = until;
             if (!s->loop) {
-                double e2 = s->t0 + (double)(L * 1000) / s->rate;
+                double e2 = t0 + (double)(L * 1000) / s->rate;
                 if (e2 < end) end = e2;
             }
             s64 a = (s64)(frm * rate / 1000), b = (s64)(end * rate / 1000);
@@ -3013,7 +3021,7 @@ static void mix_segs(cb_vm *vm, s64 i0, int n, int rate, double until, float *ac
             if (b > iend) b = iend;
             double step = s->rate / rate;
             for (s64 i = a; i < b; i++) {
-                s64 k = (s64)(((double)i - s->t0 * rate / 1000) * step);
+                s64 k = (s64)(((double)i - t0 * rate / 1000) * step);
                 if (s->loop) { k %= L; if (k < 0) k += L; }
                 else if (k >= L) break;
                 if (k < 0) continue;
@@ -3096,10 +3104,10 @@ void cb_vm_mixed(cb_vm *vm, double t)
         for (int g = 0; g < snd->nsegs;) {
             cb_seg *s = &snd->segs[g];
             int open = g == snd->seg;
-            double end = s->has_cut ? s->cut : 1e300;
+            double end = s->has_cut ? s->cut + s->late : 1e300;
             if (!s->loop) {
                 s64 L = s->total;
-                double e2 = s->t0 + (double)(L * 1000) / s->rate;
+                double e2 = s->t0 + s->late + (double)(L * 1000) / s->rate;
                 if (e2 < end) end = e2;
             }
             if (end <= t && !open) {
