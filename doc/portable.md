@@ -72,6 +72,7 @@ faults showed in HorrorLand, both in the shared player, so Windows had them too:
 
 **The sky on the developer's TV** still looked wrong: single dots shone brighter than solid areas of the same colour, with dark
 edges around them. Screenshots from the same Mac are right, so it is the TV's sharpening, which hits dithering hardest.
+The developer confirmed this, and that the rest of the sound's lag came from the TV's audio processing.
 
-**Not checked on a Mac:** playing any game through, and the fixes above.
+**Not checked on a Mac:** playing any game through.
 On Linux, real speakers, full screen, the mouse lock, real discs, and playing a game through are still to be tried.
