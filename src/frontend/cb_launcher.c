@@ -1456,11 +1456,17 @@ static void script_step(void)
     if (!fgets(line, sizeof line, g.script)) { PostQuitMessage(0); return; }
     line[strcspn(line, "\r\n")] = 0;
     draw();
-    if (sscanf(line, "click %d %d", &x, &y) == 2) { POINT p = {X(x), Y(y)}; mouse_move(p); mouse_down(p); draw(); mouse_up(p); }
+    if (sscanf(line, "click %d %d", &x, &y) == 2) {     /* real messages, so the window procedure is tested too */
+        LPARAM at = MAKELPARAM(X(x), Y(y));
+        SendMessageW(g.w, WM_MOUSEMOVE, 0, at);
+        SendMessageW(g.w, WM_LBUTTONDOWN, MK_LBUTTON, at);
+        draw();
+        SendMessageW(g.w, WM_LBUTTONUP, 0, at);
+    }
     else if (sscanf(line, "move %d %d", &x, &y) == 2) { POINT p = {X(x), Y(y)}; mouse_move(p); }
     else if (sscanf(line, "press %d %d", &x, &y) == 2) { POINT p = {X(x), Y(y)}; mouse_move(p); mouse_down(p); }
-    else if (sscanf(line, "key %d", &x) == 1) key_down(x, 0);
-    else if (sscanf(line, "alt %d", &x) == 1) key_down(x, 1);
+    else if (sscanf(line, "key %d", &x) == 1) { UINT up = x == VK_F10; SendMessageW(g.w, up ? WM_SYSKEYDOWN : WM_KEYDOWN, x, 0); SendMessageW(g.w, up ? WM_SYSKEYUP : WM_KEYUP, x, 0); }
+    else if (sscanf(line, "alt %d", &x) == 1) { SendMessageW(g.w, WM_SYSKEYDOWN, x, 1 << 29); SendMessageW(g.w, WM_SYSKEYUP, x, 1 << 29); SendMessageW(g.w, WM_SYSKEYUP, VK_MENU, 0); }
     else if (sscanf(line, "wait %d", &x) == 1) g.wait_until = GetTickCount64() + x;
     else if (sscanf(line, "shot %1099[^\n]", arg) == 1) save_shot(arg);
     else if (sscanf(line, "scale %lf", &s) == 1) { if (g.full) make_surface((int)(800 * s), (int)(600 * s), s); else make_surface((int)(MAIN_W * s), (int)(MAIN_H * s), s); }
@@ -1491,7 +1497,13 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         break;
     case WM_NCLBUTTONDBLCLK: if (wp == HTCAPTION) { act(ID_MAX, 0); return 0; } break;
     case WM_LBUTTONDOWN: SetCapture(w); mouse_down(p); return 0;
-    case WM_LBUTTONUP: ReleaseCapture(); mouse_up(p); return 0;
+    case WM_LBUTTONUP: {
+        int down = g.down;                              /* ReleaseCapture sends WM_CAPTURECHANGED, which forgets it */
+        ReleaseCapture();
+        g.down = down;
+        mouse_up(p);
+        return 0;
+    }
     case WM_LBUTTONDBLCLK: {
         const hit *h = hit_at(p);
         if (h && h->id == ID_GAME) { act(ID_PLAY, 0); return 0; }
@@ -1504,6 +1516,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     case WM_MOUSEWHEEL: if (g.dialog == D_ABOUT) { g.about_y -= GET_WHEEL_DELTA_WPARAM(wp) * 42 / WHEEL_DELTA; act(ID_NONE, 0); } return 0;
     case WM_KEYDOWN: if (key_down((int)wp, 0)) return 0; break;
     case WM_SYSKEYDOWN: if (wp != VK_SPACE && key_down((int)wp, wp != VK_F10)) return 0; break;
+    case WM_SYSKEYUP: if (wp == VK_MENU || wp == VK_F10) return 0; break;       /* else Windows opens its own menu mode */
     case WM_SYSCHAR: if (wp != VK_SPACE) return 0; break;       /* no beep */
     case WM_DROPFILES: {
         wchar_t f[CB_PATH];

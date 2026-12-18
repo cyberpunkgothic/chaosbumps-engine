@@ -74,6 +74,9 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
 - **Games folder:** `Games` beside the program, or `%LOCALAPPDATA%\ChaosBumps\Games` if that can't be written.
 - **Also:** an ISO or folder can be dropped on the window. The keyboard works throughout (Tab, arrows, Alt + letters, F10).
 - **Tests:** `--games DIR --settings DIR --script FILE` runs it without showing a window (commands at the top of the source).
+  Clicks and keys go through the window procedure: the first version's called the click code directly, and so missed that
+  no button answered the mouse (ReleaseCapture sends WM_CAPTURECHANGED, which dropped the click; found by the user).
+  `tools/test_launcher.py` clicks every control.
 
 ## The importer (`src/frontend/cb_import.c`, 18 December 2026)
 
