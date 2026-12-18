@@ -1260,9 +1260,10 @@ static void adopt_saves(void)
     _snprintf(pat, sizeof pat, "%sSAVEGAME.*", g_dir);
     HANDLE h = FindFirstFileA(pat, &d);
     if (h != INVALID_HANDLE_VALUE) {
-        int bad = 0;
+        int bad = 0, any = 0;
         do {
             if (!is_save(d.cFileName)) continue;
+            any = 1;
             _snprintf(from, sizeof from, "%s%s", g_dir, d.cFileName);
             ci_settings_file(d.cFileName, to, sizeof to);
             BOOL ok = to[0] && CopyFileA(from, to, TRUE);
@@ -1270,9 +1271,8 @@ static void adopt_saves(void)
             lg("saves: %s %s", d.cFileName, ok ? "copied to the settings folder" : "not copied");
         } while (FindNextFileA(h, &d));
         FindClose(h);
-        if (bad) return;                            /* try again next time */
+        if (any && !bad) ci_setting_set("savesmoved", 1);   /* else try again next time */
     }
-    ci_setting_set("savesmoved", 1);
 }
 
 /* --- binding ------------------------------------------------------------------------------------------------- */
