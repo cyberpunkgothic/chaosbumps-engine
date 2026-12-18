@@ -687,7 +687,7 @@ HWND cbw_window(WNDPROC proc, const wchar_t *title, int hidden, const void *ico,
     to_utf8(title, t, sizeof t);
     if (hidden) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
-    SDL_SetAppMetadata(t, "1.0", "io.github.cyberpunkgothic.chaosbumps");
+    SDL_SetAppMetadata(t, "1.0.1", "io.github.cyberpunkgothic.chaosbumps");
     if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return NULL; }
     win.proc = proc;
     win.hidden = hidden;

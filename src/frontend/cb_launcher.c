@@ -798,7 +798,7 @@ static void draw_about(void)
     if (!g.own[1]) g.own[1] = cb_sys_icon(L(64));
     blit(g.own[1], X(x + 444 - 64), Y(y + 34));
     text(tx, y + 88, 360, 18, TITLE, F_BOLD15, 0, LINE);
-    text(tx, y + 105, 400, 16, L"Version 1.0", F_TEXT, 0, LINE);
+    text(tx, y + 105, 400, 16, L"Version 1.0.1", F_TEXT, 0, LINE);
     text(tx, y + 121, 400, 16, L"Copyright \x00A9 2026 cyberpunkgothic", F_TEXT, 0, LINE);
     text(tx, y + 146, 420, 16, L"Made for my mum, who wanted to play these games again.", F_ITALIC, 0, LINE);
 

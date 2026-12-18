@@ -1,4 +1,4 @@
-# ChaosBumps Engine 1.0
+# ChaosBumps Engine 1.0.1
 
 ChaosBumps Engine plays three games from DreamWorks Interactive on a modern PC or Mac:
 

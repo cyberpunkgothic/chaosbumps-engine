@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE.
 """Make what people get, from the built programs: package.py
-  build/ChaosBumps Engine 1.0/       the folder (files are replaced; a Games folder in it is left alone)
-  ChaosBumpsEngine-1.0.zip           the same, zipped (never with games), in the project's root
-  ChaosBumpsEngine-1.0-source.zip    the committed source, as the GPL asks
+  build/ChaosBumps Engine 1.0.1/     the folder (files are replaced; a Games folder in it is left alone)
+  ChaosBumpsEngine-1.0.1.zip         the same, zipped (never with games), in the project's root
+  ChaosBumpsEngine-1.0.1-source.zip  the committed source, as the GPL asks
 package.py --manual OUT.html         just the manual (for tools/release/linux.sh and macos.sh)"""
 import html
 import re
@@ -14,7 +14,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-VERSION = "1.0"
+VERSION = "1.0.1"
 ROOT = Path(__file__).resolve().parent.parent
 NAME = f"ChaosBumps Engine {VERSION}"
 STYLE = """body{max-width:44em;margin:2em auto;padding:0 1em;font:16px/1.5 Verdana,Tahoma,sans-serif;color:#111;background:#fff}

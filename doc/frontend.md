@@ -37,7 +37,7 @@ The programs' own defaults are the same except full screen, which is off until c
 
 ## About box (the developer, 18 December 2026)
 
-Name, icons of the imported games, "Version 1.0", "Copyright © 2026 cyberpunkgothic", the dedication, and a scrolling box
+Name, icons of the imported games, "Version 1.0.1", "Copyright © 2026 cyberpunkgothic", the dedication, and a scrolling box
 with our licence and the original notices. The dedication, word for word:
 
 > Made for my mum, who wanted to play these games again.
@@ -92,6 +92,7 @@ HorrorLand's and Mutant's (the developer: only what is directly related to the g
 The developer: the name is final, the version is 1.0, and there is a manual. `python tools\package.py` (after the three build
 scripts) makes `build\ChaosBumps Engine 1.0\` and, in the project's root, `ChaosBumpsEngine-1.0.zip` and
 `ChaosBumpsEngine-1.0-source.zip` (the committed source). Published on 18 December 2026: https://github.com/cyberpunkgothic/chaosbumps-engine, release v1.0.
+Release v1.0.1, the same day, added macOS and Linux ([portable.md](portable.md)), and the file names now say 1.0.1.
 
 - **In it:** the launcher, `Manual.html` (made from `MANUAL.md`; Help > Manual or F1), `bin` with the three players and SDL3,
   and `Licences`.
