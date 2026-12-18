@@ -29,6 +29,7 @@ renderer and the beast's wandering is simplified; the mummy maze isn't done yet 
   `cb_vm` the scene runner (scripts, events, purse, video and sound timing, the sound mix; a port of `hlvm.py`), `cb_video`
   video pictures (Indeo 3, RLE-8, RRAG);
   `ffmpeg/` = FFmpeg's Indeo 3 decoder (LGPL 2.1+, see its README).
+- `src/frontend/` - the launcher (`build\ChaosBumpsEngine.exe`): games list, importer, options (doc/frontend.md)
 - `src/host/sdl/chaosbumps.c` - the SDL3 player; `src/tools/cbtool.c` - the core from the command line
   (`list`, `extract`, `walk`, `view`, `views`, `iv3`, `vrgb`, `run`, `smoke`), used to check it against the Python tools.
   Note: `run --ms N` (as `hlvm.py run --ms N`) does not count the frames of script pans, so the scene time at the

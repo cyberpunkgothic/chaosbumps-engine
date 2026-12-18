@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 /* The importer from the command line (src/frontend/cb_import.c), for tests and scripts.
  *   cbimport find SOURCE [SOURCE2]                        which games are there
- *   cbimport import GAMES SETTINGS GAME SOURCE [SOURCE2]  GAME = hl, ci, or mu
+ *   cbimport import GAMES SETTINGS GAME SOURCE [SOURCE2]  GAME = hl, ci, or mu; SOURCE2 is handed over when asked for
  *   cbimport list GAMES | remove GAMES GAME
  * SOURCE is a disc image, a folder, or a drive.  --cancel-at MB (first) cancels a copy there (tests). */
 #include "cb_import.h"
@@ -16,6 +16,14 @@ static int progress(void *ctx, unsigned long long done, unsigned long long total
 {
     (void)ctx; (void)total; (void)file;
     return done >= cancel_at;
+}
+
+/* SOURCE2 only when the importer asks, as with two discs in one drive */
+static cb_source *need_disc(void *ctx, int disc, int again)
+{
+    wchar_t **v = ctx, err[512];
+    printf("asked for disc %d%s\n", disc, again ? " again" : "");
+    return again || !*v ? NULL : cb_source_open(*v, err, 512);
 }
 
 static int game(const wchar_t *s)
@@ -52,8 +60,9 @@ int wmain(int c, wchar_t **v)
         if (!any) printf("none of the games\n");
     } else if ((c == 6 || c == 7) && !wcscmp(v[1], L"import")) {
         int g = game(v[4]);
-        n = sources(v + 5, c - 5, s);
-        rc = cb_import_run(g, s, n, v[2], progress, NULL, &r);
+        wchar_t *second = c == 7 ? v[6] : NULL;
+        n = sources(v + 5, 1, s);
+        rc = cb_import_run(g, s, n, v[2], progress, need_disc, &second, &r);
         if (rc) printf("not imported: %ls\n", r.error);
         else {
             if (cb_import_defaults(g, v[3])) printf("settings not written\n");

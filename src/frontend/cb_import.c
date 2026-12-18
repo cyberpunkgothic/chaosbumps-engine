@@ -48,6 +48,8 @@ struct cb_source {
     int n, cap;
 };
 
+volatile LONG cb_scan_stop;
+
 #define MAX_FILES 200000
 #define MAX_DEPTH 8
 
@@ -85,7 +87,7 @@ static void list_folder(cb_source *s, const wchar_t *rel, int depth)
             put(p, CB_PATH, L"%ls%ls", rel, d.cFileName);
             if (add_file(s, p, ((u64)d.nFileSizeHigh << 32) | d.nFileSizeLow, 0)) break;
         }
-    } while (FindNextFileW(h, &d));
+    } while (!cb_scan_stop && FindNextFileW(h, &d));
     FindClose(h);
 }
 
@@ -391,9 +393,12 @@ static void drop_dirs(const wchar_t *path, size_t len)
 
 #define CHUNK (1u << 20)
 
-int cb_import_run(int g, cb_source *const *src, int nsrc, const wchar_t *games, cb_progress pf, void *ctx, cb_report *r)
+int cb_import_run(int g, cb_source *const *src, int nsrc, const wchar_t *games, cb_progress pf, cb_need_disc nd,
+                  void *ctx, cb_report *r)
 {
-    struct job { const struct known *k; cb_source *s; const sfile *f; u32 crc; } *job = calloc(NKNOWN, sizeof *job);
+    struct job { const struct known *k; cb_source *s; const sfile *f; u32 crc; int skip; } *job = calloc(NKNOWN, sizeof *job);
+    cb_source *extra = NULL;
+    int extra_disc = 0, found;
     wchar_t full[CB_PATH], dir[CB_PATH], to[CB_PATH], tmp[CB_PATH], mark[CB_PATH];
     u8 *buf = malloc(CHUNK);
     int n = 0, rc = -1, done = 0;
@@ -402,9 +407,15 @@ int cb_import_run(int g, cb_source *const *src, int nsrc, const wchar_t *games, 
     if (!job || !buf) { put(r->error, 512, L"Not enough memory."); goto out; }
     if (cb_import_have(g, games)) { put(r->error, 512, L"%ls is already imported.", CB_GAME_NAME[g]); goto out; }
 
+    found = cb_import_find(g, src, nsrc);
+    if (!found) { put(r->error, 512, L"The game isn't there."); goto out; }
+    for (int later = 0; later < 2; later++)             /* what's here first, then what is on a disc to ask for */
     for (int i = 0; i < NKNOWN; i++) {
-        if (KNOWN[i].game != g) continue;
+        int missing = !(found >> (KNOWN[i].disc - 1) & 1);
+        if (KNOWN[i].game != g || missing != later) continue;
         job[n].k = &KNOWN[i];
+        job[n].f = NULL;
+        if (missing && nd) { total += KNOWN[i].size; n++; continue; }
         job[n].f = locate_any(src, nsrc, &KNOWN[i], &job[n].s);
         if (!job[n].f) {
             if (!KNOWN[i].required) continue;
@@ -413,7 +424,6 @@ int cb_import_run(int g, cb_source *const *src, int nsrc, const wchar_t *games, 
         }
         total += job[n++].f->size;
     }
-    if (!n) { put(r->error, 512, L"The game isn't there."); goto out; }
 
     if (!GetFullPathNameW(games, CB_PATH, full, NULL) || wcslen(full) > 180) {
         put(r->error, 512, L"The Games folder's path is too long.");
@@ -424,7 +434,7 @@ int cb_import_run(int g, cb_source *const *src, int nsrc, const wchar_t *games, 
     for (int i = 0; i < nsrc; i++)                      /* never copy a file over itself */
         if (src[i]->img == INVALID_HANDLE_VALUE && !_wcsnicmp(dir, src[i]->root, wcslen(src[i]->root))) {
             for (int j = 0; j < n; j++) {
-                if (job[j].s != src[i]) continue;
+                if (!job[j].f || job[j].s != src[i]) continue;
                 put(tmp, CB_PATH, L"%ls%ls", src[i]->root, job[j].f->path);
                 for (wchar_t *c = tmp; *c; c++) if (*c == L'/') *c = L'\\';
                 dest_path(dir, job[j].k->path, to);
@@ -446,7 +456,22 @@ int cb_import_run(int g, cb_source *const *src, int nsrc, const wchar_t *games, 
     for (; done < n; done++) {
         const struct known *k = job[done].k;
         reader rd;
-        u64 left = job[done].f->size;
+        u64 left;
+        for (int again = 0; !job[done].f;) {            /* on another disc */
+            if (extra_disc == k->disc) {
+                job[done].f = locate(extra, k);
+                job[done].s = extra;
+                if (job[done].f || !k->required) break;
+                put(r->error, 512, L"This copy of the game is incomplete: %hs is missing.", k->path);
+                goto undo;
+            }
+            cb_source_close(extra);
+            extra = nd(ctx, k->disc, again++);
+            if (!extra) { put(r->error, 512, L"Cancelled."); rc = 1; goto undo; }
+            if (cb_import_find(g, &extra, 1) >> (k->disc - 1) & 1) extra_disc = k->disc;
+        }
+        if (!job[done].f) { job[done].skip = 1; at += k->size; continue; }
+        left = job[done].f->size;
         dest_path(dir, k->path, to);
         make_dirs(to, ld + 1);
         put(tmp, CB_PATH, L"%ls.part", to);
@@ -481,21 +506,22 @@ int cb_import_run(int g, cb_source *const *src, int nsrc, const wchar_t *games, 
     if (!m) { put(r->error, 512, L"Can't write %ls.", mark); goto undo; }
     fprintf(m, "ChaosBumps Engine: files imported for this game (size, CRC-32, name)\r\n");
     for (int i = 0; i < n; i++)
-        fprintf(m, "%llu %08X %s%s\r\n", job[i].f->size, job[i].crc, job[i].k->path,
+        if (!job[i].skip) r->nfiles++, r->bytes += job[i].f->size, fprintf(m, "%llu %08X %s%s\r\n", job[i].f->size, job[i].crc, job[i].k->path,
                 job[i].crc != job[i].k->crc || job[i].f->size != job[i].k->size ? " *differs" : "");
     int werr = ferror(m);
     if (fclose(m) || werr) { DeleteFileW(mark); put(r->error, 512, L"Can't write %ls. The drive may be full.", mark); goto undo; }
-    r->nfiles = n; r->bytes = total;
     rc = 0;
     goto out;
 undo:
     for (int i = 0; i < done; i++) {
+        if (job[i].skip) continue;
         dest_path(dir, job[i].k->path, to);
         DeleteFileW(to);
         drop_dirs(to, ld);
     }
     RemoveDirectoryW(dir);                              /* only if it's empty */
 out:
+    cb_source_close(extra);
     free(job);
     free(buf);
     return rc;
@@ -564,6 +590,8 @@ int cb_import_remove(int g, const wchar_t *games, cb_report *r)
     DeleteFileW(p);
     put(p, CB_PATH, L"%ls\\SETUP\\runlog.txt", dir);    /* Mutant's own log */
     if (g == CB_MU && DeleteFileW(p)) drop_dirs(p, wcslen(dir));
+    put(p, CB_PATH, L"%ls\\wallpaper.bmp", dir);        /* made by the launcher (cb_art.c) */
+    DeleteFileW(p);
     if (!RemoveDirectoryW(dir)) put(r->note, 1024, L"%ls was kept: it has files the import didn't put there.\n", dir);
     return 0;
 }

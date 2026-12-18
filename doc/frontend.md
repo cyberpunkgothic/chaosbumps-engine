@@ -60,6 +60,21 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
   - © 1997 DreamWorks Interactive L.L.C. All rights reserved. DreamWorks Interactive is a trademark of DreamWorks L.L.C.
   - GOOSEBUMPS, PARACHUTE PRESS, ATTACK OF THE MUTANT and associated logos are trademarks of Parachute Press, Inc. Based on the Goosebumps book series by R. L. Stine (© Parachute Press, Inc.) published by Scholastic in the U.S. and other countries. All rights reserved. Scholastic and associated logos are trademarks of Scholastic, Inc.
 
+## The launcher (`src/frontend/cb_launcher.c`, `build\ChaosBumpsEngine.exe`, 18 December 2026)
+
+- **Drawing:** one bitmap in the mock-up's units (640 x 536 window, 800 x 600 desktop) times a scale in quarter steps that
+  fits the screen. Everything, boxes and menus too, is drawn by us; only Browse opens a Windows dialog.
+- **Full screen (the default, F11 or the maximise button):** the game's wallpaper with the window in the middle, as in the
+  mock-up. Otherwise just the window, on the user's own desktop. Remembered in `launcher.ini` with the theme and last game.
+- **Pictures (`cb_art.c`):** read from the imported game. Wallpapers: HorrorLand, scene `wv180` (Full Moon Cafe); Chaos
+  Island, frame 860 of `intro.smk`; Mutant, frame 4000 of `1.SMK` (the castle, without the hand). Made once, in the
+  background (up to 3 s), and kept as `wallpaper.bmp` in the game's folder, which Remove deletes.
+- **Playing:** runs `chaosbumps.exe`, `cihost.exe`, or `muhost.exe` (from `bin`, its own folder, or `x86`), hides, and comes
+  back when the game ends. An exit code other than 0 is reported; the hosts give 0 whenever the game ends itself.
+- **Games folder:** `Games` beside the program, or `%LOCALAPPDATA%\ChaosBumps\Games` if that can't be written.
+- **Also:** an ISO or folder can be dropped on the window. The keyboard works throughout (Tab, arrows, Alt + letters, F10).
+- **Tests:** `--games DIR --settings DIR --script FILE` runs it without showing a window (commands at the top of the source).
+
 ## The importer (`src/frontend/cb_import.c`, 18 December 2026)
 
 Shared by the window and `build\cbimport.exe` (command line, for tests: `find`, `import`, `list`, `remove`).
@@ -69,7 +84,8 @@ Shared by the window and `build\cbimport.exe` (command line, for tests: `find`, 
   files loose. Mutant needs its `DATA` and `SETUP` folders side by side.
 - **Telling the games apart:** Chaos Island and Mutant by their exe. HorrorLand's archives have the same names as Chaos
   Island's (`disk1.cfs`, `disk2.cfs`); only HorrorLand's list `.gvd` videos.
-- **HorrorLand's two discs:** either can come first. `cb_import_find` says which are there; the window asks for the other.
+- **HorrorLand's two discs:** either can come first. The first is copied, then the import asks for the other (`cb_need_disc`),
+  as both may go in the same drive.
 - **What is copied:** the files in `src/frontend/cb_known.h` (made by `tools/gen_known.py` from the user's ISOs: name, size,
   CRC-32), including `setup95.exe` and the icons for the artwork. No drivers, DirectX, or installers.
 - **Different files:** copied and reported, not refused (another release, or damage). A missing required file stops it.

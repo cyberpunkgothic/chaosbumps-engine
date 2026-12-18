@@ -953,7 +953,7 @@ static void WINAPI my_ExitProcess(UINT code)
 {
     lg("ExitProcess(%u)", code);
     ci_record_stop();
-    ExitProcess(code);
+    ExitProcess(0);         /* Chaos Island ends with 1 when all is well; the launcher takes others than 0 as a crash */
 }
 
 /* --for MS: end the run then (tests; a killed run leaves an unplayable video) */
