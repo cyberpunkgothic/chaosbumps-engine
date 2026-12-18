@@ -405,10 +405,12 @@ static void render(app *a)
     SDL_SetWindowTitle(a->win, t);
 }
 
-/* --- settings: settings.ini beside the saves (the user's folder, or --saves): fullscreen=0/1, mouselock=0/1 */
+/* --- settings: settings.ini beside the saves (the user's folder, or --saves): fullscreen, mouselock,
+ * fullcolour (0 = the original's 256-colour look, F9), smoothactors (0 = cut-out videos as the original drew them)
+ * and wasd (W, A, S, D as the arrow keys in the mazes and the tank game), each 0 or 1 */
 
 static char save_dir[1024];
-static int set_fullscreen, set_mouselock = 1;              /* the defaults */
+static int set_fullscreen, set_mouselock = 1, set_fullcolour = 1, set_smoothactors = 1, set_wasd = 1;   /* the defaults */
 
 static void settings_load(void)
 {
@@ -419,6 +421,9 @@ static void settings_load(void)
     while (fgets(line, sizeof line, f)) {
         if (!SDL_strncasecmp(line, "fullscreen=", 11)) set_fullscreen = atoi(line + 11) != 0;
         if (!SDL_strncasecmp(line, "mouselock=", 10)) set_mouselock = atoi(line + 10) != 0;
+        if (!SDL_strncasecmp(line, "fullcolour=", 11)) set_fullcolour = atoi(line + 11) != 0;
+        if (!SDL_strncasecmp(line, "smoothactors=", 13)) set_smoothactors = atoi(line + 13) != 0;
+        if (!SDL_strncasecmp(line, "wasd=", 5)) set_wasd = atoi(line + 5) != 0;
     }
     fclose(f);
 }
@@ -428,7 +433,10 @@ static void settings_save(void)
     char path[1100];
     snprintf(path, sizeof path, "%ssettings.ini", save_dir);
     FILE *f = fopen(path, "w");
-    if (f) { fprintf(f, "fullscreen=%d\nmouselock=%d\n", set_fullscreen, set_mouselock); fclose(f); }
+    if (!f) return;
+    fprintf(f, "fullscreen=%d\nmouselock=%d\nfullcolour=%d\nsmoothactors=%d\nwasd=%d\n", set_fullscreen, set_mouselock,
+            set_fullcolour, set_smoothactors, set_wasd);
+    fclose(f);
 }
 
 /* Mouse lock (ours, user's request 2026-12-12): while the window has focus the pointer is kept inside the
@@ -538,7 +546,7 @@ static void events(app *a)
         else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
             SDL_Keycode k = ev.key.key;
             int vk = to_vk(k);
-            if (k == SDLK_F9) a->colour256 = !a->colour256;
+            if (k == SDLK_F9) { a->colour256 = !a->colour256; set_fullcolour = !a->colour256; settings_save(); }
             else if (k == SDLK_PAGEDOWN || k == SDLK_PAGEUP) {
                 a->cur = (a->cur + (k == SDLK_PAGEDOWN ? 1 : a->nscenes - 1)) % a->nscenes;
                 a->want_scene = a->cur; a->want_scroll = 0;
@@ -792,10 +800,10 @@ static int run_maze(app *a)
                 to_screen(a, fx, fy, &in.mx, &in.my);
                 in.keys |= CB_MK_MOUSE;
             }
-            if (k[SDL_SCANCODE_LEFT] || k[SDL_SCANCODE_A]) in.keys |= CB_MK_LEFT;    /* WASD: ours */
-            if (k[SDL_SCANCODE_RIGHT] || k[SDL_SCANCODE_D]) in.keys |= CB_MK_RIGHT;
-            if (k[SDL_SCANCODE_UP] || k[SDL_SCANCODE_W]) in.keys |= CB_MK_UP;
-            if (k[SDL_SCANCODE_DOWN] || k[SDL_SCANCODE_S]) in.keys |= CB_MK_DOWN;
+            if (k[SDL_SCANCODE_LEFT] || (set_wasd && k[SDL_SCANCODE_A])) in.keys |= CB_MK_LEFT;    /* WASD: ours */
+            if (k[SDL_SCANCODE_RIGHT] || (set_wasd && k[SDL_SCANCODE_D])) in.keys |= CB_MK_RIGHT;
+            if (k[SDL_SCANCODE_UP] || (set_wasd && k[SDL_SCANCODE_W])) in.keys |= CB_MK_UP;
+            if (k[SDL_SCANCODE_DOWN] || (set_wasd && k[SDL_SCANCODE_S])) in.keys |= CB_MK_DOWN;
             if (k[SDL_SCANCODE_SPACE] || (b & SDL_BUTTON_LMASK)) in.keys |= CB_MK_ACTION;
             if (k[SDL_SCANCODE_ESCAPE] || k[SDL_SCANCODE_END]) in.keys |= CB_MK_QUIT;
         }
@@ -979,6 +987,8 @@ int main(int argc, char **argv)
         if (pref) { snprintf(save_dir, sizeof save_dir, "%s", pref); SDL_free(pref); }
     }
     settings_load();
+    if (!set_fullcolour) a.colour256 = 1;             /* --256 and --sharp are for one run, not remembered */
+    if (!set_smoothactors) a.sharp = 1;
     if (want_full < 0) want_full = set_fullscreen;    /* as it was left last time */
     if (want_full) SDL_SetWindowFullscreen(a.win, true);
     if (a.npans || a.nclicks || a.maze_keys || a.dump_dir || a.raw)
@@ -1048,10 +1058,10 @@ int main(int argc, char **argv)
         {   /* the tank game reads the arrows and Shift as they are held (GetAsyncKeyState); WASD as well is ours
              * (user's request, 12 December 2026).  Space fires through the scene's KEY_SPACE, as in the original. */
             const bool *ks = SDL_GetKeyboardState(NULL);
-            cb_vm_set_keys(a.vm, (ks[SDL_SCANCODE_LEFT] || ks[SDL_SCANCODE_A] ? CB_TANK_LEFT : 0)
-                                 | (ks[SDL_SCANCODE_RIGHT] || ks[SDL_SCANCODE_D] ? CB_TANK_RIGHT : 0)
-                                 | (ks[SDL_SCANCODE_UP] || ks[SDL_SCANCODE_W] ? CB_TANK_UP : 0)
-                                 | (ks[SDL_SCANCODE_DOWN] || ks[SDL_SCANCODE_S] ? CB_TANK_DOWN : 0)
+            cb_vm_set_keys(a.vm, (ks[SDL_SCANCODE_LEFT] || (set_wasd && ks[SDL_SCANCODE_A]) ? CB_TANK_LEFT : 0)
+                                 | (ks[SDL_SCANCODE_RIGHT] || (set_wasd && ks[SDL_SCANCODE_D]) ? CB_TANK_RIGHT : 0)
+                                 | (ks[SDL_SCANCODE_UP] || (set_wasd && ks[SDL_SCANCODE_W]) ? CB_TANK_UP : 0)
+                                 | (ks[SDL_SCANCODE_DOWN] || (set_wasd && ks[SDL_SCANCODE_S]) ? CB_TANK_DOWN : 0)
                                  | (ks[SDL_SCANCODE_LSHIFT] || ks[SDL_SCANCODE_RSHIFT] ? CB_TANK_SHIFT : 0));
         }
         result(&a, cb_vm_step(a.vm));

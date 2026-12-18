@@ -415,6 +415,9 @@ void (*ci_msg_hook)(UINT m, WPARAM wp, LPARAM lp);  /* a host's look at every me
 
 static LRESULT CALLBACK ci_wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
+    /* a scripted run isn't paused by whatever the user does meanwhile, or by other runs beside it (--unfocus still is) */
+    if (g_scripted && !g_test_unfocused && ((m == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) || (m == WM_ACTIVATEAPP && !wp)))
+        return 0;
     if (ci_msg_hook) ci_msg_hook(m, wp, lp);
     if (ci_mouse_relative && m == WM_MOUSEMOVE) {
         if (wp & CI_TEST_MOVE) wp &= ~(WPARAM)CI_TEST_MOVE;   /* a test's move: already the game's point */

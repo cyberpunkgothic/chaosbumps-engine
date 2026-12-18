@@ -518,3 +518,24 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   once loses nothing the menu's QUIT would keep.
 - **Test aid:** `--close MS` sends `WM_CLOSE`. Scripted runs don't ask. Checked in the intro (6 s) and on
   the main menu (12 s): exit 0 at once both times.
+
+## Scrolling the map with the keys (18 December 2026)
+
+Ours, at the user's request: the arrow keys and W, A, S, and D scroll the map, diagonals included. The original only
+scrolls with the pointer within 10 pixels of an edge.
+
+- **The original:** the map view's tick (0x420B10) calls 0x420E50 (moves) and then 0x421270 (decides). 0x421270 sets the
+  direction at view +0x494 (0 up, then clockwise to 7 up-left) and the scrolling flag at +0x490; the move runs until the
+  map is back on a whole tile. It decides nothing while scrolling, with a dialog open (+4 -> +0x2D0), or with +0x478 or
+  +0x488 set.
+- **Ours:** `view_pan` (`cihost.c`) replaces that one call (0x420B73). With a key held it sets the same two fields under
+  the same conditions, so speed, limits, and drawing stay the game's; otherwise it calls the original.
+- **The pointer** keeps its normal shape during a key scroll (hook at 0x41F476).
+- **Off** with Ctrl or Alt held and while the cheat box is open (it takes typing), or with `keyscroll=0` in
+  `settings.ini`.
+- **Checked in Mission 1:** right arrow, D, S, S + D, D then A and S then W (back to the start), `keyscroll=0`, the
+  cheat box, and the pointer at the edge.
+
+**Test runs can go side by side now.** With `--settings` the game's "already running" lock is private, and scripted runs
+are no longer paused when their window isn't in front (`--unfocus` still works). Each run needs its own copy of the host,
+because the log is written beside it. The same goes for `muhost`.

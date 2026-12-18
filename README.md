@@ -14,6 +14,8 @@ original's 256-colour look, F11 (or Alt+Enter) full screen, remembered for the n
 has focus the pointer is kept inside the picture, so the edge scroll can't be overshot. F10 switches that
 lock off and on, and it is remembered in `settings.ini` too (Alt+Tab frees the pointer). Escape (or End) the options menu: save, load (six slots, typed
 names), continue, restart, score, about and its credits, and quit (through the score page, as the original).
+`settings.ini` also keeps F9's choice (`fullcolour`), `smoothactors` (0 = actor videos as the original drew them),
+and `wasd` (0 = only the arrow keys in the mazes and the tank game); all are on by default.
 Saves are `GAME0.reg`-`GAME5.reg` in `%APPDATA%\ChaosBumps\HorrorLand\` (or `--saves DIR`): the original's
 own save bytes in a REGEDIT4 file. The player uses only these files, never the registry; on Windows 95/98 or in
 an emulator, regedit can import one for the original game (on modern 64-bit Windows the original most likely

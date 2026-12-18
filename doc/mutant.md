@@ -292,3 +292,9 @@ HorrorLand opening 4.7, a scene 6.9, maze 10 3.9. Mutant with the fix, same tool
 
 The 3D game itself: a play-test by the user (levels, enemies, costume pieces, saving inside a level, the ending),
 with the reference copy above to compare against.
+
+## Options (18 December 2026)
+
+The frontend shows no quality options for Mutant (the user's choice): `goose2.ini` already starts at full detail. New in
+`settings.ini`: `wasd=0` turns W, A, S, and D off (default on; both checked at the castle). Test runs (`--settings`) get a
+private copy of the game's "already running" lock, so they can go side by side.

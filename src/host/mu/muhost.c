@@ -235,6 +235,13 @@ static void WINAPI my_SmackSummary(void *smk, void *sum)
 
 static char g_settings_dir[MAX_PATH];
 
+/* The game quits at once if its named mutex exists.  Test runs (--settings) get a private, unnamed one, so several
+ * can run side by side (as in cihost.c). */
+static HANDLE WINAPI my_CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCSTR name)
+{
+    return CreateMutexA(sa, own, g_settings_dir[0] ? NULL : name);
+}
+
 void ci_settings_file(const char *name, char *out, size_t n)
 {
     char app[MAX_PATH];
@@ -292,7 +299,8 @@ void ci_setting_set(const char *name, int value)
  * WM_KEYUP by scan code (0x497B0F, 0x497BBF): H (up) DAT_005169A3, K (left) A1, M (right) A2, P (down) A4, which
  * the key reader (0x496B50) returns for scan codes 72/75/77/80, the INI's defaults.  W, A, S, and D set the same
  * flags; the letters still reach the game as themselves (its text entry for saved games reads them).  Flags
- * set by WASD are dropped when the window loses focus, so a held key doesn't keep walking. */
+ * set by WASD are dropped when the window loses focus, so a held key doesn't keep walking.  settings.ini wasd=0
+ * turns it off. */
 
 static void wasd_hook(UINT m, WPARAM wp, LPARAM lp)
 {
@@ -538,6 +546,7 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
     {"user32.dll", "SetCursorPos", (void *)ci_SetCursorPos},
+    {"kernel32.dll", "CreateMutexA", (void *)my_CreateMutexA},
     {"user32.dll", "GetKeyState", (void *)ci_GetKeyState},
     {"user32.dll", "GetAsyncKeyState", (void *)ci_GetAsyncKeyState},
     {"advapi32.dll", "RegOpenKeyExA", (void *)my_RegOpenKeyExA},
@@ -944,7 +953,7 @@ int main(int argc, char **argv)
     timeBeginPeriod(1);                             /* 1 ms Sleep steps for both */
     ci_smack_old_layout = 1;                        /* goose2.exe reads LastRect at Smack +0x378 (1996 smackw32) */
     ci_mouse_relative = 1;                          /* its own pointer, moved by deltas (ci_ddraw.c) */
-    ci_msg_hook = wasd_hook;
+    if (ci_setting_get("wasd", 1)) ci_msg_hook = wasd_hook;
     if (record || run_for) g_scripted = 1;
     if (record) ci_record(record);
     if (run_for) CloseHandle(CreateThread(NULL, 0, quit_thread, (void *)(UINT_PTR)run_for, 0, NULL));

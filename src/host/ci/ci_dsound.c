@@ -81,7 +81,7 @@ volatile LONG g_test_unfocused;
 static int has_focus(void)
 {
     if (g_test_unfocused) return 0;
-    if (!g_coop) return 1;
+    if (!g_coop || g_scripted) return 1;
     HWND f = GetForegroundWindow();
     return f && (f == g_coop || GetAncestor(f, GA_ROOTOWNER) == g_coop);
 }

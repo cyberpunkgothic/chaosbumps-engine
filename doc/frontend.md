@@ -5,8 +5,26 @@
 - Like Shimai Engine: games are imported into the engine, from an ISO, ripped files, or the original discs.
 - Grounded in its era: a game compilation for Windows 95/98, themed like Chicago, maybe with Frosting (Plus!).
 - Artwork and logos come from the games' own files, and show only for games that are imported.
-- Two mock-ups made 18 December 2026, awaiting the user's choice: A = the user's idea (Windows 95 window, a Plus!
-  style theme per game), B = a rendered CD-ROM autorun menu. Sources `.tmp/fe/mock/a.html`, `b.html` (not in git).
+- **Chosen, 18 December 2026: the Windows 95 window with a Plus! style theme per game** (mock-up
+  `.tmp/fe/mock/a.html`, not in git). The CD-ROM menu mock-up was not chosen.
+
+## Options (the user, 18 December 2026)
+
+Every option is worded so that ticked is the best setting, and every game starts with all of them ticked. Mutant has no
+quality options: they were for slow PCs, and it always runs at full detail. The frontend writes these to each game's
+`settings.ini` (`%APPDATA%\ChaosBumps\<game>`):
+
+| Option | HorrorLand | Chaos Island | Mutant |
+|---|---|---|---|
+| Full screen (F11) | `fullscreen=1` | `fullscreen=1` | `fullscreen=1` |
+| Keep the pointer inside the game (F10) | `mouselock=1` | `mouselock=1` | `mouselock=1` |
+| Full-colour videos (F9) | `fullcolour=1` | - | - |
+| Smooth actor videos | `smoothactors=1` | - | - |
+| Fill in the missing lines in videos (F9) | - | `interlaced=0` | - |
+| W, A, S, and D | `wasd=1` (mazes, tank game) | `keyscroll=1` (scrolls the map, arrows too) | `wasd=1` |
+
+The programs' own defaults are the same except full screen, which is off until chosen; the frontend must write
+`fullscreen=1` when it imports a game.
 
 ## Launcher artwork: `setup95.exe` on each disc
 

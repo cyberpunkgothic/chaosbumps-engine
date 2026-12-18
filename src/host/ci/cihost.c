@@ -163,6 +163,14 @@ static DWORD WINAPI my_GetModuleFileNameA(HMODULE h, LPSTR buf, DWORD n)
 
 static LPSTR WINAPI my_GetCommandLineA(void) { return g_cmd; }
 
+/* The game runs once at a time: a second copy waits 1 s for this named mutex, brings the first one's window up, and
+ * quits.  Test runs (--settings) get a private, unnamed one, so several can run side by side. */
+static char g_settings_dir[MAX_PATH];           /* --settings DIR (tests); else %APPDATA%\ChaosBumps\ChaosIsland */
+static HANDLE WINAPI my_CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCSTR name)
+{
+    return CreateMutexA(sa, own, g_settings_dir[0] ? NULL : name);
+}
+
 /* GetTickCount to the millisecond (Windows' own moves in 15.6 ms steps): the game's frame cap measures each
  * frame with it (see PATCHES) */
 static DWORD WINAPI my_GetTickCount(void) { return timeGetTime(); }
@@ -193,6 +201,10 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     {0x420E8E, {0xB8, 4, 0, 0, 0}, {0xB8, 8, 0, 0, 0}, 5, "scroll speed 1: 8 pixels a frame"},
     {0x420E95, {0xB8, 8, 0, 0, 0}, {0xB8, 16, 0, 0, 0}, 5, "scroll speed 2: 16 pixels a frame"},
     {0x420E9C, {0xB8, 16, 0, 0, 0}, {0xB8, 32, 0, 0, 0}, 5, "scroll speed 3: 32 pixels a frame"},
+    /* the view's tick: call 0x421270 (edge scroll) -> call view_pan_hook; its pointer: mov eax, [esi + 0x490] ->
+       call pan_pointer_hook; nop.  See view_pan. */
+    {0x420B73, {0xE8, 0xF8, 0x06, 0x00, 0x00}, {0xE8, 0, 0, 0, 0}, 5, "arrow keys and WASD scroll the map"},
+    {0x41F476, {0x8B, 0x86, 0x90, 0x04, 0x00, 0x00}, {0xE8, 0, 0, 0, 0, 0x90}, 6, "key scrolling keeps the normal pointer"},
     /* music off stays off: push -1; push 0x46251B -> jmp music_play_hook (target filled in by set_music_hook) */
     {0x40BFD0, {0x6A, 0xFF, 0x68, 0x1B, 0x25, 0x46, 0x00}, {0xE9, 0, 0, 0, 0, 0x90, 0x90}, 7, "music off stays off"},
     /* sub esp, 8; push ebx; push esi; push edi -> jmp sfx_play_hook (sample play: trace, voices) */
@@ -829,6 +841,60 @@ static __declspec(naked) void sfx_play3d_hook(void)
     }
 }
 
+/* --- scrolling the map with the arrow keys and WASD (ours, user's request 18 December 2026) -------------------
+ * The game only scrolls when the pointer is within 10 pixels of an edge: once a frame 0x421270 (fastcall, the map
+ * view) sets the view's direction (+0x494: 0 up, 1 up-right, ... clockwise, 7 up-left) and its "scrolling" flag
+ * (+0x490), and 0x420E50 then moves at the player's scroll speed until the map is back on a whole tile.  Ours sets
+ * the same two from the keys, under the same conditions (not while scrolling, no dialog at +4 -> +0x2D0, no drag
+ * or order under way at +0x478 / +0x488), so speed, limits, and redraw are the game's; no key = the edge as before.
+ * In a mission the game has no use for those letters by themselves.  Its cheat box (view +0x4B8, visible = vtable
+ * +0x24) takes typing, and X + Shift + Ctrl + S opens it: no key scrolling then, nor with Ctrl or Alt.
+ * settings.ini keyscroll=0 turns it off. */
+#define CI_EDGE_SCROLL 0x421270
+static int g_key_pan;                               /* the scroll under way was started by a key */
+
+static int key_down(int a, int b) { return ci_GetAsyncKeyState(a) < 0 || ci_GetAsyncKeyState(b) < 0; }
+
+static void __fastcall view_pan(BYTE *v)
+{
+    static const signed char dir_of[3][3] = {{7, 0, 1}, {6, -1, 2}, {5, 4, 3}};   /* [down + 1][right + 1] */
+    static int on = -1;
+    if (on < 0) on = ci_setting_get("keyscroll", 1) != 0;
+    if (*(int *)(v + 0x490)) return;                /* still moving to the next tile: the original does nothing too */
+    g_key_pan = 0;
+    if (on && !*(int *)(*(BYTE **)(v + 4) + 0x2D0) && !*(int *)(v + 0x478) && !*(int *)(v + 0x488)
+        && !key_down(VK_CONTROL, VK_MENU)) {
+        int right = key_down(VK_RIGHT, 'D') - key_down(VK_LEFT, 'A');
+        int down = key_down(VK_DOWN, 'S') - key_down(VK_UP, 'W');
+        int dir = dir_of[down + 1][right + 1];
+        if (dir >= 0) {
+            void **box = *(void ***)(v + 0x4B8);
+            int typing = box && ((int (__fastcall *)(void *))(*(void ***)box)[0x24 / 4])(box);
+            if (!typing) {
+                *(int *)(v + 0x494) = dir;
+                *(int *)(v + 0x490) = 1;
+                g_key_pan = 1;
+                return;
+            }
+        }
+    }
+    ((void (__fastcall *)(BYTE *))CI_EDGE_SCROLL)(v);
+}
+
+/* 0x41F460 shows the edge-scroll arrow instead of the pointer while the view scrolls; not for a key's scroll,
+ * where the pointer can be anywhere */
+static __declspec(naked) void pan_pointer_hook(void)
+{
+    __asm {
+        mov eax, [esi + 0x490]
+        cmp g_key_pan, 0
+        je done
+        xor eax, eax
+    done:
+        ret
+    }
+}
+
 static void set_jump(DWORD at, void *to)
 {
     for (size_t i = 0; i < sizeof PATCHES / sizeof PATCHES[0]; i++)
@@ -849,6 +915,8 @@ static void set_music_hook(void)
     set_jump(CI_BUILDING_HIT, building_hit_hook);
     set_jump(CI_CAMP_HIT, camp_hit_hook);
     set_jump(CI_HUNTER_TICK, hunter_tick_hook);
+    set_jump(0x420B73, (void *)view_pan);           /* calls (E8): same displacement rule */
+    set_jump(0x41F476, pan_pointer_hook);
     set_jump(CI_OPEN_FILE, open_hook);
     set_jump(CI_READ_VALUE, read_hook);
 }
@@ -945,7 +1013,6 @@ static void reg_set_sz(const char *name, const char *s) { reg_set(name, REG_SZ, 
 
 /* --- the settings folder and the saved registry ----------------------------------------------------------- */
 
-static char g_settings_dir[MAX_PATH];           /* --settings DIR (tests); else %APPDATA%\ChaosBumps\ChaosIsland */
 
 void ci_settings_file(const char *name, char *out, size_t n)
 {
@@ -1148,6 +1215,7 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
     {"user32.dll", "GetWindowRect", (void *)ci_GetWindowRect},
+    {"kernel32.dll", "CreateMutexA", (void *)my_CreateMutexA},
     {"user32.dll", "GetKeyState", (void *)ci_GetKeyState},
     {"user32.dll", "GetAsyncKeyState", (void *)ci_GetAsyncKeyState},
     {"advapi32.dll", "RegOpenKeyExA", (void *)my_RegOpenKeyExA},
