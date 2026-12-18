@@ -35,6 +35,33 @@ ones, which is why Chaos Island has it and Mutant has nothing like it (the user,
 The programs' own defaults are the same except full screen, which is off until chosen; the frontend must write
 `fullscreen=1` when it imports a game.
 
+## About box (the user, 18 December 2026)
+
+Name, icons of the imported games, "Version 1.0", "Copyright © 2026 cyberpunkgothic", the dedication, and a scrolling box
+with our licence and the original notices. The dedication, word for word:
+
+> Made for my mum, who wanted to play these games again.
+
+The original notices are copied from each game's own start-up screen (HorrorLand `entry.gsf`; Chaos Island `copyright.SPR`;
+Mutant's first screen), without the "Warning: ..." paragraph all three end with. Full text in the mock-up:
+
+- **Goosebumps™: Escape from Horrorland**
+  - (C) 1996 DreamWorks Interactive LLC. All rights reserved.
+  - "Escape from Horrorland" is a trademark of Parachute Press. Scholastic, Scholastic Productions, and associated logos are trademarks and/or registered trademarks of Scholastic Inc.
+  - (C) 1996 Scholastic. All rights reserved.
+  - Goosebumps and associated logos are trademarks and/or registered trademarks of Parachute Press, Inc.
+  - (C) 1994, 1996 Parachute Press Inc. All rights reserved.
+  - Microsoft, MS, MS-DOS, Windows, Windows 95 and the Windows logos are either trademarks or registered trademarks of Microsoft Corporation.
+  - (C) 1993 - 1996 Microsoft Corporation. All rights reserved.
+- **The Lost World: Jurassic Park - Chaos Island**
+  - © 1997 DreamWorks Interactive L.L.C. All rights reserved. DreamWorks Interactive is a trademark of DreamWorks L.L.C.
+  - The Lost World: Jurassic Park ™ & © 1997 Universal City Studios, Inc. and Amblin Entertainment, Inc. All rights reserved. Licensed by Universal Studios Licensing, Inc.
+  - Chaos Island is a trademark of Universal City Studios, Inc. and Amblin Entertainment, Inc.
+- **Goosebumps: Attack of the Mutant™**
+  - © 1997 DreamWorks Interactive L.L.C. All rights reserved. DreamWorks Interactive is a trademark of DreamWorks L.L.C.
+  - GOOSEBUMPS, PARACHUTE PRESS, ATTACK OF THE MUTANT and associated logos are trademarks of Parachute Press, Inc. Based on the Goosebumps book series by R. L. Stine (© Parachute Press, Inc.) published by Scholastic in the U.S. and other countries. All rights reserved. Scholastic and associated logos are trademarks of Scholastic, Inc.
+  - Microsoft, MS, MS-DOS, Windows, Windows 95 and the Windows logos are either trademarks or registered trademarks of Microsoft Corporation.
+
 ## Launcher artwork: `setup95.exe` on each disc
 
 The `.tmp/work` copies of HorrorLand and Chaos Island lack `setup95.exe`; it is on both ISOs. The importer must copy it
