@@ -34,7 +34,16 @@ static const GUID IID_DD2 = {0xB3A6F3E0, 0x2B43, 0x11CF, {0xA2, 0xDE, 0x00, 0xAA
 static const GUID IID_DD1 = {0x6C14DB80, 0xA733, 0x11CE, {0xA5, 0x21, 0x00, 0x20, 0xAF, 0x0B, 0xE5, 0x60}};
 static const GUID IID_UNK = {0x00000000, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 
-typedef struct pal { void **vt; LONG ref; PALETTEENTRY e[256]; } pal;
+typedef struct pal { void **vt; LONG ref; DWORD caps; PALETTEENTRY e[256]; } pal;
+
+/* Real DirectDraw: a palette made without DDPCAPS_ALLOW256 keeps entry 0 black and 255 white, whatever the game
+   sets (Mutant relies on it: the castle's lit windows are index 255; Chaos Island asks for ALLOW256). */
+static void pal_lock_ends(pal *p)
+{
+    if (p->caps & DDPCAPS_ALLOW256) return;
+    p->e[0].peRed = p->e[0].peGreen = p->e[0].peBlue = 0; p->e[0].peFlags = 0;
+    p->e[255].peRed = p->e[255].peGreen = p->e[255].peBlue = 255; p->e[255].peFlags = 0;
+}
 typedef struct surf surf;
 struct surf {
     void **vt;
@@ -719,7 +728,7 @@ static ULONG WINAPI p_Release(pal *p)
     if (!n) { if (g_dd && g_dd->dpal == p) g_dd->dpal = NULL; free(p); }
     return (ULONG)n;
 }
-static HRESULT WINAPI p_GetCaps(pal *p, DWORD *caps) { UNUSED(p); *caps = DDPCAPS_8BIT | DDPCAPS_ALLOW256; return DD_OK; }
+static HRESULT WINAPI p_GetCaps(pal *p, DWORD *caps) { *caps = p->caps; return DD_OK; }
 static HRESULT WINAPI p_GetEntries(pal *p, DWORD flags, DWORD base, DWORD n, PALETTEENTRY *e)
 {
     UNUSED(flags);
@@ -743,6 +752,7 @@ static HRESULT WINAPI p_SetEntries(pal *p, DWORD flags, DWORD base, DWORD n, con
     if (base > 256 || n > 256 - base) return DDERR_INVALIDPARAMS;
     EnterCriticalSection(&g_cs);
     memcpy(p->e + base, e, n * sizeof *e);
+    pal_lock_ends(p);
     LeaveCriticalSection(&g_cs);
     if (g_dd && g_dd->dpal == p) InterlockedExchange(&g_dirty, 1);
     return DD_OK;
@@ -1118,8 +1128,9 @@ static HRESULT WINAPI dd_CreatePalette(face *f, DWORD flags, const PALETTEENTRY 
     lg("ddraw CreatePalette(flags %#lx)", (unsigned long)flags);
     pal *p = calloc(1, sizeof *p);
     if (!p) return DDERR_OUTOFMEMORY;
-    p->vt = vt_pal; p->ref = 1;
+    p->vt = vt_pal; p->ref = 1; p->caps = flags | DDPCAPS_8BIT;
     if (e) memcpy(p->e, e, sizeof p->e);
+    pal_lock_ends(p);
     *out = p;
     return DD_OK;
 }

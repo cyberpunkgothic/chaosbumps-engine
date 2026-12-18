@@ -268,6 +268,18 @@ hidden colour:
 - Frame rate in the reference: the game's own counter (debug mode with `abracadabra` on the command line, then
   F2), the same one used for ours (25 fps cap).
 
+## Palette ends: castle windows (user's play-test, 18 December 2026)
+
+- **Bug:** the lit windows above the castle door (the "eyes") were black in ours, white in the reference copy.
+- **Cause:** goose2 makes its palette with `CreatePalette(DDPCAPS_8BIT)` only (flags 0x4, no `DDPCAPS_ALLOW256`).
+  Real DirectDraw then keeps entry 0 black and entry 255 white whatever the game sets, and the windows are
+  index 255; our palette took the game's own (black) 255.
+- **Fix (ci_ddraw.c `pal_lock_ends`):** palettes made without ALLOW256 keep 0 black and 255 white on create and
+  every SetEntries; GetCaps returns the real flags. Castle now matches the reference. Chaos Island asks for
+  ALLOW256 (0x44), so it is unchanged: screenshots at 5, 20, and 30 s are identical to the old build.
+- **Frame cap in the reference:** the pack's goose2.exe is byte-identical, so the same 40 ms limiter (0x493A17)
+  caps it at 25 fps; on slow hardware it can only run slower, never faster.
+
 ## Next
 
 The 3D game itself: a play-test by the user (levels, enemies, costume pieces, saving inside a level, the ending),
