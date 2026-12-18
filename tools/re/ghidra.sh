@@ -1,6 +1,6 @@
 #!/bin/sh
 # Ghidra headless helper (ChaosBumps Engine RE; GPL-2.0-or-later).
-# Ghidra 12.2 + Temurin JDK 25 live unpacked in .tmp/ghidra (local only, not in git).
+# Ghidra 12.2 + Temurin JDK 25 are expected unpacked in .tmp/ghidra.
 # GAME picks the program: gb (default: HorrorLand's .tmp/work/hl/setup/gb.exe) or ci (Chaos Island's
 # .tmp/work/ci/setup/CIsland.exe) or mu (Mutant's .tmp/work/mu/SETUP/goose2.exe); each has its own Ghidra project and tools/re/ghidra/GAME_names.txt.
 #   [GAME=ci] tools/re/ghidra.sh import            import + auto-analyse the program (once)

@@ -2,8 +2,7 @@
 
 Started 12 December 2026 (plan step 6). The plan, as agreed on 7 December 2026: run the original
 `CIsland.exe` in our own 32-bit host on Windows, with our own DirectDraw / DirectSound / Smacker in place of
-the real ones, and replace the game's routines piece by piece later (as OpenRCT2 did). An x86 emulator for
-macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`).
+the real ones, and replace the game's routines piece by piece later (as OpenRCT2 did). Archives are FSH2, as HorrorLand's (`doc/formats.md`).
 
 ## What CIsland.exe needs (`tools/re/peinfo.py`, 12 December 2026)
 
@@ -51,7 +50,7 @@ macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`)
   "Data Drive", then asks for DirectSound (ours fails: it shows "Could not initialize Direct Sound ... OK to
   continue without sound", answered OK), then DirectDraw (ours fails): it destroys its window and crashes
   (access violation) - it doesn't expect DirectDraw to fail. All 188 imports bind.
-- **User decision, 12 December 2026: never the real DirectX.** The game's own 640 x 480 mode switch is
+- **The developer's decision, 12 December 2026: never the real DirectX.** The game's own 640 x 480 mode switch is
   not wanted; as with HorrorLand and Shimai the picture is scaled up (`--real-dx` was removed untried).
 - **6b, 12 December 2026: our DirectDraw** (`src/host/ci/ci_ddraw.c`). IDirectDraw / IDirectDraw2 (one
   object, two faces), surfaces, palettes, clippers; methods in ddraw.h slot order, the unneeded ones log
@@ -69,7 +68,7 @@ macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`)
   KBPS and LoVideo, sets SmackSoundUse and calls SmackOpen on a file handle (flags 0xFF040: it opens the
   video inside the archive through the handle); our stand-in returned nothing and the game crashed later
   (it does check SmackOpen's result; the crash came after).
-- **6c, 12 December 2026: Smacker** (user's choice: FFmpeg's decoder as source, as Indeo 3 for HorrorLand;
+- **6c, 12 December 2026: Smacker** (the developer's choice: FFmpeg's decoder as source, as Indeo 3 for HorrorLand;
   `src/core/ffmpeg/README.md`). `smacker.c` from FFmpeg n9.1 (= master), `cb_smk.c` reads the container as
   FFmpeg's demuxer. `cbtool smk` output = ffmpeg 9.0.2's for all 25 videos (pictures and sound).
   The videos (all in disk1.cfs): `intro`, `ingen`, `pplant`, `ship_beach`, `tvst`, `ending`, `Tutorial`,
@@ -104,7 +103,7 @@ macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`)
   (`.tmp/ci/x118.png`; `.tmp/ci/run.wav`: the intro peaks at full scale as recorded, the menu music is
   much quieter). Without sound the game had crashed at that point.
 - The default data folder is found from the exe (`build\x86\..\..\.tmp\work\ci`), so it runs from anywhere.
-- Next: the user's play-test (mouse in the menus, sound levels), then whatever it shows; the registry
+- Next: the developer's play-test (mouse in the menus, sound levels), then whatever it shows; the registry
   values not set yet (SFXVolume, MusicVolume, AudioVolume, ScrollSpeed, GameSpeed, InstallType, DisableCD,
   SanDiego, Tile Version, KBPS, LoVideo) take the game's own defaults; saving them is still to do (in
   memory only).
@@ -132,7 +131,7 @@ What doesn't, and what the exe and the run's log (`build\x86\cihost.log`) say:
 - `GameSpeed` and `ScrollSpeed` default to 2 when unset (0x43326A), so they aren't the cause.
 - **Videos:** Smacker frames are 256-colour, so (unlike HorrorLand's Indeo) there's no extra colour to
   recover. `Tutorial.smk` and the briefings are soft 640x480 screen recordings, and FFmpeg decodes the
-  tour with the same speckles and smears (`build/preview/ci/tutorial_ffmpeg_2x.mp4`, user-checked).
+  tour with the same speckles and smears (`build/preview/ci/tutorial_ffmpeg_2x.mp4`, checked by the developer).
   Interlaced (header flag 2, every other line): intro, ending, pplant, ship_beach, tvst, and their
   `...a` copies. The `...a` files (8MB mode) have the same frame counts, at a lower data rate.
 - **"8MB mode" (checked 17 December 2026):** the game has two low-spec switches:
@@ -164,12 +163,12 @@ What doesn't, and what the exe and the run's log (`build\x86\cihost.log`) say:
   world, which is still untried.
 - Video looks for the interlaced cinematics: `build/preview/ci/chaosisland_video_comparison.mp4`
   (made by `.tmp/ci/cmp/make.sh`).
-- **User play-test:** the PID showed correctly. Nothing else changed, and Ian's Notes now went quiet
+- **The developer's play-test:** the PID showed correctly. Nothing else changed, and Ian's Notes now went quiet
   but repeated 1-2 s when focus came back.
 
 ## Second round (12 December 2026, commit b0e57c8)
 
-What the user's log and the new test aids showed. The game world never calls Flip: it draws into back
+What the developer's log and the new test aids showed. The game world never calls Flip: it draws into back
 buffer 1 (3 Locks a frame) and BltFasts all of it to the screen. So the flip chain and the pacing were never
 the cause. They stay, as they're right for DirectDraw.
 
@@ -203,7 +202,7 @@ the cause. They stay, as they're right for DirectDraw.
   while unfocused. Video soundtracks still run on unheard, because they follow the video clock.
   - Checked with `--unfocus 24000:27000 --wav`: the 3 s gap is silent, and the 0.5 s after it matches
     nothing in the 2.5 s before it (`.tmp/ci/repeat_check.py`, correlation 0.22).
-- **Cinematics (user's choice):** line doubling is the default, and the original black lines are an
+- **Cinematics (the developer's choice):** line doubling is the default, and the original black lines are an
   option. F9 switches between them (swallowed by our window procedure), and the choice is kept in
   `%APPDATA%\ChaosBumps\ChaosIsland\settings.ini` (`interlaced=0/1`). Switching to the original look
   blacks the in-between lines again. There is no smoothing filter.
@@ -258,7 +257,7 @@ and PROGRAMMING at 100,60.
 
 ### Shipwreck video specks (commit d5df4ce)
 
-- **Report:** in the user's play-through, blue specks showed on the beach and in the lightning of
+- **Report:** in the developer's play-through, blue specks showed on the beach and in the lightning of
   `ship_beach.smk`.
 - **Cause:**
   - FFmpeg's decode is clean, and our pixels are identical to it, so the fault was in the palette.
@@ -270,11 +269,11 @@ and PROGRAMMING at 100,60.
 - **Fix:** we now build the remap (an exact match keeps its number; otherwise the nearest RGB) and apply it
   as frames are copied out. One colour moves: 255 to the nearest white.
 - **Checked:** with `CI_SMKFILE=...ship_beach.smk` (a new test aid that plays the file in place of the
-  intro), the beach frame matches the user's shot without the specks, and no pixel uses 255.
+  intro), the beach frame matches the developer's shot without the specks, and no pixel uses 255.
 
-### Game speed, investigated (nothing changed; user's request)
+### Game speed, investigated (nothing changed; the developer's request)
 
-- **What the user saw:** the default speed feels a little slow, and the maximum feels like the game he
+- **What the developer saw:** the default speed feels a little slow, and the maximum feels like the game he
   remembers.
 - **GameSpeed (registry, 0-4, default 2; Options slider):** a divider in the game's tick (0x420B10). Each
   drawn frame increments a counter, and the simulation steps when it reaches `{6, 5, 4, 3, 2}[GameSpeed]`
@@ -288,11 +287,11 @@ and PROGRAMMING at 100,60.
 
 - **ScrollSpeed (0-4):** 2, 4, 8, 16 or 32 px a frame (0x420E73), also per frame.
 - So everything scales with the frame rate. Our frame rate is the patched cap's 15 a second (see the
-  second round). **Our maximum equals the default at 30 fps exactly**, which fits the user's impression:
+  second round). **Our maximum equals the default at 30 fps exactly**, which fits the developer's impression:
   the original he remembers likely drew about 30 frames a second.
 - **Why the original could beat its own cap:** the cap measures each frame with GetTickCount and skips the
   sleep on a "0 ms" frame.
-  - If GetTickCount moved in coarse steps on the user's old system (often quoted as about 55 ms on
+  - If GetTickCount moved in coarse steps on the developer's old system (often quoted as about 55 ms on
     Windows 95/98, not verified here), most frames measured 0 ms and didn't sleep.
   - The rest measured one step and slept only the remainder (66 - 55 = 11 ms).
   - A Pentium-class PC taking about 25-35 ms a frame would then run at roughly 25-35 fps, not 15.
@@ -309,15 +308,15 @@ and PROGRAMMING at 100,60.
   - (b) Keep 15 fps and change the divider table. Only the simulation speeds up; animation and scrolling
     stay as now.
   - (a) is closer to how the game looked on period PCs.
-- **Fizbin:** the user spotted "Fizbin" in the THANK YOU credits pages (`credits_thank*.SPR`). It's the
+- **Fizbin:** the developer spotted "Fizbin" in the THANK YOU credits pages (`credits_thank*.SPR`). It's the
   same word as HorrorLand's maze cheat, so it's something shared by the two DreamWorks Interactive teams.
   It may be a pet; it's also the made-up card game from Star Trek ("A Piece of the Action").
 
 ## Reference: the original in PCem (12 December 2026)
 
 - **Launcher:** `ChaosIslandReference.bat` in the project folder. Like `MazeReference.bat`, it is local
-  and not in git.
-- **What it runs:** a copy of the Collection Chamber PCem pack, in `.tmp\ciref` (661 MB, ignored by git):
+  and not published.
+- **What it runs:** a copy of the Collection Chamber PCem pack, in `.tmp\ciref` (661 MB, kept locally):
   - PCem v14;
   - Windows 95 on `HDD\250-WIN95.img`;
   - the game CD `CD\JPC.iso`, byte for byte `CIsland.iso`;
@@ -335,7 +334,7 @@ and PROGRAMMING at 100,60.
 
 ### Result: the original runs at about 21 fps (12 December 2026)
 
-- **Measured:** the user played mission 1 in PCem with the default GameSpeed 2 and ScrollSpeed 2.
+- **Measured:** the developer played mission 1 in PCem with the default GameSpeed 2 and ScrollSpeed 2.
   The registry then held `FPS = 0x15`, which is **21 fps** averaged over the session.
 - **How it was read:** `.tmp/ciref_read/export.conf` is a DOSBox-X config. It mounts a copy of the
   image (`imgmount -size 512,63,16,511`), runs `ver set 7 10`, and runs
@@ -344,13 +343,13 @@ and PROGRAMMING at 100,60.
   - At the default speed (one sim step every 4 frames) the original makes 5.25 steps a second.
     Ours makes 3.75, so ours runs at 71 % of the original.
   - Our fastest speed (every 2 frames, 7.5 steps a second) is about 1.4 times the original
-    default. This agrees with the user's "max feels like what I'm used to".
-- **What the user saw:** speed in PCem drifted up and down now and again. This fits the original's
+    default. This agrees with the developer's "max feels like what I'm used to".
+- **What the developer saw:** speed in PCem drifted up and down now and again. This fits the original's
   broken cap: whether a frame sleeps depends on timer granularity and how long the frame took.
   The waterfall at the top left of mission 1 also animated more smoothly. That fits the extra
   frames, because animation runs once a frame, not once a sim step.
 - **Caveat:** this is one emulated machine. A real Pentium of the day could differ.
-- **Options (not changed; awaiting the user's decision):**
+- **Options (not changed; awaiting the developer's decision):**
   - (a) Cap at about 21 fps by patching the loop's 66 ms frame time (and the 0x43 bound) to about 48 ms. Speed and smoothness
     would both match.
   - (b) Keep 15 fps and change only the divider table. Speed would match, but animation would
@@ -358,7 +357,7 @@ and PROGRAMMING at 100,60.
 
 ### Trial at 30 fps (12 December 2026)
 
-The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
+The developer asked for a 30 fps test and a video comparing it with 15 fps sped up.
 
 - **New test options:**
   - `--fps N` patches the cap's frame time (`add edi, 0x42` at 0x44D25D) and the bound after it
@@ -387,11 +386,11 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   - sound from B.
 - **Nothing is changed by default:** with no options the host still caps at 15 fps.
 
-### The user's choice: C, built in (12 December 2026)
+### The developer's choice: C, built in (12 December 2026)
 
 - **Why C:** it walks and animates as fast as B, but the mouse pointers, which animate once a frame,
   keep a comfortable rate at 15 fps.
-- **How it fits the speed settings:** the user picked option (b), so the settings shift up and the
+- **How it fits the speed settings:** the developer picked option (b), so the settings shift up and the
   middle one (the default) has C's pace. Both changes are in `PATCHES[]` in `cihost.c`.
 
 | Setting | Frames a step, original (0x420B22) | Frames a step, ours | Scroll px a frame, original (0x420E75) | Scroll px a frame, ours |
@@ -434,7 +433,7 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   quotes the reviewer Laprad on "one very frustrating bug that can absolutely wreck a player's
   progress on a mission". In it, team members who weren't present at a save point are often missing
   from the level when the save is loaded.
-  - The user doesn't remember meeting it, or which situation it means.
+  - The developer doesn't remember meeting it, or which situation it means.
   - **The review's own words** (Adrenaline Vault, David Laprad, 11 November 1997, page 2, via the Wayback
     Machine): "If you save your game, quite often, team members that are not on screen at the save point will
     not be in the game when it is reloaded. Once, I had three team members and three units of three dinosaurs
@@ -465,12 +464,11 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
   - **Next:** a later mission with hatched dinosaur groups (a play-tester save, or scripted on a developer
     level). Then compare the object lists before saving and after loading (a host-side dump of the world's
     lists).
-  - **Test runs write saves into `.tmp/work/ci`** (the game's folder). Move them out afterwards; the
-    play-test copy is shared.
+  - **Test runs write saves into `.tmp/work/ci`** (the game's folder), which the play-tests share.
 
 ## Mouse lock (12 December 2026, commit 1880d86)
 
-- **Why:** the user asked for it. The map scrolls when the pointer is at an edge, and in a window it was easy
+- **Why:** the developer asked for it. The map scrolls when the pointer is at an edge, and in a window it was easy
   to overshoot onto the desktop. HorrorLand's player has the same lock (`SDL_SetWindowMouseRect`).
 - **How it works in Chaos Island** (`ci_wndproc` in `ci_ddraw.c`):
   - While the window is active, the real pointer is clipped (`ClipCursor`) to the picture.
@@ -485,11 +483,11 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
 - **settings.ini:** it now holds several keys, through `ci_setting_get` / `ci_setting_set` in `cihost.c`.
   The F9 setting is stored as `interlaced`. A test that pre-set `mouselock=0` and then pressed F9 kept
   both lines.
-- **Not tested by me:** the lock itself, because that would take over the user's real mouse.
+- **Not covered by the scripted tests:** the lock itself, because that would take over the real mouse.
 
 ## Full screen (12 December 2026)
 
-- **Why:** the user asked for it. The host only had a window: the game's own request for a 640 x 480
+- **Why:** the developer asked for it. The host only had a window: the game's own request for a 640 x 480
   full-screen mode is kept as a scaled window, and a real mode switch stays ruled out.
 - **How:** F11 or Alt+Enter (`ci_wndproc` -> `set_fullscreen` in `ci_ddraw.c`). The window becomes a
   border-less `WS_POPUP` covering its monitor (`MonitorFromWindow`), and the presenter scales the picture
@@ -522,7 +520,7 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
 
 ## Scrolling the map with the keys (18 December 2026)
 
-Ours, at the user's request: the arrow keys and W, A, S, and D scroll the map, diagonals included. The original only
+Ours, at the developer's request: the arrow keys and W, A, S, and D scroll the map, diagonals included. The original only
 scrolls with the pointer within 10 pixels of an edge.
 
 - **The original:** the map view's tick (0x420B10) calls 0x420E50 (moves) and then 0x421270 (decides). 0x421270 sets the

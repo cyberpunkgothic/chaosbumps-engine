@@ -1,14 +1,14 @@
 # The frontend (games list and importer)
 
-## What it is to be (the user, 12 and 18 December 2026)
+## What it is to be (the developer, 12 and 18 December 2026)
 
 - Like Shimai Engine: games are imported into the engine, from an ISO, ripped files, or the original discs.
 - Grounded in its era: a game compilation for Windows 95/98, themed like Chicago, maybe with Frosting (Plus!).
 - Artwork and logos come from the games' own files, and show only for games that are imported.
 - **Chosen, 18 December 2026: the Windows 95 window with a Plus! style theme per game** (mock-up
-  `.tmp/fe/mock/a.html`, not in git). The CD-ROM menu mock-up was not chosen.
+  `.tmp/fe/mock/a.html`, kept locally). The CD-ROM menu mock-up was not chosen.
 
-## Options (the user, 18 December 2026)
+## Options (the developer, 18 December 2026)
 
 Every option is worded so that ticked is the best setting, and every game starts with all of them ticked. Mutant has no
 quality options: they were for slow PCs, and it always runs at full detail. The frontend writes these to each game's
@@ -25,17 +25,17 @@ quality options: they were for slow PCs, and it always runs at full detail. The 
 | Enhanced AI (tab "Game") | - | `enhancedai=1` | - |
 | W, A, S, and D | `wasd=1` (mazes, tank game) | `keyscroll=1` (scrolls the map, arrows too) | `wasd=1` |
 
-"Deinterlace" is the user's wording, because people know it: really the black lines between the video's lines are filled by
+"Deinterlace" is the developer's wording, because people know it: really the black lines between the video's lines are filled by
 doubling each line.
 
 "Low end graphics mode" is the one option that starts unticked. It is Chaos Island's own 8 MB version (`setchaos.exe`:
 "Always use 8 MB version"), in for nostalgia: a separate mode with different map graphics, not a lower quality of the same
-ones, which is why Chaos Island has it and Mutant has nothing like it (the user, 18 December 2026).
+ones, which is why Chaos Island has it and Mutant has nothing like it (the developer, 18 December 2026).
 
 The programs' own defaults are the same except full screen, which is off until chosen; the frontend must write
 `fullscreen=1` when it imports a game.
 
-## About box (the user, 18 December 2026)
+## About box (the developer, 18 December 2026)
 
 Name, icons of the imported games, "Version 1.0", "Copyright © 2026 cyberpunkgothic", the dedication, and a scrolling box
 with our licence and the original notices. The dedication, word for word:
@@ -44,7 +44,7 @@ with our licence and the original notices. The dedication, word for word:
 
 The original notices are copied from each game's own start-up screen (HorrorLand `entry.gsf`; Chaos Island `copyright.SPR`;
 Mutant's first screen), without the "Warning: ..." paragraph all three end with, and without the Microsoft lines in
-HorrorLand's and Mutant's (the user: only what is directly related to the games). Full text in the mock-up:
+HorrorLand's and Mutant's (the developer: only what is directly related to the games). Full text in the mock-up:
 
 - **Goosebumps™: Escape from Horrorland**
   - (C) 1996 DreamWorks Interactive LLC. All rights reserved.
@@ -64,16 +64,16 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
 
 - **Drawing:** one bitmap in the mock-up's units (640 x 536) times a scale in quarter steps that fits the screen.
   Everything, boxes and menus too, is drawn by us; only Browse opens a Windows dialog.
-- **Always a window** (the user, 18 December 2026): no full screen, so no wallpapers either. The first version had both.
+- **Always a window** (the developer, 18 December 2026): no full screen, so no wallpapers either. The first version had both.
 - **Pictures (`cb_art.c`):** read from the imported game.
-- **Icons (the user, 18 December 2026: every game has its own on the desktop, title bar, and so on):** the launcher writes
+- **Icons (the developer, 18 December 2026: every game has its own on the desktop, title bar, and so on):** the launcher writes
   `icon.ico` in the game's folder, 16 to 256 pixels, each from the best original picture. The games' own `.ico` files won't
   do: at 48 x 48 Windows would show Chaos Island's cartoon animal. The launcher passes it to the players (`--icon`), which
   set the title bar and taskbar sizes separately, and name their windows with the game's whole name.
 - **Desktop icons:** "Put an icon on the desktop" when importing (ticked), or Game > Desktop Icon. A shortcut that runs the
   launcher with `--play HorrorLand` (`ChaosIsland`, `Mutant`): it stays out of sight and ends with the game. Ours are known
   by those arguments, so another shortcut of the same name is left alone. Remove takes ours away.
-- **The engine's own icon** (the user asked for one, 18 December 2026): a compact disc with a reptile's eye for its hub and
+- **The engine's own icon** (the developer asked for one, 18 December 2026): a compact disc with a reptile's eye for its hub and
   green slime over the top; dinosaur, horror, and 1990s CD-ROM. All drawn by `tools/make_icon.py OUT.ico [SHEET.png]`,
   nothing from the games. Used for the programs, the launcher's title bar (before, the chosen game's icon), and About.
 - **The program files** carry the engine's own icon and each game's name (`src/frontend/version.rc2`), as no game art may be
@@ -84,12 +84,12 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
 - **Also:** an ISO or folder can be dropped on the window. The keyboard works throughout (Tab, arrows, Alt + letters, F10).
 - **Tests:** `--games DIR --settings DIR --script FILE` runs it without showing a window (commands at the top of the source).
   Clicks and keys go through the window procedure: the first version's called the click code directly, and so missed that
-  no button answered the mouse (ReleaseCapture sends WM_CAPTURECHANGED, which dropped the click; found by the user).
+  no button answered the mouse (ReleaseCapture sends WM_CAPTURECHANGED, which dropped the click; found by the developer).
   `tools/test_launcher.py` clicks every control. Desktop icons made in a test go in its settings folder's `Desktop`.
 
 ## The package (`tools/package.py`, 18 December 2026)
 
-The user: the name is final, the version is 1.0, and there is a manual. `python tools\package.py` (after the three build
+The developer: the name is final, the version is 1.0, and there is a manual. `python tools\package.py` (after the three build
 scripts) makes `build\ChaosBumps Engine 1.0\` and, in the project's root, `ChaosBumpsEngine-1.0.zip` and
 `ChaosBumpsEngine-1.0-source.zip` (the committed source). Published on 18 December 2026: https://github.com/cyberpunkgothic/chaosbumps-engine, release v1.0.
 
@@ -111,7 +111,7 @@ Shared by the window and `build\cbimport.exe` (command line, for tests: `find`, 
   Island's (`disk1.cfs`, `disk2.cfs`); only HorrorLand's list `.gvd` videos.
 - **HorrorLand's two discs:** either can come first. The first is copied, then the import asks for the other (`cb_need_disc`),
   as both may go in the same drive.
-- **What is copied:** the files in `src/frontend/cb_known.h` (made by `tools/gen_known.py` from the user's ISOs: name, size,
+- **What is copied:** the files in `src/frontend/cb_known.h` (made by `tools/gen_known.py` from the developer's ISOs: name, size,
   CRC-32), including `setup95.exe` and the icons for the artwork. No drivers, DirectX, or installers.
 - **Different files:** copied and reported, not refused (another release, or damage). A missing required file stops it.
 - **Where:** `Games\HorrorLand`, `ChaosIsland`, and `Mutant`. `imported.txt` is written last, so a half-copied game never
@@ -120,14 +120,13 @@ Shared by the window and `build\cbimport.exe` (command line, for tests: `find`, 
 - **Saves:** Chaos Island's now live in `%APPDATA%\ChaosBumps\ChaosIsland` like the other games' (`redirect` in `cihost.c`).
   Ones in the game's folder are copied there once (`savesmoved=1`); the old files stay.
 
-Tested with the user's five ISOs (HorrorLand merged and as two discs), raw images made from one, loose files, accented
+Tested with the developer's five ISOs (HorrorLand merged and as two discs), raw images made from one, loose files, accented
 folder names, a cancelled copy, a cut-short ISO, an altered file, and missing files; all three games start from their imported copies. **Not tested:**
-real discs (the user will, if he finds his).
+real discs (the developer will, if he finds his).
 
 ## Launcher artwork: `setup95.exe` on each disc
 
-The `.tmp/work` copies of HorrorLand and Chaos Island lack `setup95.exe`; it is on both ISOs. The importer must copy it
-(or the picture from it).
+Each game's launcher picture is in `setup95.exe` on its disc, which the importer copies.
 
 | Game | Resource | Picture |
 |---|---|---|
@@ -142,7 +141,7 @@ blocks of 4096 bytes unpacked, each a u32 packed size and LZSS data: flag bytes 
 u16 match with distance (w & 0xFFF) + 1 and length (w >> 12) + 3. Distances may reach back past the block's start;
 whether blocks are in fact independent was not checked. The last block's packed size covers some extra bytes.
 
-Icons: the launcher shows the largest real icon of each game at its own size, centred in a 48 x 48 space (the user wants
+Icons: the launcher shows the largest real icon of each game at its own size, centred in a 48 x 48 space (the developer wants
 the highest resolution, and HorrorLand's with the red eyes). The title bar uses the 16 x 16, 4-bit ones.
 
 | Game | Largest | Where |

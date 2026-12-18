@@ -1536,13 +1536,13 @@ static int overlay_op(cb_vm *vm, cb_obj *o, u32 op, val *a, int n, u32 *to)
 
 /* --- events ----------------------------------------------------------------------------------------------------------- */
 
-/* Our fix, not the original's (asked for by the user, 12 December 2026).  vk700: the ceiling's collapse
+/* Our fix, not the original's (asked for by the developer, 12 December 2026).  vk700: the ceiling's collapse
  * (#059BA3C2, posted by the pillar two ticks after the third hit) pans away from the mummy.  In gb.exe the mummy
  * then recoils from the torch (frames 0-15) only if a torch click lands in those ~130 ms; otherwise the push that
  * scored the hit has gone on to the attack (a11).  The recoil is what fits, so it always plays: the mummy
  * #554D4DA6 goes into its in-place push #56E1E70F (a37-a52, frames 0-15, no move), from the frame it is on if
  * already being pushed (a21-a52), else from frame 0.  While the collapse runs, its ticks stop and the pan sets its
- * frame by how far the pan has got, so the recoil plays once and ends with the pan (the user's choice: in the
+ * frame by how far the pan has got, so the recoil plays once and ends with the pan (the developer's choice: in the
  * original the collapse's slowness stretched it so).  Then the handler hides it. */
 #define COLLAPSE_EVENT 0x059BA3C2u
 #define MUMMY_OBJ 0x554D4DA6u
@@ -1574,7 +1574,7 @@ static void recoil_step(cb_vm *vm, int left, int total)
     if (e && atoi(e) >= 2) say(vm, "step #%08X sequence %d frame %d (pan)", m->name, m->seq, m->cur);
 }
 
-/* Our fix, not the original's (asked for by the user, 12 December 2026; Microsoft KB Q158339).  hp340's sunglasses
+/* Our fix, not the original's (asked for by the developer, 12 December 2026; Microsoft KB Q158339).  hp340's sunglasses
    drops (#56D1EE5E/5F = a pair on the left statue, #56D1EE60/61 = on the right) remove the pair first and only then
    (gosub #14878A79 / #14878A7A) end if that statue already has a pair ($80000087 / $80000088).  So a second pair on
    a covered statue was destroyed, the other statue could never be covered and the scarab (#41529485) refused for
@@ -2078,7 +2078,7 @@ static void hover_pass(cb_vm *vm)
  * fixed clock that is ceil(1000 / frame ms) - 1 (30 fps: 29, so 32 / 16 / 8 px a frame). */
 /* 0x4111F0: the pointer near a side edge scrolls; then the 66 ms clock catches up (0x41124F), so animations,
  * the shake and animation-posted events go on through a scripted pan and the purse slide, which call this
- * every step (seen by the user: vk700's mummy flails during the collapse pan, 12 December 2026).  After a
+ * every step (seen by the developer: vk700's mummy flails during the collapse pan, 12 December 2026).  After a
  * pass the clock has already caught up, so there it does nothing more. */
 static void anim_catchup(cb_vm *vm);
 
@@ -2222,7 +2222,7 @@ static void deliver(cb_vm *vm, cb_overlay *p, s64 upto)
     }
 }
 
-/* Our fix, not the original's code (asked for by the user, 11 December 2026).  gb.exe loads the next scene with
+/* Our fix, not the original's code (asked for by the developer, 11 December 2026).  gb.exe loads the next scene with
  * a transition video's last frame still on screen; under DOSBox-X that takes 3-4 s (vk700 after vk710r1, where
  * the frame shows the ring gone from the mummy's finger; wv200 after Lizzy's fire video), and those frames are
  * meant to be seen.  We load at once, so the last frame of a transition (a video with a scene to follow) is
@@ -3690,7 +3690,7 @@ static int guarded_load(cb_vm *vm, const char *name, int scroll)
 
 /* goto: the transition first (a .gvd or a video scene), then the scene; the end of a transition: its
  * destination.  Returns the result once nothing more is to follow. */
-/* Our fix, not the original's (asked for by the user, 10 December 2026).  Every drop into a 3D maze starts the
+/* Our fix, not the original's (asked for by the developer, 10 December 2026).  Every drop into a 3D maze starts the
  * fall sound #33C7BE27 (5.4 s, the same bytes in all 18 scenes) and then plays a video whose last frame is the
  * grate flying open; the sound's clank starts 4.54 s in, but the last frame shows 4.27-4.33 s after the start
  * (2.2 s in dc900's short one), so in the original the clank comes late.  Bring the sound forward so its clank
@@ -3847,7 +3847,7 @@ static int follow_once(cb_vm *vm, int r)
             if (has_ext(d, ".maz")) return maze_stop(vm, d);   /* the host runs the maze (cb_maze.c) */
             if (vm->dest_cancelled && vm->dest_from[0]) {
                 /* 0x411E52: Space during the transition: no destination; the goto's own scene again, at its
-                 * scroll when the goto began (KB Q158241's "Esc restarts the dance": it was Space, user 13 Dec 2026) */
+                 * scroll when the goto began (KB Q158241's "Esc restarts the dance": it was Space, the developer 13 Dec 2026) */
                 vm->dest_cancelled = 0;
                 say(vm, "back to %s scroll %d (transition skipped)", vm->dest_from, vm->dest_from_scroll);
                 snprintf(d, sizeof d, "%s", vm->dest_from);

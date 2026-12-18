@@ -1,8 +1,8 @@
 # HorrorLand: bugs, oversights, leftovers and easter eggs
 
 A once-over of the shipped files (12 December 2026), from the fan-merged disc in `.tmp/work/hl`, whose
-`disk1.cfs`, `disk2.cfs`, `index.mdi` and `gb.exe` match the original two discs byte for byte. Scratch
-work (not in git) is in `.tmp/audit/`: `dis_all.txt` (every script disassembled), `refs.py` (archive
+`disk1.cfs`, `disk2.cfs`, `index.mdi` and `gb.exe` match the original two discs byte for byte. The
+working files are kept locally in `.tmp/audit/`: `dis_all.txt` (every script disassembled), `refs.py` (archive
 entries against the names that scripts and gb.exe use), `dead.py` (unreachable code and one-sided
 flags), and Ghidra decompiles `d_*.c`.
 
@@ -11,7 +11,7 @@ flags), and Ghidra decompiles `d_*.c`.
 - **The museum sunglasses softlock** (found 12 December 2026 from Microsoft's KB Q158339; details in
   [known-bugs.md](known-bugs.md)). In hp340 a second pair of sunglasses dropped on an already-covered statue is
   destroyed, so the scarab can never be taken. Either statue.
-  - **Fixed in ours (user, same day).** A drop of either pair on a statue that is already covered is skipped
+  - **Fixed in ours (the developer, same day).** A drop of either pair on a statue that is already covered is skipped
     (`sunglasses_covered`, both VMs): nothing happens and the pair stays in the hand. The log says
     "sunglasses on a covered statue: kept (ours)". Checked: all four drops with each statue flag set
     (`--set 0x80000087=1 --event 0x56D1EE5E@500`; `hlvm.py run` now takes `--set` too) match in both VMs.
@@ -26,7 +26,7 @@ flags), and Ghidra decompiles `d_*.c`.
   clicks until you leave the scene. Riddle 5 is marked as seen, but when the cycle of seen riddles is
   reset it comes up again. bb200 retires the riddle (`$8000002F`) once you solve its puzzle, so the bug
   only shows between those two events. This hasn't been confirmed in the running original.
-  **Fixed in ours** (commit `bb2cbe0`, the user's choice: skip it): the unlock flags of riddles with no
+  **Fixed in ours** (commit `bb2cbe0`, the developer's choice: skip it): the unlock flags of riddles with no
   video are never set, including when a save is loaded, so the wall plays the next riddle as if riddle 5
   had never been unlocked. If one is asked for anyway, `END_ridwall` is posted at once. Both VMs.
 - **ms230 checks a flag nothing sets.** `if $80000120: set $800000DA, 1` runs at scene start, but no
@@ -95,7 +95,7 @@ flags), and Ghidra decompiles `d_*.c`.
 - **Mixed-case file names** in the archives (`Vv300.gsf`, `WV810.GSF`, `Vv1_2.gvd`). These are harmless
   because lookups ignore case.
 
-## The mummy's flailing at the collapse (user report, 12 December 2026; explained)
+## The mummy's flailing at the collapse (the developer's report, 12 December 2026; explained)
 
 - **The report:** in the original, the mummy flails while the room shakes as the ceiling comes down.
   In ours it stays in its standing pose.
@@ -132,37 +132,37 @@ flags), and Ghidra decompiles `d_*.c`.
   - Test recipe so far:
     `CB_ANIM_DEBUG=1 cbtool run GSF vk700.gsf --scroll 2536 --follow --set 0x80000119=1 --event 0x52439C80@1000 --click 300,300@2000 ...`
     drives it back from x -435, 48 px per drive.
-- **Solved, same day.** The user watched the original again: the mummy flails during the leftward collapse
+- **Solved, same day.** The developer watched the original again: the mummy flails during the leftward collapse
   pan while it is still in shot. The cause is that gb.exe's edge scroll (0x4111F0), which the pan calls on
   every step, also runs the 66 ms ticks on the pass's clock (0x41124F -> 0x404920). So animations and the
   shake go on through a pan, and the purse slide as well. Ours didn't. Both VMs now run `anim_catchup` at
   the end of `edge_scroll`; the parity sweep is still 258/258.
   - Check: drive the mummy back, then post `#059BA3C2`. With `CB_ANIM_DEBUG=2` its sequence steps
     through frames 4-15 during the pan.
-- **Follow-up, same day: flail or attack depends on a click.** The user's next run in ours showed the
+- **Follow-up, same day: flail or attack depends on a click.** The developer's next run in ours showed the
   attack (frames 32-41) during the pan, while the original showed the recoil (frames 0-15). This is the
   script, in both:
   - The third hit sets `$800000F3` = 1. `#119CF4C8`'s tail then sets it back to 0, unless the 1-in-7 roll
-    plays `ring` (`ring` is the mummy using the ring to put the torch out, as the user corrected).
+    plays `ring` (`ring` is the mummy using the ring to put the torch out, as the developer corrected).
   - The push that posted the hit (a52) goes on to a11, the attack in place.
   - The pillar posts the collapse two ticks after the hit (about 130 ms). The collapse runs the pan at once,
     and gb.exe's pan takes no input (no message pump; a click goes straight through 0x4108F0 -> 0x4108A0,
     as ours).
   - So the recoil plays through the pan only if a click with the torch lands in those ~130 ms and restarts
-    the push. The user was most likely clicking fast in the original.
+    the push. The developer was most likely clicking fast in the original.
   - Shown in ours with a scripted fight (`cbtool --seed 907` dodges the ring roll for 32 rolls; drive with
     `--click 300,300` every 1300 ms plus `--pan -8,6` 1100 ms after each until the first hit; third hit at
     34300 ms). With no click the mummy steps a11 -> a20 through the pan. With `--click 300,300@34340` it
     plays a38-a52, frames 1-15, through the pan. Logs: `.tmp/mummy/d6.log`, `d7.log`.
   - `cbtool --seed N` (new) sets the script's random numbers (default 1). Inputs must be given in time order.
-  - **Our fix (user's decision, same day): the mummy always recoils at the collapse.** When `#059BA3C2`
+  - **Our fix (the developer's decision, same day): the mummy always recoils at the collapse.** When `#059BA3C2`
     runs in a scene with the mummy `#554D4DA6`, the mummy starts `#56E1E70F` (in-place push, frames 0-15),
     unless it is already in a push (a21-a52). While that handler runs (its 2-6 s pan), a push's end goes
     round to a37 instead of on to the attack (a11) or the walk (a0), so it recoils for the whole pan.
     Then the handler hides it. C: `collapse_recoil` + `recoil_hold` (cleared after the handler and on
     leaving the scene). Python: `VM.collapse_recoil` + `recoil_hold`. The log says "(our fix)".
-  - **Slowed to the pan (user, same day).** Looping the recoil made a "little dance" on long pans (from the
-    far right, 175 steps, 5.8 s). The user thinks the original's collapse lagged the game enough to stretch
+  - **Slowed to the pan (the developer, same day).** Looping the recoil made a "little dance" on long pans (from the
+    far right, 175 steps, 5.8 s). The developer thinks the original's collapse lagged the game enough to stretch
     the recoil over the pan. Now, while the collapse runs, the mummy's ticks stop and the pan sets its frame
     by the share of the way done (`recoil_step`, both VMs): frames 0-15 (or from the frame it was on, if it
     was already being pushed) play once and reach 15 as the pan ends. That is 0.4 s a frame on the longest
@@ -172,7 +172,7 @@ flags), and Ghidra decompiles `d_*.c`.
       A forced collapse (`--set 0x80000119=1 --event 0x059BA3C2@500`) recoils in both VMs. The parity
       sweep is 258/258.
 
-## How many tokens there are (counted 12 December 2026, for the user)
+## How many tokens there are (counted 12 December 2026, for the developer)
 
 - **No reward** for tokens or cards. No script tests a high token count. The score page shows "N OF" and
   the ten cards (`$80000042`, `43`, `94`-`9B`); the first look at each card costs 1 token, and they're

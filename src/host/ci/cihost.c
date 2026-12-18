@@ -13,7 +13,7 @@
  *   Smacker decoder, sound included), DirectDraw (ci_ddraw.c: scaled into the game's window, which RegisterClass / GetCursorPos
  *   wrap for the mouse), DirectSound (ci_dsound.c: a software mixer on waveOut), GetModuleHandle /
  *   GetModuleFileName (the game's own module), GetCommandLine, and MessageBox (logged; shown only with
- *   --msgbox, so test runs never block).  The real DirectX is never used (user's decision: the game's own
+ *   --msgbox, so test runs never block).  The real DirectX is never used (the developer's decision: the game's own
  *   640 x 480 mode switch is not wanted).
  *
  *   cihost.exe [--msgbox] [--trace] [--stats] [--shot MS:FILE ...] [--click MS:X,Y ...] [--key MS:VK ...]
@@ -186,8 +186,8 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     {0x44D262, {0x83, 0xFF, 0x42}, {0x83, 0xFF, 0x43}, 3, "frame cap also sleeps after a frame under 1 ms"},
     /* --fps N (tests so far): the cap's frame time, add edi, 0x42 (66 ms); the cmp above follows it */
     {0x44D25D, {0x83, 0xC7, 0x42}, {0x83, 0xC7, 0x42}, 3, "frame time"},
-    /* Game speed (user's choice 2026-12-12): the original reaches about 21 frames a second (measured in PCem),
-       we keep its 15-a-second cap, and the user preferred 15 fps at the old fastest pace over 30 fps (the
+    /* Game speed (the developer's choice 2026-12-12): the original reaches about 21 frames a second (measured in PCem),
+       we keep its 15-a-second cap, and the developer preferred 15 fps at the old fastest pace over 30 fps (the
        pointers animate once a frame and looked too quick at 30).  So the settings move up: the middle (default)
        one is now the old fastest.  The world steps once every N frames, N from a table built on the stack at
        0x420B22 (old 6,5,4,3,2; read at 0x420CCB): now 4,3,2,1,1 (a step can't be shorter than a frame). */
@@ -231,7 +231,7 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
     {0x440540, {0x83, 0xEC, 0x10, 0x53, 0x55}, {0xE9, 0, 0, 0, 0}, 5, "level-file fixes: value reader"},
 };
 
-/* --- data fixes (user's choice, 17 December 2026; doc/chaosisland-oddities.md "Second pass") -----------------
+/* --- data fixes (the developer's choice, 17 December 2026; doc/chaosisland-oddities.md "Second pass") -----------------
  * The game reads its .ldf files from disk1/disk2.cfs one value at a time: 0x41AF50(name, 0) opens a stream and
  * 0x440540(stream, token) returns the next value (comments after ';' skipped; token [0] kind, 9 = string,
  * [1] length, [2] the number or the string's text).  We watch the streams of the files below and change values by
@@ -241,7 +241,7 @@ static struct { DWORD at; BYTE was[8], now[8]; int n; const char *why; } PATCHES
 static const struct ldf_fix { const char *file; int at; const char *was, *now; const char *why; } LDF_FIXES[] = {
     /* Medium Mission 7 went on to the HARD Mission 8 (level8); every other medium level names its B file */
     {"level7B-pre.ldf", 10, "level8", "level8B", "medium Mission 7 leads to medium Mission 8"},
-    /* difficulty mix-ups mirrored (user: "mirror them") */
+    /* difficulty mix-ups mirrored (the developer: "mirror them") */
     {"level1-pre.ldf", 70, "2", "3", "Mission 1 hard: rogue dinos' human contact 2 -> 3 (medium had 3)"},
     {"level1B-pre.ldf", 70, "3", "2", "Mission 1 medium: rogue dinos' human contact 3 -> 2"},
     {"level4A-pre.ldf", 4, "3", "4", "Mission 4 easy: up to 4 gatherers (medium had 4)"},
@@ -349,7 +349,7 @@ static void fix_texts(void)
     }
 }
 
-/* LoadStringA: slips in the string table (user: fix them, but not the Research Assistant / Graduate Student
+/* LoadStringA: slips in the string table (the developer: fix them, but not the Research Assistant / Graduate Student
  * names).  The game loads all its messages through 0x424600 -> LoadStringA. */
 static const struct { UINT id; const char *now; } STRING_FIXES[] = {
     {82, "Try to collect any dinosaur eggs that you find.  Eggs that you don't hatch can be used in other levels and "
@@ -373,11 +373,11 @@ static int WINAPI my_LoadStringA(HINSTANCE inst, UINT id, LPSTR buf, int len)
     return LoadStringA(inst, id, buf, len);
 }
 
-/* Mission 2 shows the wrong place (user, 17 December 2026; same in the original in PCem and in a 1997 video).
+/* Mission 2 shows the wrong place (the developer, 17 December 2026; same in the original in PCem and in a 1997 video).
  * The level2 class (normal, easy and medium Mission 2, also the developers' steve levels) marks cells explored
  * (map cell 0x42D590(map, x, y) + 3, bit 2) in a fixed triangle x >= 22, x + y >= 49: a rock out at sea in the
  * far corner.  The hint is meant to be the dock where the ship waits (objective "reach the dock"; level2-end.ldf
- * PROXSENSOR ID 0 at tile 20, 25).  Ours (user's call, tightened to the user's sketch): x 18-22, y 26-27 below
+ * PROXSENSOR ID 0 at tile 20, 25).  Ours (the developer's call, tightened to the developer's sketch): x 18-22, y 26-27 below
  * the dock (10 cells: the pier's end and the ship).  Rows from the dock's up stay dark: the minimap shows
  * units in explored cells and three hunter scouts camp at 19-20, 22-24; the original hint gave no enemies away. */
 #define CI_MAP_CELL 0x42D590
@@ -417,7 +417,7 @@ static __declspec(naked) void dock_reveal_hook(void)
     }
 }
 
-/* Allies help (user's requests, 17 December 2026; the original never does, see doc/chaosisland-oddities.md
+/* Allies help (the developer's requests, 17 December 2026; the original never does, see doc/chaosisland-oddities.md
  * "Team members don't help each other" and "Allies, range, and group strength").  A hit calls only the victim's
  * vtable +0xE4, and neither team members (0x423340) nor allied dinosaurs (0x418D20) have an enemy scan, so idle
  * allies watched a neighbour die.  Ours, after the victim's own (original) reaction:
@@ -430,7 +430,7 @@ static __declspec(naked) void dock_reveal_hook(void)
  *     max(0, random(least 0x4504D0 .. most 0x4503E0) - armour 0x450200), the game's own hit (0x452B50).  We win if
  *     the attacker's health / our summed damage <= the swings it needs to get through all our health.  Enemies
  *     re-target (hit by someone new, or a closer unit), so joining a losing fight is how a helper dies: when we'd
- *     lose, the idle allies run (+0x11C) too (user's call);
+ *     lose, the idle allies run (+0x11C) too (the developer's call);
  *   - the victim follows the group: from running to fighting when we'd win, from fighting this attacker to running
  *     when we'd lose (not under 4 health: it keeps the original's run).
  * No voice (the victim's own call is enough). */
@@ -483,7 +483,7 @@ static void vcall1(void *o, DWORD off, void *arg)  /* thiscall o->vtable[off](ar
 #define TARGET(o) (*(BYTE **)((BYTE *)(o) + 0xB4))
 /* The shared rally.  `at` is where it happens (the hit unit, the hit building, or the thief); `victim` is the hit
  * fighter, or NULL for a building or a theft.  Without a fighting victim nobody is in danger yet, so when the group
- * would lose, nobody moves (running would only pull allies away; the user's run rule is for a fight we're in). */
+ * would lose, nobody moves (running would only pull allies away; the developer's run rule is for a fight we're in). */
 static void rally(BYTE *at, BYTE *victim, BYTE *attacker, const char *what)
 {
     BYTE *game = *(BYTE **)CI_GAME_PTR;
@@ -532,7 +532,7 @@ static void __cdecl ally_help(BYTE *victim, BYTE *attacker)
     rally(victim, victim, attacker, "hit");
 }
 
-/* Buildings (user's request, 17 December 2026).  All 22 structure classes share hit handler 0x40F790, which only
+/* Buildings (the developer's request, 17 December 2026).  All 22 structure classes share hit handler 0x40F790, which only
  * flashes the building (+0x50 = 10, +0xA0); hunters go after player structures on their own (+0x128 0x42A970,
  * state 6).  Ours: a player building (side 1) hit by a hunter or wild dinosaur rallies allies within a screen of it.
  * Hooked on its first two instructions (mov eax, [ecx]; mov byte [ecx + 0x50], 10). */
@@ -586,7 +586,7 @@ static __declspec(naked) void building_hit_hook(void)
     }
 }
 
-/* The baby T-rex (user's request, 17 December 2026; doc/chaosisland-oddities.md "The baby T-rex and hunters").
+/* The baby T-rex (the developer's request, 17 December 2026; doc/chaosisland-oddities.md "The baby T-rex and hunters").
  * Scouts, riflemen, and two more hunter classes take it to their base when they can; nothing in the original reacts.
  * Ours: every hunter tick (0x429540, shared by all hunter classes) checks for cargo kind +0x9C = 0x18 (the baby)
  * with an amount at +0xA0, and about once a second rallies allies within a screen of the thief (the group check;
@@ -759,13 +759,13 @@ static void __cdecl sfx_seen(DWORD from, void **sample)
             if (*p == (DWORD)(UINT_PTR)sample) lg("  sample %p is in slot %08lX", (void *)sample, (unsigned long)(UINT_PTR)p);
 }
 
-/* One voice at a time (user's request, 17 December 2026; the original lets voices pile up).
+/* One voice at a time (the developer's request, 17 December 2026; the original lets voices pile up).
  * Click voices: select 0x41E3CF, drag-select 0x41E579, order 0x42D49C (each plays the unit's vfunc +0xB8 / +0xBC
  * sample).  Mission speech: the level trigger object's own line (0x403C65, field +0x50; Sarah's "Hey there! What
- * took you so long?" in Mission 1, user's trace) and a unit joining the team (0x403869).  Also priority, for
+ * took you so long?" in Mission 1, the developer's trace) and a unit joining the team (0x403869).  Also priority, for
  * team members only (unit in esi, type byte +0x88 <= 5: EDDIE MALCOLM NICK SARAH KELLY GRADSTUDENT, name table
  * 0x4771D0; dinosaurs and hunters follow): "I'm under attack" (0x423435, slot 0x48D458 + type * 0x2C, off screen
- * only) and the death cry (0x452A0A, positional, slot 0x48D45C + type * 0x2C).  Both found by the user's traced
+ * only) and the death cry (0x452A0A, positional, slot 0x48D45C + type * 0x2C).  Both found by the developer's traced
  * Mission 2 play, 17 December 2026.
  * A click voice is dropped while any voice still plays; mission speech stops a click voice and is never cut off
  * by one.  Everything else (effects, buttons) plays as before.  Calls are return addresses - 5. */
@@ -842,7 +842,7 @@ static __declspec(naked) void sfx_play3d_hook(void)
     }
 }
 
-/* --- scrolling the map with the arrow keys and WASD (ours, user's request 18 December 2026) -------------------
+/* --- scrolling the map with the arrow keys and WASD (ours, the developer's request 18 December 2026) -------------------
  * The game only scrolls when the pointer is within 10 pixels of an edge: once a frame 0x421270 (fastcall, the map
  * view) sets the view's direction (+0x494: 0 up, 1 up-right, ... clockwise, 7 up-left) and its "scrolling" flag
  * (+0x490), and 0x420E50 then moves at the player's scroll speed until the map is back on a whole tile.  Ours sets
@@ -933,7 +933,7 @@ static void patch_game(void)
 {
     set_music_hook();
     /* settings.ini enhancedai=0: allies behave as in the original, i.e. none of the five hooks behind "Allies help"
-     * go in (user's request, 18 December 2026).  Everything else here stays. */
+     * go in (the developer's request, 18 December 2026).  Everything else here stays. */
     static const DWORD ai[] = {CI_TEAM_HIT, CI_ALLY_HIT, CI_BUILDING_HIT, CI_CAMP_HIT, CI_HUNTER_TICK};
     int enhanced = ci_setting_get("enhancedai", 1) != 0;
     lg("settings: %s", enhanced ? "enhanced AI (allies help each other)" : "original AI");
@@ -1403,7 +1403,7 @@ static int map_game(void)
     return 0;
 }
 
-/* Crash log (17 December 2026: the user's quit after a game over ended in an access violation inside the game's
+/* Crash log (17 December 2026: the developer's quit after a game over ended in an access violation inside the game's
  * teardown, caught by the CRT filter 0x45C320).  First-chance, so it also sees faults the game handles itself;
  * logs the first 8 access violations / illegal instructions with registers and the top of the stack. */
 static DWORD g_lose_tid;   /* the lose watch reads game memory under __try; its faults aren't crashes */
@@ -1488,7 +1488,7 @@ static DWORD WINAPI dump_thread(void *arg)
     return 0;
 }
 
-/* Lose watch (17 December 2026; the user loses Mission 10 at the end with the whole team alive, and no
+/* Lose watch (17 December 2026; the developer loses Mission 10 at the end with the whole team alive, and no
  * reading of the scripts explains it). Every 100 ms: the mission script (game +0x20), its result byte (+0xC),
  * its team counter (+0x10), its own counters (+0x48..+0x6C), the game's team slots (game +0x694, 12 bytes
  * apart: Eddie, Malcolm, Nick, Sarah, Kelly), the real team on the map, base camp flag (+0x1D5), supplies
@@ -1541,7 +1541,7 @@ static DWORD WINAPI lose_watch(void *arg)
                 if (L && L[0xC] == 0) { L[0xC] = 2; lg("CI_TEST_LOSE: result set to lost"); test_ms = -1; }
             }
             lose_take(&now);
-            /* music watch (17 December 2026; the user's music stopped while he was away from the game): the
+            /* music watch (17 December 2026; the developer's music stopped while he was away from the game): the
              * player at 0x48DCF8 (game 0x47BD18 + 0x11FE0): +0x40C track, +0x408 state (2 playing, 3 paused),
              * +0x404 stream, whose +4 is its sound buffer; plus the focus pause and the music-off setting */
             BYTE *mp = (BYTE *)0x48DCF8, *st = *(BYTE **)(mp + 0x404);
@@ -1690,7 +1690,7 @@ int main(int argc, char **argv)
        (0x4447EC; not a licence check) */
     reg_set_sz("PID", "ChaosBumps Engine");
     /* settings.ini lowend=1: the game's own 8 MB mode (setchaos.exe's "Always use 8 MB version"), a second, simpler
-     * set of map graphics.  Set both ways, so registry.reg can't keep it on (user's request, 18 December 2026). */
+     * set of map graphics.  Set both ways, so registry.reg can't keep it on (the developer's request, 18 December 2026). */
     DWORD lowend = ci_setting_get("lowend", 0) != 0;
     reg_set("Tile Version", REG_DWORD, &lowend, 4);
     lg("settings: %s", lowend ? "low end graphics mode (8 MB version)" : "full graphics");

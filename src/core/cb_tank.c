@@ -4,7 +4,7 @@
  * every step, field and constant is in doc/tank.md.  tools/hltank.py does the same sums in the same order (so
  * the two interpreters' logs match); keep them in step.
  *
- * One change from the original (user's decision, 12 December 2026): gb.exe reads tank.3d's 'S' (a building)
+ * One change from the original (the developer's decision, 12 December 2026): gb.exe reads tank.3d's 'S' (a building)
  * with the enemy reader, but the file has no direction or speed for it, so the building became an enemy moving
  * 4700 a tick and the loader stopped there (7 later copies never loaded).  We read 'S' as still scenery, like
  * 'M', so the file loads to its end. */

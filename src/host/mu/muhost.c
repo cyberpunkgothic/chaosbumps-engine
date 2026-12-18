@@ -295,7 +295,7 @@ void ci_setting_set(const char *name, int value)
     fclose(f);
 }
 
-/* --- WASD (ours, user's request 17 December 2026) ----------------------------------------------------------
+/* --- WASD (ours, the developer's request 17 December 2026) ----------------------------------------------------------
  * The game's arrow keys aren't read with GetAsyncKeyState: its window procedure sets flags from WM_KEYDOWN /
  * WM_KEYUP by scan code (0x497B0F, 0x497BBF): H (up) DAT_005169A3, K (left) A1, M (right) A2, P (down) A4, which
  * the key reader (0x496B50) returns for scan codes 72/75/77/80, the INI's defaults.  W, A, S, and D set the same
@@ -647,7 +647,7 @@ static int map_game(void)
     return 0;
 }
 
-/* Text and name fixes in the game's data (user's choices; doc/mutant.md "Hidden things", doc/mutant-oddities.md).
+/* Text and name fixes in the game's data (the developer's choices; doc/mutant.md "Hidden things", doc/mutant-oddities.md).
  * Each is checked against the 1997 goose2.exe first and skipped (logged) if the text isn't there.
  * - TEXT_SLOTS: a pointer-table entry (credits 0x4E5784, fan club, hints 0x4E6400-ish) repointed at other text,
  *   for fixes longer than the original string:
@@ -708,7 +708,7 @@ static void fix_text(void)
     lg("text fixes: %d made", n);
 }
 
-/* --- the frame limiter: sleep instead of spinning (user's request, 18 December 2026) -----------------------------
+/* --- the frame limiter: sleep instead of spinning (the developer's request, 18 December 2026) -----------------------------
  * The 3D game caps itself at 25 fps: once a frame, 0x493A17 spins on timeGetTime until the time kept at +0x18 of
  * its display object, counting the spins in [ebp-8] (0 = it was already late), then stores now + 40.  The spin
  * made about 30 million calls a second and kept a CPU core busy.  Ours replaces the 23-byte loop with a call to
