@@ -43,7 +43,8 @@ with our licence and the original notices. The dedication, word for word:
 > Made for my mum, who wanted to play these games again.
 
 The original notices are copied from each game's own start-up screen (HorrorLand `entry.gsf`; Chaos Island `copyright.SPR`;
-Mutant's first screen), without the "Warning: ..." paragraph all three end with. Full text in the mock-up:
+Mutant's first screen), without the "Warning: ..." paragraph all three end with, and without the Microsoft lines in
+HorrorLand's and Mutant's (the user: only what is directly related to the games). Full text in the mock-up:
 
 - **Goosebumps™: Escape from Horrorland**
   - (C) 1996 DreamWorks Interactive LLC. All rights reserved.
@@ -51,8 +52,6 @@ Mutant's first screen), without the "Warning: ..." paragraph all three end with.
   - (C) 1996 Scholastic. All rights reserved.
   - Goosebumps and associated logos are trademarks and/or registered trademarks of Parachute Press, Inc.
   - (C) 1994, 1996 Parachute Press Inc. All rights reserved.
-  - Microsoft, MS, MS-DOS, Windows, Windows 95 and the Windows logos are either trademarks or registered trademarks of Microsoft Corporation.
-  - (C) 1993 - 1996 Microsoft Corporation. All rights reserved.
 - **The Lost World: Jurassic Park - Chaos Island**
   - © 1997 DreamWorks Interactive L.L.C. All rights reserved. DreamWorks Interactive is a trademark of DreamWorks L.L.C.
   - The Lost World: Jurassic Park ™ & © 1997 Universal City Studios, Inc. and Amblin Entertainment, Inc. All rights reserved. Licensed by Universal Studios Licensing, Inc.
@@ -60,7 +59,6 @@ Mutant's first screen), without the "Warning: ..." paragraph all three end with.
 - **Goosebumps: Attack of the Mutant™**
   - © 1997 DreamWorks Interactive L.L.C. All rights reserved. DreamWorks Interactive is a trademark of DreamWorks L.L.C.
   - GOOSEBUMPS, PARACHUTE PRESS, ATTACK OF THE MUTANT and associated logos are trademarks of Parachute Press, Inc. Based on the Goosebumps book series by R. L. Stine (© Parachute Press, Inc.) published by Scholastic in the U.S. and other countries. All rights reserved. Scholastic and associated logos are trademarks of Scholastic, Inc.
-  - Microsoft, MS, MS-DOS, Windows, Windows 95 and the Windows logos are either trademarks or registered trademarks of Microsoft Corporation.
 
 ## Launcher artwork: `setup95.exe` on each disc
 
@@ -80,5 +78,14 @@ blocks of 4096 bytes unpacked, each a u32 packed size and LZSS data: flag bytes 
 u16 match with distance (w & 0xFFF) + 1 and length (w >> 12) + 3. Distances may reach back past the block's start;
 whether blocks are in fact independent was not checked. The last block's packed size covers some extra bytes.
 
-Icons: HorrorLand `setup\hland.ico` (48, 32, 16; same as gb.exe's), Mutant `SETUP\GOOSE2.ICO` (32, 16), Chaos Island
-`CIsland.exe` icon 102 (32, 16). `setup\lwk.ico` on the Chaos Island ISO is a cartoon animal, not the game's icon.
+Icons: the launcher shows the largest real icon of each game at its own size, centred in a 48 x 48 space (the user wants
+the highest resolution, and HorrorLand's with the red eyes). The title bar uses the 16 x 16, 4-bit ones.
+
+| Game | Largest | Where |
+|---|---|---|
+| HorrorLand | 48 x 48, 8-bit, red eyes | `hland.ico`, `gb.exe` icon 101, `setup95.exe` icon 102 |
+| Chaos Island | 32 x 32, 8-bit | `CIsland.exe` icon 102, `lwk.ico`, `setup95.exe` icon 102 |
+| Mutant | 32 x 32, 4-bit | `GOOSE2.ICO`, `goose2.exe`, `setup95.exe` icon 102 |
+
+Choose by size **and** colour depth: HorrorLand's 1-bit 32 x 32 has no red eyes (the first mock-up showed that one), and the
+48 x 48 and 1-bit pictures in Chaos Island's `lwk.ico` and `setup95.exe` are an unrelated cartoon animal.
