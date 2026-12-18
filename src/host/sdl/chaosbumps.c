@@ -100,6 +100,7 @@ typedef struct app {
     float *acc;
     s16 *pcm;
     int bufcap;
+    int stall, late;                            /* --stall; the sound has fallen behind (send_audio) */
     FILE *raw;                  /* --raw: a copy of what goes to the device (tests) */
     int maze_pending;           /* the interpreter stopped at a 3D maze */
     const char *maze_keys;      /* --maze-keys (tests): one frame per letter, as cbtool maze */
@@ -588,6 +589,22 @@ static void pace(app *a, double vm_t)
 
 /* --- sound: everything up to the interpreter's time goes to the device -------------------------------------- */
 
+/* The N samples in a->pcm.  After a stall the game catches up in a burst, and its sound would then wait behind what's
+ * already queued and stay late for good.  So once it's over 0.12 s late, pieces are left out until it has caught up. */
+static void send_audio(app *a, int n)
+{
+    if (!a->audio) return;
+    int late = SDL_GetAudioStreamQueued(a->audio) * 500 / RATE;     /* ms not yet played */
+    if (late > 120) a->late = 1;
+    else if (late <= 70) a->late = 0;
+    if (a->late) return;
+    if (late == 0) {                                    /* ran dry (or the start): a little slack first */
+        static const s16 quiet[RATE / 20] = {0};
+        SDL_PutAudioStreamData(a->audio, quiet, sizeof quiet);
+    }
+    SDL_PutAudioStreamData(a->audio, a->pcm, n * (int)sizeof *a->pcm);
+}
+
 static void mix_to(app *a, double vm_t)
 {
     s64 target = (s64)(vm_t * RATE / 1000);
@@ -604,18 +621,7 @@ static void mix_to(app *a, double vm_t)
         memset(a->acc, 0, n * sizeof *a->acc);
         cb_vm_mix(a->vm, a->mixed, n, RATE, vm_t, a->acc);
         cb_mix_out(a->acc, n, HEADROOM, a->pcm);
-        if (a->audio) {
-            int queued = SDL_GetAudioStreamQueued(a->audio);
-            if (queued > RATE * 2 * 3 / 10) {                /* 0.3 s behind: start afresh */
-                SDL_ClearAudioStream(a->audio);
-                queued = 0;
-            }
-            if (queued == 0) {                              /* ran dry (or the start): a little slack first */
-                static const s16 quiet[RATE / 20] = {0};
-                SDL_PutAudioStreamData(a->audio, quiet, sizeof quiet);
-            }
-            SDL_PutAudioStreamData(a->audio, a->pcm, n * (int)sizeof *a->pcm);
-        }
+        send_audio(a, n);
         if (a->raw) { fwrite(a->pcm, 2, n, a->raw); fflush(a->raw); }
         a->mixed = target;
     }
@@ -632,6 +638,18 @@ static void warp(app *a)
         SDL_RenderCoordinatesToWindow(a->ren, (float)wx, (float)wy, &fx, &fy);
         SDL_WarpMouseInWindow(a->win, fx, fy);
     }
+}
+
+/* --stall MS (tests): every two seconds the game stands still that long; the log says how much sound waits to be heard */
+static void stall(app *a, double vm_t)
+{
+    static double next = 2000, say = 500;
+    if (!a->stall) return;
+    if (vm_t >= say) {
+        SDL_Log("%8.0f ms  %d ms of sound waiting", vm_t, a->audio ? SDL_GetAudioStreamQueued(a->audio) * 500 / RATE : 0);
+        say = vm_t + 500;
+    }
+    if (vm_t >= next) { SDL_Delay((Uint32)a->stall); next = vm_t + 2000; }
 }
 
 /* after every frame the interpreter draws (pans and purse slides included) */
@@ -653,6 +671,7 @@ static void on_frame(cb_vm *vm, void *ctx)
         a->dump_next += a->dump_every;
     }
     pace(a, v.t);
+    stall(a, v.t);
 }
 
 static void log_line(void *ctx, const char *line) { (void)ctx; SDL_Log("%s", line); }
@@ -708,15 +727,7 @@ static void maze_audio(app *a, voice *v, int *nv, int n, s64 *scene_i)
         else k++;
     }
     cb_mix_out(a->acc, n, HEADROOM, a->pcm);
-    if (a->audio) {
-        int queued = SDL_GetAudioStreamQueued(a->audio);
-        if (queued > RATE * 2 * 3 / 10) { SDL_ClearAudioStream(a->audio); queued = 0; }
-        if (queued == 0) {
-            static const s16 quiet[RATE / 20] = {0};
-            SDL_PutAudioStreamData(a->audio, quiet, sizeof quiet);
-        }
-        SDL_PutAudioStreamData(a->audio, a->pcm, n * (int)sizeof *a->pcm);
-    }
+    send_audio(a, n);
     if (a->raw) { fwrite(a->pcm, 2, n, a->raw); fflush(a->raw); }
 }
 
@@ -942,13 +953,13 @@ int main(int argc, char **argv)
         if (a.audio) SDL_ResumeAudioStreamDevice(a.audio);
     }
     if (!a.audio) SDL_Log("no sound: %s", SDL_GetError());
-    if (!SDL_CreateWindowAndRenderer(TITLE, W * 2, H * 2, SDL_WINDOW_RESIZABLE, &a.win, &a.ren)) {
+    if (!SDL_CreateWindowAndRenderer(TITLE, W * 2, H * 2, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &a.win, &a.ren)) {
         fprintf(stderr, "window: %s\n", SDL_GetError());
         return 1;
     }
     SDL_SetRenderLogicalPresentation(a.ren, W, H, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     a.tex = SDL_CreateTexture(a.ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
-    SDL_SetTextureScaleMode(a.tex, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(a.tex, SDL_SCALEMODE_PIXELART);        /* even pixels at sizes that aren't a whole multiple */
     a.screen = calloc((size_t)W * H, 4);
     SDL_HideCursor();                           /* the game draws its own hand */
 
@@ -966,6 +977,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--windowed")) want_full = 0;     /* this run only, not remembered */
         else if (!strcmp(argv[i], "--fullscreen")) want_full = 1;
         else if (!strcmp(argv[i], "--sharp")) a.sharp = 1;
+        else if (!strcmp(argv[i], "--stall") && i + 1 < argc) a.stall = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--raw") && i + 1 < argc) a.raw = fopen(argv[++i], "wb");
         else if (!strcmp(argv[i], "--pan") && i + 1 < argc && a.npans < 16) {
             const char *at = strchr(argv[++i], '@');

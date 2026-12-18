@@ -58,5 +58,15 @@ unchanged**. Everything the hosts do for the games (graphics, sound, fixes, opti
 | ARM (Linux, emulated) | Both games draw the right pictures. 16 KB pages, tried on an Intel PC, give the same pictures as 4 KB |
 | Displays on Linux | Both games open and close properly on X11 and Wayland |
 
-**Not checked:** the macOS version has been built, and its files and signatures looked over, but it has never run on a Mac.
+**First run on a Mac (an M1, 18 December 2026):** all three games run, and Chaos Island and Mutant play well so far. Two
+faults showed in HorrorLand, both in the shared player, so Windows had them too:
+
+- **Sound late in the videos:** after a stall, the game caught up, but its sound stayed queued, up to 0.3 s late. It now
+  leaves pieces out until it has caught up (`send_audio`). `--stall MS` tests this: it makes the game stand still every two
+  seconds, and logs how much sound is waiting.
+- **Uneven dots in the skies:** at sizes that aren't a whole multiple of 640 x 480 (1080 lines is 2.25 times), some pixels
+  came out wider than others, which spoils dithering. The picture now uses SDL's `SDL_SCALEMODE_PIXELART`, which is the same
+  as before at whole multiples.
+
+**Not checked on a Mac:** playing any game through, and the fixes above.
 On Linux, real speakers, full screen, the mouse lock, real discs, and playing a game through are still to be tried.
