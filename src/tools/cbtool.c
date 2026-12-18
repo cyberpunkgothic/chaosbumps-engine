@@ -51,6 +51,7 @@
 #define mkdir_(p) _mkdir(p)
 #else
 #include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 #define mkdir_(p) mkdir(p, 0777)
 #endif
@@ -268,6 +269,34 @@ typedef struct dirs {
     char gsf[1024], gvd[1024], pcm[1024];
 } dirs;
 
+static int name_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+/* the folder's .gsf files, sorted (malloc'd names); how many */
+static int list_gsf(const char *dir, char **files, int cap)
+{
+    int nf = 0;
+#ifdef _WIN32
+    char pat[1100];
+    snprintf(pat, sizeof pat, "%s/*.gsf", dir);
+    struct _finddata_t fd;
+    intptr_t h = _findfirst(pat, &fd);
+    if (h == -1) return 0;
+    do { if (nf < cap) files[nf++] = _strdup(fd.name); } while (_findnext(h, &fd) == 0);
+    _findclose(h);
+#else
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    if (!d) return 0;
+    while ((e = readdir(d))) {
+        size_t n = strlen(e->d_name);
+        if (n > 4 && !strcasecmp(e->d_name + n - 4, ".gsf") && nf < cap) files[nf++] = strdup(e->d_name);
+    }
+    closedir(d);
+#endif
+    qsort(files, nf, sizeof *files, name_cmp);
+    return nf;
+}
+
 static int is_dir(const char *p)
 {
 #ifdef _WIN32
@@ -315,7 +344,13 @@ static u8 *open_game_file(void *ctx, int kind, const char *name, size_t *size, c
     snprintf(real, realsz, "%s", fd.name);
     snprintf(path, sizeof path, "%s/%s", dir, fd.name);
 #else
-    snprintf(real, realsz, "%s", name);
+    DIR *dd = opendir(dir);                             /* the name in any case, as Windows finds it */
+    struct dirent *e;
+    real[0] = 0;
+    while (dd && !real[0] && (e = readdir(dd))) if (!strcasecmp(e->d_name, name)) snprintf(real, realsz, "%s", e->d_name);
+    if (dd) closedir(dd);
+    if (!real[0]) return NULL;
+    snprintf(path, sizeof path, "%s/%s", dir, real);
 #endif
     return cb_read_file(path, size);
 }
@@ -487,8 +522,6 @@ static int vm_run(int argc, char **argv)
 
 static void quiet(void *ctx, const char *line) { (void)ctx; (void)line; }
 
-static int name_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
-
 static int vm_smoke(int argc, char **argv)
 {
     dirs d;
@@ -501,19 +534,7 @@ static int vm_smoke(int argc, char **argv)
         if (!strcmp(argv[i], "--list")) listing = 1;
         else if (nf < 4096) files[nf++] = argv[i];
     }
-    if (!nf) {
-#ifdef _WIN32
-        char pat[1100];
-        snprintf(pat, sizeof pat, "%s/*.gsf", argv[2]);
-        struct _finddata_t fd;
-        intptr_t h = _findfirst(pat, &fd);
-        if (h != -1) {
-            do { if (nf < 4096) files[nf++] = _strdup(fd.name); } while (_findnext(h, &fd) == 0);
-            _findclose(h);
-        }
-#endif
-        qsort(files, nf, sizeof *files, name_cmp);
-    }
+    if (!nf) nf = list_gsf(argv[2], files, 4096);
     int ok = 0, bad = 0, ended = 0;
     for (int i = 0; i < nf; i++) {
         const char *base = base_name(files[i]);
@@ -705,26 +726,10 @@ int main(int argc, char **argv)
     if (argc >= 5 && !strcmp(argv[1], "views")) {
         mkdir_(argv[3]);
         int n = 0, bad = 0;
-#ifdef _WIN32
-        char pat[1024];
-        snprintf(pat, sizeof pat, "%s/*.gsf", argv[2]);
-        struct _finddata_t fd;
-        intptr_t hnd = _findfirst(pat, &fd);
-        if (hnd == -1)
-            return 1;
-        do {
-            const char *fname = fd.name;
-#else
-        DIR *dir = opendir(argv[2]);
-        struct dirent *de;
-        if (!dir)
-            return 1;
-        while ((de = readdir(dir))) {
-            const char *fname = de->d_name;
-            size_t L = strlen(fname);
-            if (L < 4 || strcmp(fname + L - 4, ".gsf"))
-                continue;
-#endif
+        static char *names[4096];
+        int nf = list_gsf(argv[2], names, 4096);
+        for (int i = 0; i < nf; i++) {
+            const char *fname = names[i];
             char in[1024], out[1024];
             snprintf(in, sizeof in, "%s/%s", argv[2], fname);
             for (int k = 4; k < argc; k++) {
@@ -733,13 +738,7 @@ int main(int argc, char **argv)
                 if (rc < 0) bad++;
                 else if (rc == 0) n++;
             }
-#ifdef _WIN32
-        } while (_findnext(hnd, &fd) == 0);
-        _findclose(hnd);
-#else
         }
-        closedir(dir);
-#endif
         printf("%d views written, %d problems\n", n, bad);
         return bad != 0;
     }

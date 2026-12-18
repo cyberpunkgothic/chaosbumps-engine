@@ -27,6 +27,9 @@
 #endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#ifndef _WIN32
+#include "../../compat/ico.h"
+#endif
 #include <locale.h>
 #include <math.h>
 #include <stdio.h>
@@ -910,7 +913,7 @@ static void set_icon(SDL_Window *win, const char *path)
         else SDL_Log("icon %s (%d): error %lu", path, n, GetLastError());
     }
 #else
-    (void)win; (void)path;
+    ico_window(win, path);
 #endif
 }
 

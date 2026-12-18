@@ -28,6 +28,7 @@
  * Based on http://wiki.multimedia.cx/index.php?title=Smacker
  */
 
+#include <errno.h>
 #include <stddef.h>
 
 /* ChaosBumps: FFmpeg's headers replaced by ff_compat.h (with its little-endian bit reader) and cb_smacker.h */

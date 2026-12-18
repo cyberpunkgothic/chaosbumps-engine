@@ -3237,7 +3237,7 @@ static void menu_install(cb_vm *vm, cb_scene *m, cb_obj *dflt)
     if (!p) { p = find(m, H_POINTER); if (p) p->flags |= 0x1000; }
     if (p) { to_top(m, p); p->flags &= ~2; }
     vm->pointer_obj = vm->held = p;
-    if (vm->purse && m->pic && m->pic->palette) remap_install(vm, dflt, m->pic->palette, dflt ? 0 : 1);
+    if (vm->purse && m->pic) remap_install(vm, dflt, m->pic->palette, dflt ? 0 : 1);
     vm->inv_enabled = 0;
     vm->hover = 0;
     vm->fade_kind = vm->fade_count = vm->fade_off = vm->fade_shake = 0;
@@ -3285,7 +3285,7 @@ static void menu_leave(cb_vm *vm, int resume)
     scene_free(m);
     if (!resume) return;
     if (vm->pointer_obj && vm->pointer_obj->type == CB_T_ANIM) anim_named(vm->pointer_obj, H_START);
-    if (vm->purse && vm->scene->pic && vm->scene->pic->palette)
+    if (vm->purse && vm->scene->pic)
         remap_install(vm, dflt, vm->scene->pic->palette, dflt ? 0 : 1);
     if (pk->kind == MENU_OPTIONS) menu_pause(vm, vm->scene, 0);
     vm->hover = 0;
