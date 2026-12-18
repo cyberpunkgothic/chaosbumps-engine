@@ -254,6 +254,12 @@ hidden colour:
   24.8 fps.) Intro with `CI_SMKTIME=1`: frames at most 2 ms late after the first second, sound queue steady at
   about 1.06 s, 8 % of a core.
 
+### The other two games (checked 18 December 2026, `tools/cpuuse.ps1`)
+
+Neither has Mutant's spin. Chaos Island's frame cap sleeps (our 15 fps patch); HorrorLand's player waits with
+`SDL_DelayNS`. Measured, percent of one core: Chaos Island intro 0.5, main menu 3.1, Mission 1 game world 1.7;
+HorrorLand opening 4.7, a scene 6.9, maze 10 3.9. Mutant with the fix, same tool: 10.8 (castle).
+
 ## Reference copy (18 December 2026)
 
 - The user's pack `D:\Desktop\DreamWorks reference\GB2\Install-GB2.exe` (+ `.D01`, `.D02`, about 489 MB) is a
