@@ -91,7 +91,7 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
 
 The user: the name is final, the version is 1.0, and there is a manual. `python tools\package.py` (after the three build
 scripts) makes `build\ChaosBumps Engine 1.0\` and, in the project's root, `ChaosBumpsEngine-1.0.zip` and
-`ChaosBumpsEngine-1.0-source.zip` (the committed source). Nothing is published yet.
+`ChaosBumpsEngine-1.0-source.zip` (the committed source). Published on 18 December 2026: https://github.com/cyberpunkgothic/chaosbumps-engine, release v1.0.
 
 - **In it:** the launcher, `Manual.html` (made from `MANUAL.md`; Help > Manual or F1), `bin` with the three players and SDL3,
   and `Licences`.
