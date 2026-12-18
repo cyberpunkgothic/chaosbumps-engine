@@ -277,6 +277,8 @@ hidden colour:
 - **Fix (ci_ddraw.c `pal_lock_ends`):** palettes made without ALLOW256 keep 0 black and 255 white on create and
   every SetEntries; GetCaps returns the real flags. Castle now matches the reference. Chaos Island asks for
   ALLOW256 (0x44), so it is unchanged: screenshots at 5, 20, and 30 s are identical to the old build.
+- **User confirmed** (18 December 2026). It also fixed the lobby vases: their highlight's centre was black, now
+  white as meant. Any other black spot in a highlight or light was probably this same bug.
 - **Frame cap in the reference:** the pack's goose2.exe is byte-identical, so the same 40 ms limiter (0x493A17)
   caps it at 25 fps; on slow hardware it can only run slower, never faster.
 
