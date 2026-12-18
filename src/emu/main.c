@@ -5,6 +5,9 @@
  * machine has them; ours start with --emu-:
  *   --emu-host FILE   the .exe to run       --emu-trace   log every Windows function called
  *   --emu-log FILE    our messages go there too */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "emu.h"
 
 #include <SDL3/SDL.h>
@@ -13,6 +16,7 @@
 #include <stdarg.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 u32 g_base;
@@ -52,12 +56,19 @@ void emu_fatal(CPU *c, const char *fmt, ...)
 /* a page the program never asked for: zeros, and a note of it */
 static void on_fault(int sig, siginfo_t *i, void *ctx)
 {
-    (void)ctx;
     u8 *p = i->si_addr;
+    u32 in = 0;
+#if defined __linux__ && defined __x86_64__
+    static const int R[] = {REG_RSI, REG_RBX, REG_R14, REG_R15, REG_R12, REG_R13, REG_RBP};    /* a handler's second argument */
+    for (size_t k = 0; k < sizeof R / sizeof *R && !in; k++) in = cpu_where((void *)((ucontext_t *)ctx)->uc_mcontext.gregs[R[k]]);
+#else
+    (void)ctx;
+#endif
     static int said;
     if (g_mem && p >= g_mem && p < g_mem + (1ull << 32) + (1 << 16)) {
         u32 at = (u32)(p - g_mem);
-        if (said++ < 20) say("memory never asked for: %08X (thread %04X, last call from %08X)", at, g_me ? g_me->tid : 0, g_me ? g_me->cpu.eip : 0);
+        if (mem_written(at)) return;                    /* code being changed */
+        if (said++ < 20) say("memory never asked for: %08X by %08X (thread %04X, last call from %08X)", at, in, g_me ? g_me->tid : 0, g_me ? g_me->cpu.eip : 0);
         u64 page = (u64)sysconf(_SC_PAGESIZE);
         if (!mprotect(g_mem + (at & ~(page - 1)), page, PROT_READ | PROT_WRITE)) return;
     }

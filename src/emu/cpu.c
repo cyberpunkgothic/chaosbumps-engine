@@ -6,7 +6,11 @@
  * Flags are worked out when something asks: a result and a "carry vector" are kept, from which every condition
  * follows.  Each decoded instruction is an `insn`; its handler ends by calling the next one's as a tail call, so there
  * is no loop and nothing is looked up again.  Changed code (cpu_flush) turns every decoded instruction into op_resync,
- * which looks itself up afresh, so threads in the middle of old code are safe. */
+ * which looks itself up afresh, so threads in the middle of old code are safe.
+ *
+ * Attack of the Mutant's drawing writes numbers into its own instructions before each row of pixels.  So pages with
+ * decoded code are kept write-protected (mem_watch), and one that's written to is open from then on, but its blocks
+ * start by comparing the code with what was decoded (op_verify), and end after anything that stores. */
 #include "cpu.h"
 
 #include <math.h>
@@ -944,6 +948,65 @@ static insn *g_arena;
 static u32 g_used;
 static struct old { insn *a; u32 n; struct old *next; } *g_old;
 
+static u8 g_changes[1 << 20];                           /* pages that have been written to since they were decoded */
+#define MAXV 240                                        /* bytes of code in a block there */
+static u8 *g_copy;
+static u32 g_copied;
+OP(op_verify);
+
+/* does K store to memory in an ordinary way? */
+static int stores(const insn *k)
+{
+    const op_t f = k->fn;
+    for (int s = 0; s < 3; s++) if (f == T_MOV_EG[1][s] || f == T_MOV_EI[1][s]) return 1;
+    return 0;
+}
+
+/* decode from EIP on into K, at most MAX instructions; V: the block's op_verify.  Returns how many were made */
+static int block(u32 eip, insn *k, int max, insn *v)
+{
+    dec d = {.p = eip};
+    int end = 0, n = 0;
+    while (!end && n < max) {
+        end = decode(&d, k);
+        if (n) pair(k - 1, k);
+        k++; n++; g_decoded++;
+        if (v && !end && stores(k - 1)) break;
+    }
+    u32 last = d.p - 1;
+    if (end != 2) {                                     /* on to what follows */
+        memset(k, 0, sizeof *k);
+        k->eip = k->disp = d.p;
+        k->fn = op_goto;
+        n++;
+    }
+    if (v) { v->imm = d.p - eip; memcpy(v->t, g_mem + eip, v->imm); }
+    for (u32 p = eip >> 12; p <= last >> 12; p++) if (!g_changes[p]) mem_watch(p);
+    return n;
+}
+
+OP(op_verify)
+{
+    if (UNLIKELY(memcmp(m + i->eip, i->t, i->imm))) {   /* decode it again, in its place if it still fits */
+        static insn tmp[MAXV / 15 + 2];
+        insn v = *i, *to = (insn *)i + 1;
+        int n = block(i->eip, tmp, MAXV / 15, &v);
+        if (n == i->n) { memcpy(to, tmp, (size_t)n * sizeof *to); ((insn *)i)->imm = v.imm; }
+        else { if (g_page[i->eip >> 12]) g_page[i->eip >> 12][i->eip & 4095] = NULL; ((insn *)i)->fn = op_resync; GO(i); }
+    }
+    NEXT;
+}
+
+void cpu_written(u32 page)
+{
+    if (g_changes[page]) return;
+    g_changes[page] = 1;
+    for (u32 k = 0; k < g_used; k++) if ((g_arena[k].eip >> 12) == page || (g_arena[k].eip + 15) >> 12 == page) g_arena[k].fn = op_resync;
+    for (struct old *o = g_old; o; o = o->next) for (u32 k = 0; k < o->n; k++) if (o->a[k].eip >> 12 == page || (o->a[k].eip + 15) >> 12 == page) o->a[k].fn = op_resync;
+    /* blocks that run into this page from the one before are found by their own addresses there */
+    if (g_page[page]) memset(g_page[page], 0, 4096 * sizeof(insn *));
+}
+
 static insn *translate(u32 eip)
 {
     if (!g_arena || g_used + MAXB + 2 > ARENA) {
@@ -957,32 +1020,31 @@ static insn *translate(u32 eip)
         g_used = 0;
         if (!g_arena) emu_fatal(NULL, "out of memory");
     }
-    insn *first = g_arena + g_used, *k = first;
+    insn *first = g_arena + g_used;
     insn ***page = &g_page[eip >> 12];
     if (!*page && !(*page = calloc(4096, sizeof(insn *)))) emu_fatal(NULL, "out of memory");
     (*page)[eip & 4095] = first;
     if (eip >= EXIT_AT && eip < API_BASE + 0x100000) {
-        memset(k, 0, sizeof *k);
-        k->eip = eip;
-        k->fn = eip == EXIT_AT ? op_exit : eip >= API_BASE && !(eip & 15) ? op_api : op_bad;
-        k->imm = (eip - API_BASE) >> 4;
+        memset(first, 0, sizeof *first);
+        first->eip = eip;
+        first->fn = eip == EXIT_AT ? op_exit : eip >= API_BASE && !(eip & 15) ? op_api : op_bad;
+        first->imm = (eip - API_BASE) >> 4;
         g_used++;
         return first;
     }
-    dec d = {.p = eip};
-    int end = 0, n = 0;
-    while (!end && n < MAXB) {
-        end = decode(&d, k);
-        if (n) pair(k - 1, k);
-        k++; n++; g_decoded++;
+    if (g_changes[eip >> 12] || g_changes[(eip + 15) >> 12]) {
+        u32 room = MAXV + 8;
+        if (!g_copy || g_copied + room > 65536) { g_copy = malloc(65536); g_copied = 0; if (!g_copy) emu_fatal(NULL, "out of memory"); }
+        first->eip = eip;
+        first->fn = op_verify;
+        first->t = (insn *)(void *)(g_copy + g_copied);
+        g_copied += room;
+        u32 n = (u32)block(eip, first + 1, MAXV / 15, first);
+        first->n = (u8)n;
+        g_used += 1 + n;
+        return first;
     }
-    if (end != 2) {                                     /* on to what follows */
-        memset(k, 0, sizeof *k);
-        k->eip = k->disp = d.p;
-        k->fn = op_goto;
-        n++;
-    }
-    g_used += (u32)n;
+    g_used += (u32)block(eip, first, MAXB, NULL);
     return first;
 }
 
@@ -994,6 +1056,14 @@ void cpu_flush(u32 at, u32 n)
     for (u32 k = 0; k < g_used; k++) g_arena[k].fn = op_resync;
     for (struct old *o = g_old; o; o = o->next) { for (u32 k = 0; k < o->n; k++) o->a[k].fn = op_resync; o->n = 0; }
     for (u32 p = 0; p < 1 << 20; p++) if (g_page[p]) memset(g_page[p], 0, 4096 * sizeof(insn *));
+}
+
+u32 cpu_where(const void *p)
+{
+    const insn *i = p;
+    if (g_arena && i >= g_arena && i < g_arena + g_used) return i->eip;
+    for (struct old *o = g_old; o; o = o->next) if (i >= o->a && i < o->a + o->n) return i->eip;
+    return 0;
 }
 
 /* --- in and out ------------------------------------------------------------------------------------------------------------- */

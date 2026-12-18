@@ -200,6 +200,7 @@ API(kernel32, ReadFile, 5)
     if (!o) { LAST_ERROR(6); return 0; }
     u32 got = 0;
     while (got < a[2]) {
+        mem_open(a[1] + got, a[2] - got);
         ssize_t k = read(o->fd, GP(a[1] + got), a[2] - got);
         if (k < 0 && errno == EINTR) continue;
         if (k < 0) FAIL_(0);

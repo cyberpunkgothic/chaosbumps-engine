@@ -49,12 +49,15 @@ typedef u64 __attribute__((aligned(1), may_alias)) u64_u;
 
 void cpu_init(CPU *c);
 void cpu_flush(u32 at, u32 n);  /* the program changed its code there */
+void cpu_written(u32 page);      /* a page given to mem_watch has been written to */
 u32 guest_call(CPU *c, u32 fn, int nargs, const u32 *args);
 u32 cpu_flags(const CPU *c);
 void cpu_set_flags(CPU *c, u32 f);
 u64 cpu_count(void);            /* instructions decoded so far */
+u32 cpu_where(const void *p);   /* P may be a decoded instruction: its address, or 0 (for a fault's report) */
 
 /* elsewhere */
+void mem_watch(u32 page);                           /* mem.c: make it read-only until something writes to it */
 u32 api_call(CPU *c, u32 n, u32 *args, int *pop);   /* api.c */
 void gil_yield(CPU *c);                             /* threads.c */
 u64 emu_tsc(void);

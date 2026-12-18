@@ -407,6 +407,7 @@ static void one(void)
 
 u32 api_call(CPU *c, u32 n, u32 *args, int *pop) { (void)c; (void)n; (void)args; (void)pop; return 0; }
 void gil_yield(CPU *c) { (void)c; }
+void mem_watch(u32 page) { (void)page; }
 u64 emu_tsc(void) { return 0; }
 
 static u32 g_test;

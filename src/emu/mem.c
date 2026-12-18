@@ -16,6 +16,7 @@ static u8 g_state[1 << 20], g_prot[1 << 20];
 static u32 g_first[1 << 20];                            /* the first page of the piece it belongs to */
 static u32 g_host_page;
 
+void mem_open(u32 at, u32 n);
 void mem_init(void)
 {
     g_host_page = (u32)sysconf(_SC_PAGESIZE);
@@ -29,6 +30,7 @@ void mem_commit(u32 at, u32 n)
     if (!n) return;
     u32 a = at >> 12, b = (u32)(((u64)at + n + 4095) >> 12);
     u64 lo = (u64)a << 12 & ~(u64)(g_host_page - 1), hi = (((u64)b << 12) + g_host_page - 1) & ~(u64)(g_host_page - 1);
+    mem_open((u32)lo, (u32)(hi - lo));
     if (mprotect(g_mem + lo, (size_t)(hi - lo), PROT_READ | PROT_WRITE)) emu_fatal(NULL, "out of memory");
     for (u32 p = a; p < b; p++)
         if (g_state[p] != PG_COMMITTED) { memset(g_mem + ((u64)p << 12), 0, 4096); g_state[p] = PG_COMMITTED; g_prot[p] = 4; }
@@ -62,8 +64,27 @@ void mem_free(u32 at)
     for (; p < 1 << 20 && g_state[p] && g_first[p] == f; p++) g_state[p] = PG_FREE;
     cpu_flush(at, (p - f) << 12);
     u64 lo = ((u64)f << 12) + g_host_page - 1 & ~(u64)(g_host_page - 1), hi = (u64)p << 12 & ~(u64)(g_host_page - 1);
-    if (hi > lo) { madvise(g_mem + lo, (size_t)(hi - lo), MADV_DONTNEED); mprotect(g_mem + lo, (size_t)(hi - lo), PROT_NONE); }
+    if (hi > lo) { mem_open((u32)lo, (u32)(hi - lo)); madvise(g_mem + lo, (size_t)(hi - lo), MADV_DONTNEED); mprotect(g_mem + lo, (size_t)(hi - lo), PROT_NONE); }
 }
+
+/* --- pages whose code has been decoded: read-only, so that we hear of it when it's changed */
+static u8 g_watch[1 << 20];
+void mem_watch(u32 page)
+{
+    u32 n = g_host_page >> 12, p = page & ~(n - 1);
+    if (g_watch[page]) return;
+    for (u32 k = 0; k < n; k++) g_watch[p + k] = 1;
+    mprotect(g_mem + ((u64)p << 12), g_host_page, PROT_READ);
+}
+int mem_written(u32 at)
+{
+    u32 n = g_host_page >> 12, p = at >> 12 & ~(n - 1);
+    if (!g_watch[p]) return 0;
+    mprotect(g_mem + ((u64)p << 12), g_host_page, PROT_READ | PROT_WRITE);
+    for (u32 k = 0; k < n; k++) { g_watch[p + k] = 0; cpu_written(p + k); }
+    return 1;
+}
+void mem_open(u32 at, u32 n) { if (n) for (u32 p = at >> 12; p <= (at + n - 1) >> 12; p++) mem_written(p << 12); }
 
 int mem_state(u32 at) { return g_state[at >> 12]; }
 

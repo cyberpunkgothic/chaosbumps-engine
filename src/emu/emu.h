@@ -36,6 +36,8 @@ u32 mem_map(u32 at, u32 n, int commit);                 /* at 0: anywhere; 0 = n
 void mem_commit(u32 at, u32 n);
 void mem_free(u32 at);
 int mem_state(u32 at);
+int mem_written(u32 at);                                /* a write to a watched page faulted: let it through; 0 = it wasn't that */
+void mem_open(u32 at, u32 n);                           /* before the system writes there itself */
 int mem_ok(u32 at, u32 n);                              /* all of it committed? */
 u32 heap_alloc(u32 n, int zero);
 void heap_free(u32 p);

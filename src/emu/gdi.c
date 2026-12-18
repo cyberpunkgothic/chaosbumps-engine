@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 /* gdi32, as far as the games use it: pictures in memory (DIB sections), filling and copying, text, and putting the finished
- * picture in the window.  Text is Chaos Island's, always "Courier New"; Liberation Mono has the same widths.  It's drawn
- * without smoothing, as these are 256-colour pictures. */
+ * picture in the window.  Text is Chaos Island's, always "Courier New"; Liberation Mono is made to the same widths, and the
+ * lines are as high as Windows makes them.  It's drawn without smoothing, as these are 256-colour pictures. */
 #include "emu.h"
 
 #pragma clang diagnostic push
@@ -20,14 +20,18 @@ static const unsigned char MONO_BOLD[] = {
 };
 
 enum { O_DC = 1, O_BITMAP, O_BRUSH, O_FONT, O_PALETTE };
+static const u32 LOW[10] = {0, 0x80, 0x8000, 0x8080, 0x800000, 0x800080, 0x808000, 0xC0C0C0, 0xC0DCC0, 0xF0CAA6},  /* Windows' own colours */
+                 HIGH[10] = {0xF0FBFF, 0xA4A0A0, 0x808080, 0xFF, 0xFF00, 0xFFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF};
+
 typedef struct {
     int type;
     int w, h, up, bpp, pitch;                           /* bitmap; up: the bottom row is first */
     u32 bits, quad[256];                                /* quad: 0x00RRGGBB */
     u32 color;                                          /* brush: 0x00BBGGRR, as Windows has it */
-    int height, bold;                                   /* font */
-    u32 window, bitmap, font, brush, text, back, opaque;    /* DC */
+    int height, weight;                                   /* font */
+    u32 window, bitmap, font, brush, palette, text, back, opaque;    /* DC */
 } gobj;
+static u32 swap(u32 v) { return (v & 0xFF) << 16 | (v & 0xFF00) | (v >> 16 & 0xFF); }
 #define NOBJ 4096
 static gobj *g_o[NOBJ];
 #define OBJ_AT 0x40000u
@@ -41,7 +45,10 @@ static u32 obj_new(int type, gobj **o)
 static gobj *obj_of(u32 h, int type) { u32 k = (h - OBJ_AT) / 4; gobj *o = h >= OBJ_AT && k < NOBJ ? g_o[k] : NULL; return o && (!type || o->type == type) ? o : NULL; }
 static u32 stock(int k, int type, u32 color, gobj **out)
 {
-    if (!g_o[k]) { g_o[k] = calloc(1, sizeof(gobj)); g_o[k]->type = type; g_o[k]->color = color; g_o[k]->height = -13; }
+    if (!g_o[k]) {
+        g_o[k] = calloc(1, sizeof(gobj)); g_o[k]->type = type; g_o[k]->color = color; g_o[k]->height = -13;
+        for (int j = 0; j < 10; j++) { g_o[k]->quad[j] = LOW[j]; g_o[k]->quad[j + 10] = HIGH[j]; }      /* (the palette's) */
+    }
     *out = g_o[k];
     return OBJ_AT + 4 * (u32)k;
 }
@@ -61,6 +68,7 @@ static u32 new_dc(u32 window)
     u32 h = obj_new(O_DC, &o);
     o->window = window;
     o->font = stock(STOCK_FONT, O_FONT, 0, &x);
+    o->palette = stock(8, O_PALETTE, 0, &x);
     o->brush = stock(1, O_BRUSH, 0xFFFFFF, &x);
     o->back = 0xFFFFFF; o->opaque = 1;
     return h;
@@ -96,14 +104,14 @@ API(gdi32, CreateDIBSection, 6)
 {
     const u32 *i = GP(a[1]);
     int w = (int)i[1], h = (int)i[2], bpp = (int)(i[3] >> 16);
-    gobj *o;
+    gobj *o, *d = obj_of(a[0], O_DC), *pal = d ? obj_of(d->palette, O_PALETTE) : NULL;
     if (w <= 0 || !h) return 0;
     u32 r = obj_new(O_BITMAP, &o);
     o->w = w; o->up = h > 0; o->h = abs(h); o->bpp = bpp; o->pitch = (w * bpp + 31) / 32 * 4;
     o->bits = mem_map(0, (u32)(o->pitch * o->h), 1);
     if (!o->bits) return 0;
     int n = bpp <= 8 ? i[8] ? (int)i[8] : 1 << bpp : 0;
-    for (int k = 0; k < n && k < 256; k++) o->quad[k] = a[2] ? (u32)k * 0x010101 : i[10 + k] & 0xFFFFFF;
+    for (int k = 0; k < n && k < 256; k++) o->quad[k] = !a[2] ? i[10 + k] & 0xFFFFFF : pal ? swap(pal->quad[((const u16_u *)&i[10])[k] & 255]) : 0;  /* or by the DC's palette */
     put32(a[3], o->bits);
     return r;
 }
@@ -128,7 +136,6 @@ API(gdi32, GetObjectA, 3)
 
 static u8 *row(const gobj *b, int y) { return GP(b->bits + (u32)(b->pitch * (b->up ? b->h - 1 - y : y))); }
 
-static u32 swap(u32 v) { return (v & 0xFF) << 16 | (v & 0xFF00) | (v >> 16 & 0xFF); }
 static u32 pixel_for(const gobj *b, u32 color)          /* a COLORREF as this picture stores it */
 {
     if (b->bpp > 8) return swap(color);
@@ -226,24 +233,22 @@ API(gdi32, GetPaletteEntries, 4)
 API(gdi32, AnimatePalette, 4) { gobj *o = obj_of(a[0], O_PALETTE); if (!o) return 0; for (u32 k = 0; k < a[2] && a[1] + k < 256; k++) o->quad[a[1] + k] = G32(a[3] + 4 * k); return 1; }
 API(gdi32, GetSystemPaletteEntries, 4)                  /* Windows' own 20 colours at the ends, the rest black */
 {
-    static const u32 LOW[10] = {0, 0x80, 0x8000, 0x8080, 0x800000, 0x800080, 0x808000, 0xC0C0C0, 0xC0DCC0, 0xF0CAA6},
-                     HIGH[10] = {0xF0FBFF, 0xA4A0A0, 0x808080, 0xFF, 0xFF00, 0xFFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF};
     if (a[3]) for (u32 k = 0; k < a[2]; k++) { u32 j = a[1] + k; G32(a[3] + 4 * k) = j < 10 ? LOW[j] : j >= 246 && j < 256 ? HIGH[j - 246] : 0; }
     return a[3] ? a[2] : 256;
 }
 NOTHING(gdi32, SetSystemPaletteUse, 2, 1)
-API(gdi32, SelectPalette, 3) { gobj *o; return stock(8, O_PALETTE, 0, &o); }
+API(gdi32, SelectPalette, 3) { gobj *d = obj_of(a[0], O_DC); if (!d || !obj_of(a[1], O_PALETTE)) return 0; u32 old = d->palette; d->palette = a[1]; return old; }
 NOTHING(gdi32, RealizePalette, 1, 0)
 NOTHING(gdi32, SetMapMode, 2, 1)
 
 /* --- text ---------------------------------------------------------------------------------------------------------------------------- */
 
-API(gdi32, CreateFontA, 14) { gobj *o; u32 h = obj_new(O_FONT, &o); o->height = (int)a[0]; o->bold = a[4] >= 600; return h; }
+API(gdi32, CreateFontA, 14) { gobj *o; u32 h = obj_new(O_FONT, &o); o->height = (int)a[0]; o->weight = (int)a[4]; return h; }
 API(gdi32, SetTextColor, 2) { gobj *d = obj_of(a[0], O_DC); if (!d) return 0xFFFFFFFF; u32 old = d->text; d->text = a[1]; return old; }
 API(gdi32, SetBkColor, 2) { gobj *d = obj_of(a[0], O_DC); if (!d) return 0xFFFFFFFF; u32 old = d->back; d->back = a[1]; return old; }
 API(gdi32, SetBkMode, 2) { gobj *d = obj_of(a[0], O_DC); if (!d) return 0; u32 old = d->opaque ? 2 : 1; d->opaque = a[1] == 2; return old; }
 
-typedef struct { stbtt_fontinfo *f; float scale; int up, down, wide; } face;
+typedef struct { stbtt_fontinfo *f; float scale; int up, down, wide, twice; } face;     /* twice: in between bold and not, drawn again a pixel on */
 static face face_of(const gobj *d)
 {
     static stbtt_fontinfo F[2];
@@ -252,11 +257,20 @@ static face face_of(const gobj *d)
     const gobj *o = obj_of(d->font, O_FONT);
     face r;
     int up, down, gap, adv, side, h = o ? o->height : -13;
-    r.f = &F[o && o->bold];
+    r.twice = o && o->weight > 550 && o->weight < 700;
+    int bold = o && o->weight >= 700;
+    r.f = &F[bold];
     stbtt_GetFontVMetrics(r.f, &up, &down, &gap);
     r.scale = h < 0 ? stbtt_ScaleForMappingEmToPixels(r.f, (float)-h) : (float)(h ? h : 16) / (float)(up - down);
     stbtt_GetCodepointHMetrics(r.f, 'x', &adv, &side);
     r.up = (int)(up * r.scale + 0.5f); r.down = (int)(-down * r.scale + 0.5f); r.wide = (int)(adv * r.scale + 0.5f);
+    static const u8 UP[2][35] = {       /* Courier New's lines on Windows, from 6 pixels to 40 */
+        {5, 6, 6, 9, 9, 11, 12, 12, 13, 13, 14, 15, 15, 16, 17, 17, 18, 19, 20, 22, 22, 23, 23, 24, 25, 25, 27, 27, 28, 29, 29, 29, 30, 31, 31},
+        {5, 6, 8, 9, 10, 11, 12, 12, 12, 12, 13, 15, 16, 16, 17, 17, 18, 20, 20, 21, 22, 23, 23, 24, 25, 25, 26, 27, 27, 29, 30, 30, 32, 34, 34}},
+        DOWN[2][35] = {{2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 10, 10, 10, 10, 11, 11},
+        {2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11, 11, 12, 12}};
+    if (h <= -6 && h >= -40) { r.up = UP[bold][-h - 6]; r.down = DOWN[bold][-h - 6]; }
+    r.wide += r.twice;
     return r;
 }
 
@@ -272,7 +286,7 @@ static void letters(gobj *d, gobj *b, const u8 *s, int n, int x, int y)     /* y
         if (w <= 0 || h <= 0 || w > 200 || h > 200) continue;
         static u8 g[200 * 200];
         stbtt_MakeCodepointBitmap(f.f, g, w, h, w, f.scale, f.scale, s[k]);
-        for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) if (g[j * w + i] >= 110) dot(b, x + x0 + i, y + f.up + y0 + j, ink);
+        for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) if (g[j * w + i] >= 110) { dot(b, x + x0 + i, y + f.up + y0 + j, ink); if (f.twice) dot(b, x + x0 + i + 1, y + f.up + y0 + j, ink); }
     }
 }
 
