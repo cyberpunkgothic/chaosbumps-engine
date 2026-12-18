@@ -158,10 +158,86 @@ static void x87(void)
     }
 }
 
+/* SSE: three registers from memory, some work on them, and back to memory */
+static void sse_group(void)
+{
+    int a[3], kind = (int)rnd(3), n = 0;                /* whole numbers, doubles, floats */
+#define XR() a[rnd(3)]
+#define XM(r, at) e1((u32)(r) << 3 | 5), e4(at)
+    while (n < 3) { int r = (int)rnd(8); if ((n < 1 || a[0] != r) && (n < 2 || a[1] != r)) a[n++] = r; }
+#define XAT() (kind == 0 ? DATA + 64 + rnd(1900) : kind == 1 ? DATA + 2048 + 8 * rnd(60) : DATA + 2560 + 4 * rnd(120))
+    for (n = 0; n < 3; n++) { es("0F 10"); XM(a[n], XAT()); }
+    for (n = 1 + (int)rnd(4); n; n--) {
+        int r = XR(), q = XR(), isreg = (int)rnd(2);
+        u32 o;
+#define XE(r) do { if (isreg) e1((u32)(0xC0 | (r) << 3 | q)); else XM(r, XAT()); } while (0)
+#define XG(g) (0xC0 | (g) << 3 | (u32)q)
+        if (kind == 0) {
+            static const u8 I[] = {0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6F, 0x74, 0x75, 0x76, 0xD4, 0xD5, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF,
+                0xE0, 0xE3, 0xE4, 0xE5, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF, 0xF4, 0xF5, 0xF6, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0x54, 0x55, 0x56, 0x57, 0x14, 0x15, 0x28};
+            static const u8 SI[10][2] = {{0x71, 2}, {0x71, 4}, {0x71, 6}, {0x72, 2}, {0x72, 4}, {0x72, 6}, {0x73, 2}, {0x73, 3}, {0x73, 6}, {0x73, 7}}, SV[8] = {0xD1, 0xD2, 0xD3, 0xE1, 0xE2, 0xF1, 0xF2, 0xF3};
+            switch (rnd(8)) {
+            case 0: case 1: case 2: o = I[rnd(sizeof I)]; isreg = 1; e1(0x66); e1(0x0F); e1(o); XE(r); break;
+            case 3: o = rnd(10); e1(0x66); e1(0x0F); e1(SI[o][0]); e1((u32)(0xC0 | SI[o][1] << 3 | r)); e1(rnd(3) ? rnd(34) : rnd(256)); break;
+            case 4: if (rnd(2)) { e1(0x6A); e1(rnd(70)); es("F3 0F 7E"); e1((u32)(q << 3 | 4)); e1(0x24); es("8D 64 24 04"); }  /* (a small count, from the stack) */
+                    e1(0x66); e1(0x0F); e1(SV[rnd(8)]); e1((u32)(0xC0 | r << 3 | q)); break;
+            case 5: o = rnd(4); e1(o == 0 ? 0x66 : o == 1 ? 0xF2 : o == 2 ? 0xF3 : 0x90); e1(0x0F); isreg = 1; e1(o == 3 ? 0xC6 : 0x70); XE(r); e1(rnd(256)); break;
+            case 6:
+                switch (rnd(8)) {
+                case 0: es("66 0F 6E"); rm(r, 2, 0); break;
+                case 1: es("66 0F 7E"); rm(r, 2, 1); break;
+                case 2: es("66 0F C4"); rm(r, 2, 0); e1(rnd(8)); break;
+                case 3: es("66 0F C5"); e1(XG((u32)reg())); e1(rnd(8)); break;
+                case 4: es("66 0F D7"); e1(XG((u32)reg())); break;
+                case 5: es("F3 0F 7E"); XE(r); break;
+                case 6: es("66 0F D6"); XE(r); break;
+                default: e1(rnd(2) ? 0x66 : 0x90); es("0F 50"); e1(XG((u32)reg()));
+                }
+                g_fresh = 0;
+                break;
+            default:
+                o = rnd(10);
+                if (o < 2) { if (rnd(2)) e1(0x66); e1(0x0F); e1(0x12 + 4 * o); XM(r, XAT()); }
+                else if (o < 4) { e1(0x0F); e1(0x12 + 4 * (o - 2)); e1((u32)(0xC0 | r << 3 | q)); }
+                else if (o < 6) { if (rnd(2)) e1(0x66); e1(0x0F); e1(0x13 + 4 * (o - 4)); XM(r, XAT()); }
+                else if (o < 8) { e1(o == 6 ? 0xF2 : 0xF3); e1(0x0F); e1(0x10 + rnd(2)); XE(r); }
+                else { isreg |= (int)(o = rnd(2)); e1(o ? 0x66 : 0xF3); e1(0x0F); e1(0x7F); XE(r); }
+            }
+            continue;
+        }
+        static const u8 FP[] = {0x58, 0x59, 0x5C, 0x5D, 0x5E, 0x5F, 0x51, 0x58, 0x59, 0x5C};
+        u32 one_ = rnd(2), pre = kind == 1 ? (one_ ? 0xF2 : 0x66) : one_ ? 0xF3 : 0x90;
+        isreg |= !one_;
+        switch (rnd(7)) {
+        case 0: case 1: case 2:
+            o = FP[rnd(sizeof FP)];
+            if (o == 0x51) { if (kind == 1) e1(0x66); es("0F 55"); e1((u32)(0xC0 | r << 3 | r)); }      /* 0: a root that exists */
+            e1(pre); e1(0x0F); e1(o); XE(r);
+            break;
+        case 3:                                         /* compare, and back to a number */
+            e1(pre); e1(0x0F); e1(0xC2); XE(r); e1(rnd(8));
+            if (kind == 1) e1(0x66);
+            es("0F 54"); e1((u32)(0xC0 | r << 3 | a[rnd(3)]));
+            break;
+        case 4: isreg |= 0; if (kind == 1) e1(0x66); e1(0x0F); e1(0x2E + rnd(2)); XE(r); flags(ALL, 0); break;
+        case 5: {
+            u32 g = (u32)reg(), z = kind == 1 ? 0xF2 : 0xF3;
+            e1(z); e1(0x0F); e1(0x2C + rnd(2)); XE(g); g_fresh = 0;
+            if (rnd(2)) { e1(z); e1(0x0F); e1(0x2A); e1((u32)(0xC0 | r << 3) | g); }
+            break;
+        }
+        default:
+            if (kind == 1) { o = rnd(4); if (o < 2) { es("F2 0F 5A"); e1((u32)(0xC0 | r << 3 | q)); es("F3 0F 5A"); e1((u32)(0xC0 | r << 3 | r)); } else { e1(o == 2 ? 0x66 : 0xF2); es("0F E6"); e1((u32)(0xC0 | r << 3 | q)); es("F3 0F E6"); e1((u32)(0xC0 | r << 3 | r)); } }
+            else { e1(rnd(2) ? 0x66 : 0xF3); es("0F 5B"); e1((u32)(0xC0 | r << 3 | q)); es("0F 5B"); e1((u32)(0xC0 | r << 3 | r)); }
+        }
+    }
+    for (n = 0; n < 3; n++) { es("0F 11"); XM(a[n], DATA + 64 + rnd(1900)); }
+}
+
 static void one(void)
 {
     u32 b;
-    int k = (int)rnd(44), r, m, n;
+    int k = (int)rnd(50), r, m, n;
     switch (k) {
     case 0: case 1: case 2: case 3: case 4: case 5:     /* arithmetic, every form */
         b = size();
@@ -320,6 +396,8 @@ static void one(void)
         }
         g_fresh = 0;
         return;
+    case 44: case 45: case 46: case 47: case 48: sse_group(); break;
+    case 49: n = (int)rnd(16); if (!jcc_ok(n)) return; if (rnd(2)) { e1(0x66); g_w = 1; } else g_w = 2; e1(0x0F); e1(0x40 + (u32)n); rm(reg(), g_w, 0); break;
     default: n = 1 + (int)rnd(8); while (n--) x87();
     }
     g_fresh = 0;

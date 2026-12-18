@@ -27,6 +27,8 @@ typedef struct CPU {
     i64 si[8];
     u8 whole[8], empty[8];
     u32 top, cw, sw;
+    u32 mxcsr;
+    u8 x[8][16];                /* XMM */
     int depth;                  /* calls from our side into the program */
     void *thread;               /* threads.c's */
 } CPU;

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
-/* The processor (cpu.h).  Integer instructions of the 486 and Pentium and the x87's; no MMX or SSE (CPUID says so).
+/* The processor (cpu.h).  Integer instructions of the 486 and Pentium and the x87's, CMOV, and SSE2 (sse.h), but no MMX
+ * (CPUID says so).
  *
  * Flags are worked out when something asks: a result and a "carry vector" are kept, from which every condition
  * follows.  Each decoded instruction is an `insn`; its handler ends by calling the next one's as a tail call, so there
@@ -391,7 +392,7 @@ OP(op_cmpxchg8b)
     cpu_set_flags(c, f);
     NEXT;
 }
-OP(op_cpuid)                                            /* a Pentium: no CMOV, MMX, or SSE, so nothing uses them */
+OP(op_cpuid)                                            /* a Pentium, as the games knew; our hosts ask Windows about SSE2 */
 {
     u32 f = c->r[EAX];
     c->r[EAX] = f ? 0x0543 : 1;
@@ -657,6 +658,8 @@ static int modrm(dec *d, insn *k, int we, int wg)
     return 1;
 }
 
+#include "sse.h"
+
 static u64 g_decoded;
 u64 cpu_count(void) { return g_decoded; }
 
@@ -901,7 +904,9 @@ static int decode(dec *d, insn *k)
             break;
         case 0xC7: mem = modrm(d, k, 2, 2); if (!mem || d->reg != 1) goto bad; FN(op_cmpxchg8b); break;
         case 0xC8 ... 0xCF: k->e = ro(op & 7, 2); FN(op_bswap); break;
-        default: goto bad;
+        case 0x18: modrm(d, k, 2, 2); FN(op_nop); break;        /* prefetch */
+        case 0x40 ... 0x4F: mem = modrm(d, k, w, w); k->n = op & 15; FN(w == 1 ? (mem ? cmov_m16 : cmov_r16) : mem ? cmov_m32 : cmov_r32); break;
+        default: if (!sse(d, k, op, rep)) goto bad;
         }
         break;
     default: goto bad;
@@ -997,6 +1002,7 @@ void cpu_init(CPU *c)
 {
     memset(c, 0, sizeof *c);
     c->fr = 1;
+    c->mxcsr = 0x1F80;
     fninit(c);
 }
 
