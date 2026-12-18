@@ -16,8 +16,10 @@
 #include <stdarg.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
-#include <ucontext.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <ucontext.h>
+#endif
 
 u32 g_base;
 char g_guest_exe[1024], g_command[8192];
@@ -216,7 +218,7 @@ void on_main(void (*f)(void *), void *arg)
 void emu_quit(u32 code)
 {
     g_code = code;
-    if (SDL_IsMainThread()) { SDL_Quit(); _exit((int)code); }
+    if (SDL_IsMainThread()) _exit((int)code);
     SDL_Event e = {.type = g_quit_event};
     SDL_PushEvent(&e);
     for (;;) sleep(1000);                               /* with the lock: the program stands still */
@@ -268,7 +270,7 @@ int main(int argc, char **argv)
     for (;;) {
         SDL_Event e;
         if (!SDL_WaitEvent(&e)) continue;
-        if (e.type == g_quit_event) { SDL_Quit(); _exit((int)g_code); }
+        if (e.type == g_quit_event) _exit((int)g_code);  /* not SDL_Quit: other threads are still using it */
         if (e.type == g_frame_event || e.type == SDL_EVENT_WINDOW_EXPOSED) user_render();
         else { user_event(&e); if (e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) user_render(); }
     }

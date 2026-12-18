@@ -23,6 +23,9 @@ void mem_init(void)
     void *p = mmap(NULL, (1ull << 32) + (1 << 16), PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) emu_fatal(NULL, "no 4 GB of addresses to be had");
     g_mem = p;
+#ifdef MADV_DONTDUMP
+    madvise(p, (1ull << 32) + (1 << 16), MADV_DONTDUMP);        /* (a crash's dump would take many seconds) */
+#endif
 }
 
 void mem_commit(u32 at, u32 n)

@@ -47,9 +47,14 @@ WF="$CF -Isrc/compat -Isrc/frontend -Ithird_party/portable --embed-dir=third_par
 for f in cb_launcher cb_import cb_art cb_sys_unix; do cc "$f" "src/frontend/$f.c" $WF; done
 cc win_sdl src/compat/win_sdl.c $WF
 launcher=("${objs[@]}"); objs=()
+EF="$CF -fno-strict-aliasing -Isrc/emu -Ithird_party/portable --embed-dir=third_party/portable/liberation-fonts-ttf-2.1.5"
+for f in cpu mem threads files k32 user gdi winmm main; do cc "emu_$f" "src/emu/$f.c" $EF; done
+emu=("${objs[@]}"); objs=()
 wait_all
 $CC "${core[@]}" "${player[@]}" $LIB -o "$O/horrorland" & pids+=($!)
 $CC "${core[@]}" "${tool[@]}" -lm -o "$O/cbtool" & pids+=($!)
 $CC "${launcher[@]}" $LIB -o "$O/ChaosBumpsEngine" & pids+=($!)
+$CC "${emu[@]}" $LIB -o "$O/chaosisland" & pids+=($!)           # Chaos Island and Mutant: one program, told apart by its name
 wait_all
+cp "$O/chaosisland" "$O/mutant"
 echo "Built $O"
