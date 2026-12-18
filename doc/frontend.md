@@ -73,6 +73,9 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
 - **Desktop icons:** "Put an icon on the desktop" when importing (ticked), or Game > Desktop Icon. A shortcut that runs the
   launcher with `--play HorrorLand` (`ChaosIsland`, `Mutant`): it stays out of sight and ends with the game. Ours are known
   by those arguments, so another shortcut of the same name is left alone. Remove takes ours away.
+- **The engine's own icon** (the user asked for one, 18 December 2026): a compact disc with a reptile's eye for its hub and
+  green slime over the top; dinosaur, horror, and 1990s CD-ROM. All drawn by `tools/make_icon.py OUT.ico [SHEET.png]`,
+  nothing from the games. Used for the programs, the launcher's title bar (before, the chosen game's icon), and About.
 - **The program files** carry the engine's own icon and each game's name (`src/frontend/version.rc2`), as no game art may be
   in what we give out.
 - **Playing:** runs `chaosbumps.exe`, `cihost.exe`, or `muhost.exe` (from `bin`, its own folder, or `x86`), hides, and comes

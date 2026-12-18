@@ -139,8 +139,8 @@ static struct {
     cb_report report;
     int result;
     /* pictures: the game's own, and as scaled for g.s */
-    cb_image *cover[CB_NGAMES], *icon[CB_NGAMES], *small_[CB_NGAMES];
-    cb_image *scover[CB_NGAMES], *sicon[CB_NGAMES], *ssmall[CB_NGAMES], *banner;
+    cb_image *cover[CB_NGAMES], *icon[CB_NGAMES];
+    cb_image *scover[CB_NGAMES], *sicon[CB_NGAMES], *banner, *own[2];       /* own: the launcher's icon, small and large */
     int banner_theme;
     wchar_t games[CB_PATH], settings[CB_PATH], exe[CB_PATH];
     FILE *script;
@@ -219,8 +219,29 @@ static void drop(cb_image **i) { cb_image_free(*i); *i = NULL; }
 
 static void drop_scaled(void)
 {
-    for (int k = 0; k < CB_NGAMES; k++) { drop(&g.scover[k]); drop(&g.sicon[k]); drop(&g.ssmall[k]); }
+    for (int k = 0; k < CB_NGAMES; k++) { drop(&g.scover[k]); drop(&g.sicon[k]); }
+    drop(&g.own[0]);
+    drop(&g.own[1]);
     drop(&g.banner);
+}
+
+/* the launcher's own icon (make_icon.py), N device pixels across */
+static cb_image *own_icon(int n)
+{
+    HICON h = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, n, n, 0);
+    ICONINFO f;
+    cb_image *i = NULL;
+    if (h && GetIconInfo(h, &f)) {
+        BITMAPINFO b = {{sizeof(BITMAPINFOHEADER), n, -n, 1, 32, BI_RGB}};
+        HDC dc = GetDC(NULL);
+        i = cb_image_new(n, n);
+        if (i) GetDIBits(dc, f.hbmColor, 0, n, i->px, &b, DIB_RGB_COLORS);
+        ReleaseDC(NULL, dc);
+        DeleteObject(f.hbmColor);
+        DeleteObject(f.hbmMask);
+    }
+    if (h) DestroyIcon(h);
+    return i;
 }
 
 /* what's imported now, with its pictures */
@@ -234,11 +255,10 @@ static void refresh(void)
             cb_import_path(k, g.games, dir, CB_PATH);
             g.cover[k] = cb_art_cover(k, dir);
             g.icon[k] = cb_art_icon(k, dir, 1);
-            g.small_[k] = cb_art_icon(k, dir, 0);
             cb_art_icon_file(k, dir);
         } else if (!g.have[k] && had) {
-            drop(&g.cover[k]); drop(&g.icon[k]); drop(&g.small_[k]);
-            drop(&g.scover[k]); drop(&g.sicon[k]); drop(&g.ssmall[k]);
+            drop(&g.cover[k]); drop(&g.icon[k]);
+            drop(&g.scover[k]); drop(&g.sicon[k]);
         }
     }
     if (g.cur < 0 || !g.have[g.cur]) {
@@ -574,7 +594,8 @@ static void draw_main(void)
 {
     wchar_t s[300];
     frame(0, 0, MAIN_W, MAIN_H);
-    title_bar(3, 3, MAIN_W - 6, TITLE, g.cur >= 0 ? scaled(&g.ssmall[g.cur], g.small_[g.cur]) : NULL);
+    if (!g.own[0]) g.own[0] = own_icon(L(16));
+    title_bar(3, 3, MAIN_W - 6, TITLE, g.own[0]);
     caption_button(602, 5, ID_MIN);
     caption_button(620, 5, ID_CLOSE);
     for (int m = 0; m < 3; m++) {
@@ -792,7 +813,9 @@ static void draw_about(void)
     frame(x, y, 460, 424);
     title_bar(x + 3, y + 3, 454, L"About ChaosBumps Engine", NULL);
     for (int o = 0; o < CB_NGAMES; o++) if (g.have[ORDER[o]]) icon_at(ORDER[o], tx + 52 * n++, y + 34);
-    text(tx, y + 88, 400, 18, TITLE, F_BOLD15, 0, LINE);
+    if (!g.own[1]) g.own[1] = own_icon(L(64));
+    blit(g.own[1], X(x + 444 - 64), Y(y + 34));
+    text(tx, y + 88, 360, 18, TITLE, F_BOLD15, 0, LINE);
     text(tx, y + 105, 400, 16, L"Version 1.0", F_TEXT, 0, LINE);
     text(tx, y + 121, 400, 16, L"Copyright \x00A9 2026 cyberpunkgothic", F_TEXT, 0, LINE);
     text(tx, y + 146, 420, 16, L"Made for my mum, who wanted to play these games again.", F_ITALIC, 0, LINE);
