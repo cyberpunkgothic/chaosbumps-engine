@@ -856,6 +856,8 @@ int main(int argc, char **argv)
     strcpy(logp, self);
     char *sl = strrchr(logp, '\\');
     strcpy(sl ? sl + 1 : logp, "muhost.log");
+    for (int k = 1; k + 1 < argc; k++)              /* --logs DIR: the log and crash.dmp go there (the launcher's runs) */
+        if (!strcmp(argv[k], "--logs")) { _snprintf(logp, sizeof logp, "%s\\muhost.log", argv[k + 1]); logp[sizeof logp - 1] = 0; }
     g_log = fopen(logp, "w");
     strcpy(g_dump_dir, logp);
     if (strrchr(g_dump_dir, '\\')) strrchr(g_dump_dir, '\\')[1] = 0; else g_dump_dir[0] = 0;
@@ -872,6 +874,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--stats")) stats = 1;
         else if (!strcmp(argv[i], "--record") && i + 1 < argc) record = argv[++i];
         else if (!strcmp(argv[i], "--for") && i + 1 < argc) run_for = strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--logs") && i + 1 < argc) i++;       /* read above */
         else if (!strcmp(argv[i], "--icon") && i + 1 < argc) GetFullPathNameA(argv[++i], MAX_PATH, ci_icon_path, NULL);   /* the window's */
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) GetFullPathNameA(argv[++i], sizeof g_settings_dir, g_settings_dir, NULL);
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {

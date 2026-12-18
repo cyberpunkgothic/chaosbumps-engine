@@ -1,9 +1,19 @@
-# ChaosBumps Engine (working name)
+# ChaosBumps Engine
 
-Own-code reimplementation of the engine behind late-1990s DreamWorks Interactive games, starting with
-*Goosebumps: Escape from HorrorLand*. Work in progress; no playable build yet.
+Plays three DreamWorks Interactive games on 64-bit Windows 10 and 11, from your own copies:
 
-Build (Windows, Visual Studio 2022 Build Tools): `tools\get_sdl3.bat` once (SDL 3.4.22), then `build.bat`.
+- *Goosebumps: Escape from HorrorLand* (1996), by our own reimplementation of its engine.
+- *The Lost World: Chaos Island* and *Goosebumps: Attack of the Mutant* (both 1997), by running the original programs
+  with our own graphics, sound, and input around them.
+
+A launcher imports the games from discs, disc images, or folders. [MANUAL.md](MANUAL.md) is for players; the rest of this
+page is for developers. No game files are included.
+
+Build (Windows, Visual Studio 2022 Build Tools): `tools\get_sdl3.bat` once (SDL 3.4.22), then `build.bat`, `build_ci.bat`,
+and `build_mu.bat`. `python tools\package.py` then makes the folder and zip that people get.
+
+## The HorrorLand player
+
 `build\chaosbumps.exe DATADIR [SCENE.gsf [SCROLL]]` runs the game straight from its archives (DATADIR = the
 CD's `DATA` folder with `disk1.cfs` / `disk2.cfs`): from `entry.gsf` (the intro) unless a scene is given, with
 the scenes' scripts, animations, overlay videos, full-screen videos, transitions and sound. Space skips a video,
@@ -21,7 +31,7 @@ own save bytes in a REGEDIT4 file. The player uses only these files, never the r
 an emulator, regedit can import one for the original game (on modern 64-bit Windows the original most likely
 won't see it). The magnet fishing for the key (ms210) works. The 3D sewer mazes (through the trash cans and
 the other drops) are playable: tokens, switches, doors, exit signs and the beast. The view is our own
-renderer and the beast's wandering is simplified; the mummy maze isn't done yet (doc/maze.md).
+renderer (doc/maze.md).
 
 ## Layout
 
@@ -30,7 +40,8 @@ renderer and the beast's wandering is simplified; the mummy maze isn't done yet 
   video pictures (Indeo 3, RLE-8, RRAG);
   `ffmpeg/` = FFmpeg's Indeo 3 decoder (LGPL 2.1+, see its README).
 - `src/frontend/` - the launcher (`build\ChaosBumpsEngine.exe`): games list, importer, options (doc/frontend.md)
-- `src/host/sdl/chaosbumps.c` - the SDL3 player; `src/tools/cbtool.c` - the core from the command line
+- `src/host/ci/`, `src/host/mu/` - the hosts that run Chaos Island and Attack of the Mutant (doc/chaosisland.md, doc/mutant.md)
+- `src/host/sdl/chaosbumps.c` - the SDL3 player for HorrorLand; `src/tools/cbtool.c` - the core from the command line
   (`list`, `extract`, `walk`, `view`, `views`, `iv3`, `vrgb`, `run`, `smoke`), used to check it against the Python tools.
   Note: `run --ms N` (as `hlvm.py run --ms N`) does not count the frames of script pans, so the scene time at the
   end can be later than N (wv100: N + 4267 ms).
@@ -39,6 +50,7 @@ renderer and the beast's wandering is simplified; the mummy maze isn't done yet 
   (the screen every MS of scene time), `--raw OUT.s16` (the sound sent to the device), `--256`, `--sharp` (actor videos as the original drew them).
 - `doc/formats.md` - file formats and engine behaviour, worked out from the game files and `gb.exe`.
 - `tools/` - Python tools (run with the project `.venv`):
+  - `package.py` - the finished folder and zip; `test_launcher.py` - clicks every control of the launcher.
   - `fsh2.py` - `.cfs` archive reader; `gsf.py` - scene files; `gvd.py` - video files; `gbhash.py` - name hashes.
   - `hlvm.py` - headless scene interpreter (scripts, events, overlay videos, sounds; `--shot` screenshots,
     `--wav` sound mix).

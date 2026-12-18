@@ -84,6 +84,19 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
   no button answered the mouse (ReleaseCapture sends WM_CAPTURECHANGED, which dropped the click; found by the user).
   `tools/test_launcher.py` clicks every control. Desktop icons made in a test go in its settings folder's `Desktop`.
 
+## The package (`tools/package.py`, 18 December 2026)
+
+The user: the name is final, the version is 1.0, and there is a manual. `python tools\package.py` (after the three build
+scripts) makes `build\ChaosBumps Engine 1.0\` and, in the project's root, `ChaosBumpsEngine-1.0.zip` and
+`ChaosBumpsEngine-1.0-source.zip` (the committed source). Nothing is published yet.
+
+- **In it:** the launcher, `Manual.html` (made from `MANUAL.md`; Help > Manual or F1), `bin` with the three players and SDL3,
+  and `Licences`.
+- **Logs:** the launcher passes `--logs`, so `cihost.log`, `muhost.log`, and `crash.dmp` go in the game's settings folder, and
+  Chaos Island's memory dump on every lost mission (for our tests) isn't made.
+- **Tested:** unzipped into a folder with a space and an accent, Chaos Island and Mutant imported by it, and all three games
+  started. This found that HorrorLand's player couldn't open accented paths (it now sets the UTF-8 locale).
+
 ## The importer (`src/frontend/cb_import.c`, 18 December 2026)
 
 Shared by the window and `build\cbimport.exe` (command line, for tests: `find`, `import`, `list`, `remove`).

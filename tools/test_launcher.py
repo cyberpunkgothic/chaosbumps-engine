@@ -7,7 +7,7 @@ import subprocess,os,sys
 R=os.getcwd()+'/'
 if len(sys.argv)!=3: sys.exit(__doc__)
 T=sys.argv[2].rstrip('/')+'/'; os.makedirs(T,exist_ok=True)
-steps=[('about','click 100 30|click 100 52',1),('about ok','click 502 458',0),('options','click 570 480',1),('opt controls tab','click 210 135',1),('tick','click 150 170',1),('opt cancel','click 480 396',0),
+steps=[('about','click 100 30|click 100 70',1),('about ok','click 502 458',0),('manual','key 112',1),('esc','key 27',0),('options','click 570 480',1),('opt controls tab','click 210 135',1),('tick','click 150 170',1),('opt cancel','click 480 396',0),
 ('options','click 570 480',1),('opt ok','click 390 396',0),('remove','click 150 330',1),('remove cancel','click 435 320',0),('add','click 60 330',1),('folder radio','click 260 170',1),('wizard cancel','click 517 407',0),
 ('theme list','click 180 392',1),('standard','click 60 430',1),('theme list','click 180 392',1),('match','click 60 412',0),('play','click 570 440',1),('play ok','key 27',0),
 ('menu options','click 20 30|click 60 70',1),('esc','key 27',0),('menu add','click 20 30|click 60 117',1),('esc','key 27',0),('desktop icon','click 20 30|click 60 90',0),('menu, ticked','click 20 30',1),('esc','key 27',0),('icon away','click 20 30|click 60 90',0),('icon again','click 20 30|click 60 90',0),('view standard','click 60 30|click 80 70',1),('view match','click 60 30|click 80 52',0),

@@ -73,7 +73,7 @@ static const struct option { int game, tab; const wchar_t *text; const char *key
 /* the About box: '*' = bold, '-' = a line across */
 static const wchar_t *const ABOUT[] = {
     L"*Licence",
-    L"ChaosBumps Engine is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 2 or (at your option) any later version. It comes with no warranty. See LICENSE.",
+    L"ChaosBumps Engine is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 2 or (at your option) any later version. It comes with no warranty. See the Licences folder.",
     L"Video decoding by FFmpeg (GNU Lesser General Public License, version 2.1 or later). Display, sound, and input for HorrorLand by SDL 3 (zlib licence).",
     L"This is an unofficial fan project. It is not affiliated with or endorsed by the companies below. The games are not included.",
     L"-",
@@ -102,7 +102,7 @@ enum { P_WHERE, P_LOOKING, P_FOUND, P_COPYING, P_DISC, P_DONE };            /* t
 enum { SRC_ISO, SRC_FOLDER, SRC_DISC };
 enum {
     ID_NONE, ID_MIN, ID_CLOSE, ID_MENU, ID_ITEM, ID_GAME, ID_PLAY, ID_OPTIONS, ID_ADD, ID_ADD2, ID_REMOVE, ID_EXIT,
-    ID_MATCH, ID_STD, ID_DESK, ID_WIZDESK, ID_ABOUT, ID_COMBO, ID_COMBOITEM, ID_OK, ID_CANCEL, ID_TAB, ID_CHECK, ID_SRC, ID_BROWSE,
+    ID_MATCH, ID_STD, ID_DESK, ID_WIZDESK, ID_MANUAL, ID_ABOUT, ID_COMBO, ID_COMBOITEM, ID_OK, ID_CANCEL, ID_TAB, ID_CHECK, ID_SRC, ID_BROWSE,
     ID_BACK, ID_NEXT, ID_PICK, ID_YESREMOVE, ID_UP, ID_DOWN, ID_PGUP, ID_PGDN, ID_THUMB
 };
 
@@ -546,7 +546,7 @@ static const struct { const wchar_t *text; int id; } ITEM[3][NITEM] = {
     {{L"&Play", ID_PLAY}, {L"&Options...", ID_OPTIONS}, {L"Desktop &Icon", ID_DESK}, {L"-"}, {L"A&dd Game...", ID_ADD},
      {L"&Remove...", ID_REMOVE}, {L"-"}, {L"E&xit", ID_EXIT}},
     {{L"&Match the Game", ID_MATCH}, {L"&Windows Standard", ID_STD}},
-    {{L"&About ChaosBumps Engine...", ID_ABOUT}}};
+    {{L"&Manual", ID_MANUAL}, {L"&About ChaosBumps Engine...", ID_ABOUT}}};
 static const struct { const wchar_t *name; double x, w; } MENU[3] = {{L"&Game", 3, 40}, {L"&View", 43, 36}, {L"&Help", 79, 36}};
 
 static int item_on(int id) { return (id != ID_PLAY && id != ID_OPTIONS && id != ID_DESK && id != ID_REMOVE) || g.cur >= 0; }
@@ -1128,7 +1128,7 @@ static void play(void)
     plain_path(dir);
     plain_path(set);
     if (k == CB_HL) put(cmd, 4 * CB_PATH, L"\"%ls\" \"%ls\\data\" --icon \"%ls\\" CB_ICON_FILE L"\" --saves \"%ls\"", exe, dir, dir, set);
-    else put(cmd, 4 * CB_PATH, L"\"%ls\" --icon \"%ls\\" CB_ICON_FILE L"\" --settings \"%ls\" \"%ls\"", exe, dir, set, dir);
+    else put(cmd, 4 * CB_PATH, L"\"%ls\" --icon \"%ls\\" CB_ICON_FILE L"\" --logs \"%ls\" --settings \"%ls\" \"%ls\"", exe, dir, set, set, dir);
     if (g.hidden) { message(L"Test", L"%ls", cmd); return; }
     STARTUPINFOW si = {sizeof si};
     PROCESS_INFORMATION pi;
@@ -1268,6 +1268,12 @@ static void act(int id, int arg)
     case ID_STD: g.match = 0; save_own(); break;
     case ID_COMBO: g.combo = !g.combo; g.menu_hot = !g.match; set_focus(ID_COMBO, 0); break;
     case ID_COMBOITEM: g.match = !arg; save_own(); break;
+    case ID_MANUAL:
+        put(p, CB_PATH, L"%lsManual.html", g.exe);
+        if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) message(TITLE, L"The manual (Manual.html) isn't beside the program.");
+        else if (g.hidden) message(L"Test", L"%ls", p);
+        else ShellExecuteW(g.w, NULL, p, NULL, g.exe, SW_SHOWNORMAL);
+        break;
     case ID_ABOUT: g.dialog = D_ABOUT; g.about_y = 0; set_focus(ID_OK, 0); break;
     case ID_TAB: g.tab = arg; set_focus(ID_TAB, arg); break;
     case ID_CHECK: g.ticked[arg] = !g.ticked[arg]; set_focus(ID_CHECK, arg); break;
@@ -1384,6 +1390,7 @@ static void step_item(int step)                         /* the next menu line th
 static int key_down(int vk, int alt)                    /* 1 = used */
 {
     int up = vk == VK_UP, dn = vk == VK_DOWN;
+    if (vk == VK_F1 && !g.dialog) { act(ID_MANUAL, 0); return 1; }
     if (alt && vk == VK_F4) { act(ID_CLOSE, 0); return 1; }
     if (g.menu) {
         if (vk == VK_ESCAPE || vk == VK_MENU || vk == VK_F10) g.menu = 0;

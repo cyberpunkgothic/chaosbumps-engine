@@ -1,6 +1,7 @@
 .venv/
 .tmp/
 build/
+*.zip
 __pycache__/
 *.exe
 *.dll

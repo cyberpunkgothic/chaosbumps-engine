@@ -1408,6 +1408,7 @@ static int map_game(void)
  * logs the first 8 access violations / illegal instructions with registers and the top of the stack. */
 static DWORD g_lose_tid;   /* the lose watch reads game memory under __try; its faults aren't crashes */
 static char g_lose_dir[MAX_PATH];
+static int g_playing;       /* --logs given: run by the launcher */
 static void write_dump(const char *path);
 static LONG CALLBACK crash_log(EXCEPTION_POINTERS *ep)
 {
@@ -1556,9 +1557,12 @@ static DWORD WINAPI lose_watch(void *arg)
             lose_log("before", &prev[0]);
             lose_log("last", &prev[1]);
             lose_log("lost", &now);
-            char path[MAX_PATH];
-            snprintf(path, sizeof path, "%slose-%d.dmp", g_lose_dir, ++count);
-            write_dump(path);
+            ++count;
+            if (!g_playing) {                       /* a memory dump for us, not for players */
+                char path[MAX_PATH];
+                snprintf(path, sizeof path, "%slose-%d.dmp", g_lose_dir, count);
+                write_dump(path);
+            }
         }
         prev[0] = prev[1]; prev[1] = now;
         if (count > 8) break;
@@ -1576,6 +1580,8 @@ int main(int argc, char **argv)
     strcpy(logp, self);
     char *sl = strrchr(logp, '\\');
     strcpy(sl ? sl + 1 : logp, "cihost.log");
+    for (int k = 1; k + 1 < argc; k++)              /* --logs DIR: the log and crash.dmp go there (the launcher's runs) */
+        if (!strcmp(argv[k], "--logs")) { _snprintf(logp, sizeof logp, "%s\\cihost.log", argv[k + 1]); logp[sizeof logp - 1] = 0; g_playing = 1; }
     g_log = fopen(logp, "w");
     strcpy(g_lose_dir, logp);
     if (strrchr(g_lose_dir, '\\')) strrchr(g_lose_dir, '\\')[1] = 0; else g_lose_dir[0] = 0;
@@ -1625,6 +1631,7 @@ int main(int argc, char **argv)
             GetFullPathNameA(c + 1, MAX_PATH, g_dumps[g_ndumps].path, NULL);
             if (g_ndumps++ == 0) CloseHandle(CreateThread(NULL, 0, dump_thread, NULL, 0, NULL));
         }
+        else if (!strcmp(argv[i], "--logs") && i + 1 < argc) i++;       /* read above */
         else if (!strcmp(argv[i], "--icon") && i + 1 < argc) GetFullPathNameA(argv[++i], MAX_PATH, ci_icon_path, NULL);   /* the window's */
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) GetFullPathNameA(argv[++i], sizeof g_settings_dir, g_settings_dir, NULL);
         else if (!strcmp(argv[i], "--click") && i + 1 < argc) {

@@ -27,6 +27,7 @@
 #endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -915,6 +916,7 @@ static void set_icon(SDL_Window *win, const char *path)
 
 int main(int argc, char **argv)
 {
+    setlocale(LC_CTYPE, ".UTF-8");                      /* SDL gives UTF-8 paths: fopen must take them as such */
     if (argc < 2) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "ChaosBumps Engine",
                                  "Usage: chaosbumps DATADIR [SCENE.gsf [SCROLL]]\n"

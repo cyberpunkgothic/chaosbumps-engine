@@ -1,0 +1,156 @@
+# ChaosBumps Engine 1.0
+
+ChaosBumps Engine plays three games from DreamWorks Interactive on a modern PC:
+
+- **Goosebumps: Escape from HorrorLand** (1996)
+- **The Lost World: Chaos Island** (1997)
+- **Goosebumps: Attack of the Mutant** (1997)
+
+You need your own copies of the games; none are included. You also need 64-bit Windows 10 or 11.
+
+## Getting started
+
+1. Unzip the whole folder somewhere you can save files, such as Documents or the desktop.
+2. Run **ChaosBumpsEngine.exe**. Windows may warn you about it, because the program isn't signed: choose **More info**, then **Run anyway**.
+3. Click **Add Game**, and say where the game is. It can be:
+    - a disc image (`.iso`, `.cue`, `.bin`, or `.img`)
+    - a folder with the game's files in it
+    - the original disc, in a CD drive
+4. Click **Import**. The files the game needs are copied, so you won't need the disc again.
+5. Choose the game in the list, and click **Play**.
+
+You can also drop a disc image or a folder on the window.
+
+HorrorLand came on two discs. Start with either, and you'll be asked for the other. After that, the game never asks you to change discs.
+
+## The launcher
+
+- **Options** sets how the chosen game runs. Each game starts with the recommended settings.
+- **Theme** changes the launcher's colours to match the chosen game, or to the Windows 95 standard.
+- **Game > Desktop Icon** puts the chosen game on your desktop, or takes it off again. The icon starts the game directly.
+- **Remove** deletes the imported copy and its desktop icon. Your saved games are kept.
+- **Help > Manual**, or F1, opens this manual.
+
+## Keys for every game
+
+| Key | What it does |
+|---|---|
+| F11, or Alt + Enter | Full screen on or off |
+| F10 | Keeps the pointer inside the game, or lets it out |
+| Alt + Tab | Switches to another program, and frees the pointer |
+
+The same settings are in the launcher's options, and are remembered.
+
+## Escape from HorrorLand
+
+Point and click with the mouse. Move to the left or right edge to look around, and to the bottom edge to open your bag.
+
+| Key | What it does |
+|---|---|
+| Space | Skips a video, where the game allows it |
+| Escape | The game's menu: save, load, restart, and quit |
+| F9 | Full-colour videos, or the original's 256 colours |
+
+**In the mazes:** steer with the mouse, the arrow keys, or W, A, S, and D. Space or a click presses switches and exit signs. Escape leaves the maze.
+
+| Option | What it does |
+|---|---|
+| Full-colour videos | Shows the videos in all their colours. The original cut them down to 256. |
+| Smooth actor videos | Softens the edges and pixels of the actors in front of the scenery |
+| Walk with W, A, S, and D | Adds these to the arrow keys in the mazes and the tank game |
+
+**Fixed since 1996:**
+
+- Putting both pairs of sunglasses on one museum statue no longer leaves you stuck.
+- The riddle wall no longer stops answering at a riddle whose video was never on the disc.
+- The tank game loads all of its buildings. One of them used to fly across the screen instead.
+- The mummy always recoils when the ceiling comes down.
+
+## Chaos Island
+
+Play with the mouse. Move to the edge of the screen to scroll the map.
+
+| Key | What it does |
+|---|---|
+| Arrow keys, or W, A, S, and D | Scroll the map |
+| F9 | Deinterlaced videos, or the original's black lines |
+
+| Option | What it does |
+|---|---|
+| Deinterlace videos | Fills in the black lines across the videos |
+| Low end graphics mode | The simpler map graphics the game had for slower PCs, if those are the ones you remember |
+| Enhanced AI | Your team and your dinosaurs help each other. See below. |
+
+**Enhanced AI:** in the original, only the one being attacked does anything. With this on, allies nearby join in if the group can win, and run if it can't. They also defend your buildings and the baby T-rex. Turn it off to play the game as it was in 1997.
+
+**Fixed since 1997** (whichever way Enhanced AI is set):
+
+- Finishing Mission 7 on Medium no longer moves you on to Hard.
+- A few settings in Missions 1, 4, and 10 were on the wrong difficulty level. They are now the right way round.
+- Mission 2's map hint shows the dock, not a rock out at sea.
+- Music stays off when you turn it off.
+- Voices no longer talk over each other.
+- The game runs more evenly, and its speed settings have been adjusted to suit.
+- Several spelling mistakes are corrected.
+
+## Attack of the Mutant
+
+Press Escape for the comic, which is the game's menu: save, load, settings, and quit. These are the original controls, and you can change them in its settings.
+
+| Control | What it does |
+|---|---|
+| Arrow keys, or W, A, S, and D | Walk and turn |
+| Mouse | Turn |
+| Left click | Walk forward |
+| Right click, or Ctrl | Shoot, or use something |
+| Space | Open |
+| Enter | Jump |
+| Alt + arrow keys | Step sideways |
+| Page Up and Insert | Look up and look down |
+| ` (the key beside 1) | Go through your inventory |
+
+It always runs at its highest detail.
+
+**Fixed since 1997:**
+
+- A joystick's centre is read properly, which should stop the character walking off alone.
+- A piece of music that never played, because its name was misspelt, now does.
+- Misspelt names in the credits are corrected.
+
+## Where things are kept
+
+| What | Where |
+|---|---|
+| Imported games | The `Games` folder beside the program. If that can't be written to: `%LOCALAPPDATA%\ChaosBumps\Games` |
+| Saved games and options | `%APPDATA%\ChaosBumps`, with a folder for each game |
+
+To open one of the second kind, copy it into the address bar of any folder window.
+
+To move to another PC, copy the program's folder and the `ChaosBumps` folder in `%APPDATA%`. If you move the program on the same PC, make its desktop icons again with **Game > Desktop Icon**.
+
+To uninstall, take off the desktop icons, then delete both folders.
+
+## If something goes wrong
+
+- **The game isn't found:** choose the folder that holds the game's own `DATA` and `SETUP` folders, or use a disc image.
+- **"Some files differ":** your copy may be another release, or damaged. The game may still work. If it doesn't, try another copy.
+- **The pointer won't leave the game:** press F10, or Alt + Tab.
+- **Chaos Island or Attack of the Mutant stops by itself:** look in that game's folder in `%APPDATA%\ChaosBumps` for a file ending in `.log`, and for `crash.dmp`. They help to find the cause. Copy them before you play again, as the log starts afresh each time.
+
+## Secrets
+
+These were all in the original games. Look away if you'd rather find them yourself.
+
+- **HorrorLand:** type 1313 on the keypad of the Monster Blood Bank's cash machine to play a tank game.
+- **Chaos Island:** hold Shift, and click Credits on the main menu, to see a photo of some of the people who made it.
+- **Chaos Island:** hold Shift, Ctrl, and Q on the main menu, then press W, to choose any mission. Double-click one to start it.
+- **Chaos Island:** finish the game to unlock a bonus level.
+- **Attack of the Mutant:** find every piece of the costume for a better ending.
+
+## Licence
+
+ChaosBumps Engine is copyright © 2026 cyberpunkgothic. It is free software under the GNU General Public License, version 2 or later, and comes with no warranty. It uses video decoders from FFmpeg (GNU Lesser General Public License, version 2.1 or later) and SDL 3 (zlib licence). The full texts are in the `Licences` folder.
+
+This is an unofficial fan project. It isn't affiliated with or endorsed by DreamWorks, Scholastic, Parachute Press, or Universal. The games and their names belong to their owners.
+
+Made for my mum, who wanted to play these games again.
