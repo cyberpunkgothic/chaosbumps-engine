@@ -14,15 +14,14 @@
  * Its desktop icons go in the settings folder's Desktop, not the user's. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifdef _WIN32
 #include <windowsx.h>
-#include <commdlg.h>
-#include <dbt.h>
+#include <process.h>
 #include <shellapi.h>
-#include <shlobj.h>
+#endif
 
 #include <locale.h>
 #include <math.h>
-#include <process.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,9 +29,9 @@
 
 #include "cb_art.h"
 #include "cb_import.h"
+#include "cb_sys.h"
 
 #define TITLE L"ChaosBumps Engine"
-#define CLASS L"ChaosBumpsLauncher"
 #define MAIN_W 640
 #define MAIN_H 536
 
@@ -75,6 +74,9 @@ static const wchar_t *const ABOUT[] = {
     L"*Licence",
     L"ChaosBumps Engine is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 2 or (at your option) any later version. It comes with no warranty. See the Licences folder.",
     L"Video decoding by FFmpeg (GNU Lesser General Public License, version 2.1 or later). Display, sound, and input for HorrorLand by SDL 3 (zlib licence).",
+#ifndef _WIN32
+    L"Lettering in the Liberation fonts (SIL Open Font License), drawn by stb_truetype (public domain).",
+#endif
     L"This is an unofficial fan project. It is not affiliated with or endorsed by the companies below. The games are not included.",
     L"-",
     L"*Goosebumps\x2122: Escape from Horrorland",
@@ -142,7 +144,7 @@ static struct {
     cb_image *cover[CB_NGAMES], *icon[CB_NGAMES];
     cb_image *scover[CB_NGAMES], *sicon[CB_NGAMES], *banner, *own[2];       /* own: the launcher's icon, small and large */
     int banner_theme;
-    wchar_t games[CB_PATH], settings[CB_PATH], exe[CB_PATH];
+    wchar_t games[CB_PATH], settings[CB_PATH], exe[CB_PATH], beside[CB_PATH];
     FILE *script;
     ULONGLONG wait_until;
 } g = {.cur = -1, .match = 1, .want_link = 1, .s = 1};
@@ -223,25 +225,6 @@ static void drop_scaled(void)
     drop(&g.own[0]);
     drop(&g.own[1]);
     drop(&g.banner);
-}
-
-/* the launcher's own icon (make_icon.py), N device pixels across */
-static cb_image *own_icon(int n)
-{
-    HICON h = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, n, n, 0);
-    ICONINFO f;
-    cb_image *i = NULL;
-    if (h && GetIconInfo(h, &f)) {
-        BITMAPINFO b = {{sizeof(BITMAPINFOHEADER), n, -n, 1, 32, BI_RGB}};
-        HDC dc = GetDC(NULL);
-        i = cb_image_new(n, n);
-        if (i) GetDIBits(dc, f.hbmColor, 0, n, i->px, &b, DIB_RGB_COLORS);
-        ReleaseDC(NULL, dc);
-        DeleteObject(f.hbmColor);
-        DeleteObject(f.hbmMask);
-    }
-    if (h) DestroyIcon(h);
-    return i;
 }
 
 /* what's imported now, with its pictures */
@@ -594,7 +577,7 @@ static void draw_main(void)
 {
     wchar_t s[300];
     frame(0, 0, MAIN_W, MAIN_H);
-    if (!g.own[0]) g.own[0] = own_icon(L(16));
+    if (!g.own[0]) g.own[0] = cb_sys_icon(L(16));
     title_bar(3, 3, MAIN_W - 6, TITLE, g.own[0]);
     caption_button(602, 5, ID_MIN);
     caption_button(620, 5, ID_CLOSE);
@@ -670,27 +653,26 @@ static void draw_main(void)
 
 /* --- the boxes ----------------------------------------------------------------------------------------------- */
 
-static int cd_drives(wchar_t *list, int n)
-{
-    DWORD d = GetLogicalDrives();
-    int k = 0;
-    for (int i = 0; i < 26 && k < n; i++) {
-        wchar_t root[4] = {(wchar_t)(L'A' + i), L':', L'\\', 0};
-        if (d >> i & 1 && GetDriveTypeW(root) == DRIVE_CDROM) list[k++] = root[0];
-    }
-    return k;
-}
+#ifdef _WIN32
+#define DISC_LABEL L"Drive:"
+#define NEXT_DISC L"Nex&t Drive"
+#define NO_DISC L"No CD drive found"
+#else
+#define DISC_LABEL L"Disc:"
+#define NEXT_DISC L"Nex&t Disc"
+#define NO_DISC L"There is no disc in a drive"
+#endif
 
 static void draw_where(double x, double y)              /* ISO, folder, or disc, and which one */
 {
     static const wchar_t *const K[] = {L"A disc image (ISO)", L"A folder of game files", L"The original disc"},
-                         *const N[] = {L"Disc image:", L"Folder:", L"Drive:"};
+                         *const N[] = {L"Disc image:", L"Folder:", DISC_LABEL};
     for (int k = 0; k < 3; k++) check(x, y + 21 * k, 200, K[k], g.src == k, 1, ID_SRC, k);
     text(x, y + 72, 200, 15, N[g.src], F_TEXT, 0, LINE);
     sunk(x, y + 89, 219, 21, T.win);
     const wchar_t *p = g.path[g.src];
-    text(x + 4, y + 89, 211, 21, p[0] ? p : g.src == SRC_DISC ? L"No CD drive found" : L"", F_TEXT, 0, LINE | DT_PATH_ELLIPSIS);
-    button(x + 225, y + 88, 75, 23, g.src == SRC_DISC ? L"Nex&t Drive" : L"B&rowse...", ID_BROWSE, g.src == SRC_DISC && !p[0] ? B_OFF : 0);
+    text(x + 4, y + 89, 211, 21, p[0] ? p : g.src == SRC_DISC ? NO_DISC : L"", F_TEXT, 0, LINE | DT_PATH_ELLIPSIS);
+    button(x + 225, y + 88, 75, 23, g.src == SRC_DISC ? NEXT_DISC : L"B&rowse...", ID_BROWSE, g.src == SRC_DISC && !p[0] ? B_OFF : 0);
     if (g.problem[0]) para(x, y + 120, 300, g.problem, F_TEXT, 0);
 }
 
@@ -813,7 +795,7 @@ static void draw_about(void)
     frame(x, y, 460, 424);
     title_bar(x + 3, y + 3, 454, L"About ChaosBumps Engine", NULL);
     for (int o = 0; o < CB_NGAMES; o++) if (g.have[ORDER[o]]) icon_at(ORDER[o], tx + 52 * n++, y + 34);
-    if (!g.own[1]) g.own[1] = own_icon(L(64));
+    if (!g.own[1]) g.own[1] = cb_sys_icon(L(64));
     blit(g.own[1], X(x + 444 - 64), Y(y + 34));
     text(tx, y + 88, 360, 18, TITLE, F_BOLD15, 0, LINE);
     text(tx, y + 105, 400, 16, L"Version 1.0", F_TEXT, 0, LINE);
@@ -919,12 +901,10 @@ static double fit(double w, double h, double lw, double lh) { double k = floor(m
 
 static void place(void)                                 /* in the middle of its screen */
 {
-    MONITORINFO m = {sizeof m};
-    GetMonitorInfoW(MonitorFromWindow(g.w, MONITOR_DEFAULTTOPRIMARY), &m);
-    if (g.hidden) m.rcWork = (RECT){0, 0, 1600, 1200};
-    int ww = m.rcWork.right - m.rcWork.left, wh = m.rcWork.bottom - m.rcWork.top;
+    int ww = 1600, wh = 1200;
+    if (!g.hidden) cb_sys_room(g.w, &ww, &wh);
     make_surface(fit(ww, wh, 800, 640));
-    SetWindowPos(g.w, NULL, m.rcWork.left + (ww - g.cw) / 2, m.rcWork.top + (wh - g.ch) / 2, g.cw, g.ch, SWP_NOZORDER | SWP_NOACTIVATE);
+    cb_sys_place(g.w, g.cw, g.ch);
     redraw();
 }
 
@@ -1007,13 +987,12 @@ static void start_copy(void)
 
 static void close_source(void) { cb_source_close(g.source); g.source = NULL; }
 
-static void first_drive(void)
+static void pick_disc(int next)                         /* the one chosen before if it's still there, or the NEXT */
 {
-    wchar_t d[26];
-    int n = cd_drives(d, 26), k = 0;
-    for (int i = 0; i < n; i++) if (g.path[SRC_DISC][0] == d[i]) k = i;
-    if (n) put(g.path[SRC_DISC], CB_PATH, L"%lc:\\", d[k]);
-    else g.path[SRC_DISC][0] = 0;
+    static wchar_t d[8][CB_PATH];
+    int n = cb_sys_discs(d, 8), k = 0;
+    for (int i = 0; i < n; i++) if (!wcscmp(g.path[SRC_DISC], d[i])) k = (i + next) % n;
+    put(g.path[SRC_DISC], CB_PATH, L"%ls", n ? d[k] : L"");
 }
 
 static void open_wizard(const wchar_t *path)            /* path: dropped on the window, or NULL */
@@ -1023,7 +1002,7 @@ static void open_wizard(const wchar_t *path)            /* path: dropped on the 
     g.page = P_WHERE;
     g.problem[0] = 0;
     g.focus = ID_SRC; g.focus_arg = g.src;
-    first_drive();
+    pick_disc(0);
     if (path) {
         DWORD a = GetFileAttributesW(path);
         g.src = a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_DIRECTORY ? SRC_FOLDER : SRC_ISO;
@@ -1067,35 +1046,9 @@ static void scanned(struct scan *c)
 static void browse(void)
 {
     if (g.hidden) return;
-    if (g.src == SRC_DISC) {
-        wchar_t d[26];
-        int n = cd_drives(d, 26);
-        for (int i = 0; i < n; i++) if (g.path[SRC_DISC][0] == d[i]) { g.path[SRC_DISC][0] = d[(i + 1) % n]; return; }
-        first_drive();
-    } else if (g.src == SRC_ISO) {
-        wchar_t p[CB_PATH] = L"";
-        OPENFILENAMEW o = {sizeof o};
-        o.hwndOwner = g.w;
-        o.lpstrFilter = L"Disc images (*.iso;*.cue;*.bin;*.img)\0*.iso;*.cue;*.bin;*.img\0All files (*.*)\0*.*\0";
-        o.lpstrFile = p;
-        o.nMaxFile = CB_PATH;
-        o.lpstrTitle = L"Choose a disc image";
-        o.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
-        if (GetOpenFileNameW(&o)) put(g.path[SRC_ISO], CB_PATH, L"%ls", p);
-    } else {
-        IFileOpenDialog *d;
-        if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&d))) return;
-        IShellItem *it;
-        wchar_t *p;
-        d->lpVtbl->SetOptions(d, FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-        d->lpVtbl->SetTitle(d, L"Choose the game's folder");
-        if (SUCCEEDED(d->lpVtbl->Show(d, g.w)) && SUCCEEDED(d->lpVtbl->GetResult(d, &it))) {
-            if (SUCCEEDED(it->lpVtbl->GetDisplayName(it, SIGDN_FILESYSPATH, &p))) { put(g.path[SRC_FOLDER], CB_PATH, L"%ls", p); CoTaskMemFree(p); }
-            it->lpVtbl->Release(it);
-        }
-        d->lpVtbl->Release(d);
-    }
-    g.problem[0] = 0;
+    if (g.src == SRC_DISC) pick_disc(1);
+    else if (cb_sys_browse(g.w, g.src == SRC_FOLDER, g.path[g.src]) < 0) put(g.problem, 512, L"The file box can't be opened. Drop the disc image or folder onto this window instead.");
+    else g.problem[0] = 0;
 }
 
 /* --- playing ------------------------------------------------------------------------------------------------- */
@@ -1114,29 +1067,9 @@ static unsigned __stdcall run_thread(void *arg)
     return 0;
 }
 
-/* the player for the game: in bin beside the launcher, or where the builds put it */
-static int find_player(int k, wchar_t *out)
-{
-    static const wchar_t *const EXE[] = {L"chaosbumps.exe", L"cihost.exe", L"muhost.exe"}, *const WHERE[] = {L"bin\\", L"", L"x86\\"};
-    for (int i = 0; i < 3; i++) {
-        put(out, CB_PATH, L"%ls%ls%ls", g.exe, WHERE[i], EXE[k]);
-        if (GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES) return 1;
-    }
-    return 0;
-}
-
-/* the old games' hosts take paths in the system code page: a folder it can't spell goes by its short name */
-static void plain_path(wchar_t *p)
-{
-    BOOL lost = FALSE;
-    WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, p, -1, NULL, 0, NULL, &lost);
-    wchar_t s[CB_PATH];
-    if (lost && GetShortPathNameW(p, s, CB_PATH)) wcscpy(p, s);
-}
-
 static void play(void)
 {
-    wchar_t exe[CB_PATH], dir[CB_PATH], set[CB_PATH], cmd[4 * CB_PATH];
+    wchar_t exe[CB_PATH], dir[CB_PATH], set[CB_PATH], icon[CB_PATH], data[CB_PATH];
     if (g.cur < 0 || g.playing) return;
     int k = g.cur;
     if (!cb_import_have(k, g.games)) {
@@ -1144,84 +1077,42 @@ static void play(void)
         message(TITLE, L"Some of the files of %ls are missing from the Games folder. Add the game again.", CB_GAME_NAME[k]);
         return;
     }
-    if (!find_player(k, exe)) { message(TITLE, L"%ls can't be started: part of ChaosBumps Engine is missing.", CB_GAME_NAME[k]); return; }
+    if (!cb_sys_player(k, g.exe, exe)) { message(TITLE, L"%ls can't be started: part of ChaosBumps Engine is missing.", CB_GAME_NAME[k]); return; }
     cb_import_path(k, g.games, dir, CB_PATH);
     ini_path(CB_GAME_DIR[k], L"", set);
     set[wcslen(set) - 1] = 0;                           /* no '\' before the closing quote */
-    plain_path(dir);
-    plain_path(set);
-    if (k == CB_HL) put(cmd, 4 * CB_PATH, L"\"%ls\" \"%ls\\data\" --icon \"%ls\\" CB_ICON_FILE L"\" --saves \"%ls\"", exe, dir, dir, set);
-    else put(cmd, 4 * CB_PATH, L"\"%ls\" --icon \"%ls\\" CB_ICON_FILE L"\" --logs \"%ls\" --settings \"%ls\" \"%ls\"", exe, dir, set, set, dir);
-    if (g.hidden) { message(L"Test", L"%ls", cmd); return; }
-    STARTUPINFOW si = {sizeof si};
-    PROCESS_INFORMATION pi;
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
-        message(TITLE, L"%ls can't be started (error %lu).", CB_GAME_NAME[k], GetLastError());
+    cb_sys_plain(dir);
+    cb_sys_plain(set);
+    put(icon, CB_PATH, L"%ls\\" CB_ICON_FILE, dir);
+    put(data, CB_PATH, L"%ls\\data", dir);
+    const wchar_t *const hl[] = {exe, data, L"--icon", icon, L"--saves", set, NULL},
+                  *const old[] = {exe, L"--icon", icon, L"--logs", set, L"--settings", set, dir, NULL}, *const *argv = k == CB_HL ? hl : old;
+    if (g.hidden) {
+        wchar_t cmd[900] = L"";
+        for (int i = 0; argv[i]; i++) { wcsncat(cmd, i ? L" " : L"", 899 - wcslen(cmd)); wcsncat(cmd, argv[i], 899 - wcslen(cmd)); }
+        message(L"Test", L"%ls", cmd);
         return;
     }
-    AllowSetForegroundWindow(pi.dwProcessId);
-    CloseHandle(pi.hThread);
+    HANDLE process = cb_sys_run(argv);
+    if (!process) {
+        message(TITLE, L"%ls can't be started (error %lu).", CB_GAME_NAME[k], (unsigned long)GetLastError());
+        return;
+    }
     struct run *r = calloc(1, sizeof *r);
     uintptr_t t = 0;
-    if (r) { r->p = pi.hProcess; r->game = k; t = _beginthreadex(NULL, 0, run_thread, r, 0, NULL); }
-    if (!t) { CloseHandle(pi.hProcess); free(r); return; }
+    if (r) { r->p = process; r->game = k; t = _beginthreadex(NULL, 0, run_thread, r, 0, NULL); }
+    if (!t) { CloseHandle(process); free(r); return; }
     CloseHandle((HANDLE)t);
     g.playing = 1;
     ShowWindow(g.w, SW_HIDE);
 }
 
-/* --- icons on the desktop ------------------------------------------------------------------------------------ */
-
-static int link_new(IShellLinkW **s, IPersistFile **f)
-{
-    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)s))) return 0;
-    if (SUCCEEDED((*s)->lpVtbl->QueryInterface(*s, &IID_IPersistFile, (void **)f))) return 1;
-    (*s)->lpVtbl->Release(*s);
-    return 0;
-}
-
-/* The icon of game K: a shortcut that runs us with --play.  Found by those arguments, so another program's shortcut of
- * the same name (the original game's, say) is never taken for ours.  OP: 'f' is there one, 'm' make it, 'd' delete it;
- * 1 = there was / it worked. */
 static int desk_icon(int k, int op)
 {
-    static const wchar_t *const FORM[] = {L"%ls\\%ls.lnk", L"%ls\\%ls (ChaosBumps).lnk"};
-    wchar_t desk[CB_PATH], p[2][CB_PATH], args[CB_PATH], had[CB_PATH], t[CB_PATH];
-    int ours = -1, spare = -1, ok = 0;
-    if (g.hidden) { put(desk, CB_PATH, L"%ls\\Desktop", g.settings); CreateDirectoryW(desk, NULL); }
-    else {
-        wchar_t *d = NULL;
-        if (FAILED(SHGetKnownFolderPath(&FOLDERID_Desktop, 0, NULL, &d))) return 0;
-        put(desk, CB_PATH, L"%ls", d);
-        CoTaskMemFree(d);
-    }
-    put(args, CB_PATH, L"--play %ls", CB_GAME_DIR[k]);
-    IShellLinkW *s;
-    IPersistFile *f;
-    for (int i = 1; i >= 0; i--) {
-        put(p[i], CB_PATH, FORM[i], desk, GAME[k].name);
-        if (GetFileAttributesW(p[i]) == INVALID_FILE_ATTRIBUTES) { spare = i; continue; }
-        if (!link_new(&s, &f)) return 0;
-        if (SUCCEEDED(f->lpVtbl->Load(f, p[i], STGM_READ)) && SUCCEEDED(s->lpVtbl->GetArguments(s, had, CB_PATH)) && !_wcsicmp(had, args)) ours = i;
-        f->lpVtbl->Release(f);
-        s->lpVtbl->Release(s);
-    }
-    if (op == 'f') ok = ours >= 0;
-    else if (op == 'd') ok = ours >= 0 && DeleteFileW(p[ours]);
-    else if ((ours >= 0 || spare >= 0) && link_new(&s, &f)) {       /* one of ours is written anew: the program may have moved */
-        GetModuleFileNameW(NULL, t, CB_PATH);
-        s->lpVtbl->SetPath(s, t);
-        s->lpVtbl->SetArguments(s, args);
-        s->lpVtbl->SetWorkingDirectory(s, g.exe);
-        s->lpVtbl->SetDescription(s, CB_GAME_NAME[k]);
-        cb_import_path(k, g.games, t, CB_PATH);
-        wcsncat(t, L"\\" CB_ICON_FILE, CB_PATH - wcslen(t) - 1);
-        s->lpVtbl->SetIconLocation(s, t, 0);
-        ok = SUCCEEDED(f->lpVtbl->Save(f, p[ours >= 0 ? ours : spare], TRUE));
-        f->lpVtbl->Release(f);
-        s->lpVtbl->Release(s);
-    }
-    return ok;
+    wchar_t dir[CB_PATH], test[CB_PATH];
+    cb_import_path(k, g.games, dir, CB_PATH);
+    put(test, CB_PATH, L"%ls\\Desktop", g.settings);
+    return cb_sys_desk_icon(k, op, GAME[k].name, dir, g.settings, g.hidden ? test : NULL);
 }
 
 /* --- what the buttons do ------------------------------------------------------------------------------------- */
@@ -1292,10 +1183,9 @@ static void act(int id, int arg)
     case ID_COMBO: g.combo = !g.combo; g.menu_hot = !g.match; set_focus(ID_COMBO, 0); break;
     case ID_COMBOITEM: g.match = !arg; save_own(); break;
     case ID_MANUAL:
-        put(p, CB_PATH, L"%lsManual.html", g.exe);
-        if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) message(TITLE, L"The manual (Manual.html) isn't beside the program.");
+        if (!cb_sys_manual(g.beside, p)) message(TITLE, L"The manual (Manual.html) isn't beside the program.");
         else if (g.hidden) message(L"Test", L"%ls", p);
-        else ShellExecuteW(g.w, NULL, p, NULL, g.exe, SW_SHOWNORMAL);
+        else cb_sys_open(g.w, p);
         break;
     case ID_ABOUT: g.dialog = D_ABOUT; g.about_y = 0; set_focus(ID_OK, 0); break;
     case ID_TAB: g.tab = arg; set_focus(ID_TAB, arg); break;
@@ -1500,6 +1390,12 @@ static void script_step(void)
     if (!fgets(line, sizeof line, g.script)) { PostQuitMessage(0); return; }
     line[strcspn(line, "\r\n")] = 0;
     draw();
+#ifndef _WIN32
+    if (sscanf(line, "click %d %d", &x, &y) == 2) cbw_test_click(X(x), Y(y));   /* from SDL's events on */
+    else if (sscanf(line, "key %d", &x) == 1) cbw_test_key(x, 0);
+    else if (sscanf(line, "alt %d", &x) == 1) { cbw_test_key(x, 1); cbw_test_key(VK_MENU, 0); }
+    else
+#endif
     if (sscanf(line, "click %d %d", &x, &y) == 2) {     /* real messages, so the window procedure is tested too */
         LPARAM at = MAKELPARAM(X(x), Y(y));
         SendMessageW(g.w, WM_MOUSEMOVE, 0, at);
@@ -1570,7 +1466,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_DEVICECHANGE:
-        if (g.dialog == D_WIZ && (wp == DBT_DEVICEARRIVAL || wp == DBT_DEVICEREMOVECOMPLETE)) { first_drive(); redraw(); }
+        if (g.dialog == D_WIZ && cb_sys_disc_changed(wp)) { pick_disc(0); redraw(); }
         return TRUE;
     case WM_DISPLAYCHANGE: if (!g.hidden) place(); return 0;
     case WM_DPICHANGED: return 0;
@@ -1622,28 +1518,20 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 /* Games beside the program; if that can't be written (Program Files), in the user's local data */
 static void find_games(void)
 {
-    wchar_t t[CB_PATH], local[CB_PATH];
-    put(g.games, CB_PATH, L"%lsGames", g.exe);
+    wchar_t t[CB_PATH], none[CB_PATH];
+    put(g.games, CB_PATH, L"%lsGames", g.beside);
     CreateDirectoryW(g.games, NULL);
     put(t, CB_PATH, L"%ls\\write.test", g.games);
     HANDLE h = CreateFileW(t, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
     if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return; }
     for (int k = 0; k < CB_NGAMES; k++) if (cb_import_have(k, g.games)) return;
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, CB_PATH);
-    if (n && n < CB_PATH - 40) put(g.games, CB_PATH, L"%ls\\ChaosBumps\\Games", local);
+    cb_sys_user_data(none, g.games);
 }
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
+static int launcher(int argc, wchar_t **argv, int show)
 {
-    int argc;
-    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc), p[CB_PATH];
-    (void)prev; (void)cmd;
-    setlocale(LC_ALL, ".UTF-8");                        /* so the core's fopen takes UTF-8 paths */
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    GetModuleFileNameW(NULL, g.exe, CB_PATH);
-    wchar_t *e = wcsrchr(g.exe, L'\\');
-    if (e) e[1] = 0;
+    wchar_t p[CB_PATH];
+    cb_sys_folders(g.exe, g.beside);
     int now = -1;
     for (int i = 1; argv && i + 1 < argc; i += 2) {
         if (!wcscmp(argv[i], L"--play")) { for (int k = 0; k < CB_NGAMES; k++) if (!_wcsicmp(argv[i + 1], CB_GAME_DIR[k])) now = k; }
@@ -1651,18 +1539,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         else if (!wcscmp(argv[i], L"--settings")) GetFullPathNameW(argv[i + 1], CB_PATH, g.settings, NULL);
         else if (!wcscmp(argv[i], L"--script")) { g.script = _wfopen(argv[i + 1], L"rb"); g.hidden = 1; if (!g.script) return 2; }
     }
-    HWND other = g.hidden ? NULL : FindWindowW(CLASS, NULL);
-    if (other) {
-        DWORD pid;
-        GetWindowThreadProcessId(other, &pid);
-        AllowSetForegroundWindow(pid);                  /* it passes this on to the game */
-        if (now >= 0) PostMessageW(other, WM_PLAYNOW, now, 0);
-        else { if (IsIconic(other)) ShowWindow(other, SW_RESTORE); SetForegroundWindow(other); }
-        return 0;
-    }
+    if (!g.hidden && cb_sys_hand_over(now, WM_PLAYNOW)) return 0;
     if (!g.settings[0]) {
-        if (GetEnvironmentVariableW(L"APPDATA", p, CB_PATH - 20) == 0) return 1;
-        put(g.settings, CB_PATH, L"%ls\\ChaosBumps", p);
+        if (!cb_sys_user_data(g.settings, p)) return 1;
     }
     if (!g.games[0]) find_games();
     ini_path(L"", L"launcher.ini", p);
@@ -1671,17 +1550,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (g.cur < 0 || g.cur >= CB_NGAMES) g.cur = -1;
     g.answer = CreateEventW(NULL, FALSE, FALSE, NULL);
 
-    WNDCLASSEXW c = {sizeof c};
-    c.style = CS_DBLCLKS;
-    c.lpfnWndProc = proc;
-    c.hInstance = inst;
-    c.hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512));
-    c.hIcon = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
-    c.hIconSm = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
-    c.lpszClassName = g.hidden ? CLASS L"Test" : CLASS;         /* a test is never taken for the open launcher */
-    RegisterClassExW(&c);
-    g.w = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, c.lpszClassName, TITLE, WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, 0, 0, 640, 536,
-                          NULL, NULL, inst, NULL);
+    g.w = cb_sys_window(proc, TITLE, g.hidden);
     if (!g.w) return 1;
     refresh();
     set_focus(g.cur >= 0 ? ID_GAME : ID_ADD, g.cur >= 0 ? g.cur : 0);
@@ -1692,8 +1561,32 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         g.once = g.playing;
     } else if (now >= 0) message(TITLE, L"%ls isn't in your games. Choose Add Game to import it.", CB_GAME_NAME[now]);
     if (g.script) SetTimer(g.w, 1, 15, NULL);
-    else if (!g.once) { ShowWindow(g.w, show == SW_HIDE ? SW_SHOW : show); SetForegroundWindow(g.w); }
+    else if (!g.once) { ShowWindow(g.w, show); SetForegroundWindow(g.w); }
     MSG m;
-    while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
+    while (GetMessageW(&m, NULL, 0, 0) > 0) DispatchMessageW(&m);
     return 0;
 }
+
+#ifdef _WIN32
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
+{
+    int argc;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    (void)inst; (void)prev; (void)cmd;
+    setlocale(LC_ALL, ".UTF-8");                        /* so the core's fopen takes UTF-8 paths */
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    return launcher(argv ? argc : 0, argv, show == SW_HIDE ? SW_SHOW : show);
+}
+#else
+int main(int argc, char **argv)
+{
+    wchar_t **w = calloc((size_t)argc + 1, sizeof *w);
+    if (!w) return 1;
+    for (int i = 0; i < argc; i++) {
+        size_t n = strlen(argv[i]) + 1;
+        if (!(w[i] = calloc(n, sizeof **w))) return 1;
+        cbw_from_utf8(argv[i], w[i], n);
+    }
+    return launcher(argc, w, SW_SHOW);
+}
+#endif

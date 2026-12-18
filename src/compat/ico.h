@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
-/* A window's icon from a Windows .ico file, for SDL3 where Windows doesn't do it: its largest picture. */
+/* A window's icon from a Windows .ico file, for SDL3 where Windows doesn't do it. */
 #ifndef CB_ICO_H
 #define CB_ICO_H
 #include <SDL3/SDL.h>
 
-static SDL_Surface *ico_surface(const void *data, size_t n)
+/* its largest picture (WANT 0), or the smallest that is at least WANT across */
+static SDL_Surface *ico_surface(const void *data, size_t n, int want)
 {
     const Uint8 *d = data, *best = NULL, *p;
     int count = n >= 6 ? d[4] | d[5] << 8 : 0, bw = 0, bb = 0;
@@ -14,7 +15,7 @@ static SDL_Surface *ico_surface(const void *data, size_t n)
     for (int i = 0; i < count && 6 + 16 * (size_t)(i + 1) <= n; i++) {
         const Uint8 *e = d + 6 + 16 * i;
         int w = e[0] ? e[0] : 256, b = e[6] | e[7] << 8;
-        if (w > bw || (w == bw && b > bb)) { best = e; bw = w; bb = b; }
+        if (!best || (w == bw ? b > bb : bw < want || !want ? w > bw : w >= want && w < bw)) { best = e; bw = w; bb = b; }
     }
     if (!best) return NULL;
     at = ICO32(best + 12); len = ICO32(best + 8);
@@ -58,7 +59,7 @@ static inline void ico_window(SDL_Window *w, const char *file)
 {
     size_t n = 0;
     void *d = SDL_LoadFile(file, &n);
-    SDL_Surface *s = d ? ico_surface(d, n) : NULL;
+    SDL_Surface *s = d ? ico_surface(d, n, 0) : NULL;
     if (s) SDL_SetWindowIcon(w, s);
     SDL_DestroySurface(s);
     SDL_free(d);

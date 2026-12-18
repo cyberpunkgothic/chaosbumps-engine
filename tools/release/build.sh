@@ -12,7 +12,7 @@ mkdir -p "$O/obj"
 case $SYS in
 linux)
     CC="$Z cc -target x86_64-linux-gnu.2.28"
-    INC="-I$X/sdl3-linux/inst/include" LIB="-L$X/sdl3-linux/inst/lib -lSDL3 -Wl,-rpath,\$ORIGIN/lib -lm -lpthread" ;;
+    INC="-I$X/sdl3-linux/inst/include" LIB="-L$X/sdl3-linux/inst/lib -lSDL3 -Wl,-rpath,\$ORIGIN/lib -Wl,-rpath,\$ORIGIN/../lib -lm -lpthread" ;;
 macos-*)
     CC="$Z cc -target ${SYS#macos-}-macos.11.0" M=$O/sdl
     mkdir -p "$M" "$O/inc"                              # SDL3 as a plain dylib beside the app's program
@@ -25,7 +25,7 @@ macos-*)
     INC="-I$O/inc" LIB="-L$M -lSDL3 -Wl,-rpath,@executable_path/../Frameworks -Wl,-headerpad_max_install_names" ;;
 *) echo "build.sh linux | macos-aarch64 | macos-x86_64"; exit 1 ;;
 esac
-CF="-O2 -ffp-contract=off -std=gnu17 -fno-sanitize=all -Wall -Wextra -Wno-unused-parameter -Wno-comment -Wno-missing-field-initializers -Wno-date-time $INC -Isrc/core"
+CF="-O2 -ffp-contract=off -std=gnu17 -fno-sanitize=all -Wall -Wextra -Wno-unused-parameter -Wno-comment -Wno-missing-field-initializers -Wno-date-time -Wno-c23-extensions $INC -Isrc/core"
 FF="-O2 -std=gnu17 -fno-sanitize=all -w"
 
 pids=() objs=()
@@ -43,8 +43,13 @@ cc chaosbumps src/host/sdl/chaosbumps.c $CF
 player=("${objs[@]}"); objs=()
 cc cbtool src/tools/cbtool.c $CF
 tool=("${objs[@]}"); objs=()
+WF="$CF -Isrc/compat -Isrc/frontend -Ithird_party/portable --embed-dir=third_party/portable/liberation-fonts-ttf-2.1.5 --embed-dir=src/frontend"
+for f in cb_launcher cb_import cb_art cb_sys_unix; do cc "$f" "src/frontend/$f.c" $WF; done
+cc win_sdl src/compat/win_sdl.c $WF
+launcher=("${objs[@]}"); objs=()
 wait_all
 $CC "${core[@]}" "${player[@]}" $LIB -o "$O/horrorland" & pids+=($!)
 $CC "${core[@]}" "${tool[@]}" -lm -o "$O/cbtool" & pids+=($!)
+$CC "${launcher[@]}" $LIB -o "$O/ChaosBumpsEngine" & pids+=($!)
 wait_all
 echo "Built $O"

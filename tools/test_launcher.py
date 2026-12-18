@@ -5,6 +5,7 @@
 something: test_launcher.py GAMES OUTDIR  (GAMES = a Games folder with all three games; run from the project)"""
 import subprocess,os,sys
 R=os.getcwd()+'/'
+if os.name!='nt': os.environ['LD_LIBRARY_PATH']=os.path.expanduser('~/xbuild/sdl3-linux/inst/lib')
 if len(sys.argv)!=3: sys.exit(__doc__)
 T=sys.argv[2].rstrip('/')+'/'; os.makedirs(T,exist_ok=True)
 steps=[('about','click 100 30|click 100 70',1),('about ok','click 502 458',0),('manual','key 112',1),('esc','key 27',0),('options','click 570 480',1),('opt controls tab','click 210 135',1),('tick','click 150 170',1),('opt cancel','click 480 396',0),
@@ -17,14 +18,14 @@ L=['idle','click 60 200',f'shot {T}x0.bmp']
 for i,(n,c,d) in enumerate(steps): L+=c.split('|')+['move 300 500',f'shot {T}x{i+1}.bmp']
 open(T+'bx.txt','w').write('\n'.join(L+['click 628 12','wait 3000',f'shot {T}notclosed.bmp','quit'])+'\n')
 if os.path.exists(T+'notclosed.bmp'): os.remove(T+'notclosed.bmp')
-print('exit',subprocess.run([R+'build/ChaosBumpsEngine.exe','--games',sys.argv[1],'--settings',T+'set_btn','--script',T+'bx.txt'],timeout=50).returncode)
+print('exit',subprocess.run([R+('build/ChaosBumpsEngine.exe' if os.name=='nt' else 'build/linux/ChaosBumpsEngine'),'--games',sys.argv[1],'--settings',T+'set_btn','--script',T+'bx.txt'],timeout=50).returncode)
 f=lambda i:open(f'{T}x{i}.bmp','rb').read()
 base=f(0); bad=0; prev=base
 for i,(n,c,d) in enumerate(steps):
     v=f(i+1); ok=(v!=base and v!=prev) if d else v==base; bad+=not ok; prev=v
     if not ok: print('FAIL',i+1,n)
 print(len(steps),'steps,',bad,'failed; X button', 'FAILED' if os.path.exists(T+'notclosed.bmp') else 'closes')
-D=T+'set_btn/Desktop'; link='Escape from HorrorLand.lnk'; got=os.listdir(D) if os.path.isdir(D) else []
+D=T+'set_btn/Desktop'; link='Escape from HorrorLand'+('.lnk' if os.name=='nt' else '.desktop'); got=os.listdir(D) if os.path.isdir(D) else []
 print('desktop icon', 'made' if got==[link] else f'FAILED {got}')
 if link in got: os.remove(D+'/'+link)
 sys.exit(bad>0 or got!=[link])

@@ -592,6 +592,8 @@ int cb_import_remove(int g, const wchar_t *games, cb_report *r)
     if (g == CB_MU && DeleteFileW(p)) drop_dirs(p, wcslen(dir));
     put(p, CB_PATH, L"%ls\\" CB_ICON_FILE, dir);
     DeleteFileW(p);
+    put(p, CB_PATH, L"%ls\\icon.png", dir);             /* a Linux desktop's */
+    DeleteFileW(p);
     if (!RemoveDirectoryW(dir)) put(r->note, 1024, L"%ls was kept: it has files the import didn't put there.\n", dir);
     return 0;
 }

@@ -17,7 +17,7 @@ echo Built: build\cbtool.exe
 cl /nologo /O2 /W4 /wd4996 /Isrc\frontend /Fobuild\obj\ /Febuild\cbimport.exe src\tools\cbimport.c src\frontend\cb_import.c || exit /b 1
 echo Built: build\cbimport.exe
 rc /nologo /Isrc\frontend /fobuild\obj\launcher.res src\frontend\launcher.rc || exit /b 1
-cl %CFLAGS% /Isrc\frontend /Fobuild\obj\ /Febuild\ChaosBumpsEngine.exe src\frontend\cb_launcher.c src\frontend\cb_import.c src\frontend\cb_art.c ^
+cl %CFLAGS% /Isrc\frontend /Fobuild\obj\ /Febuild\ChaosBumpsEngine.exe src\frontend\cb_launcher.c src\frontend\cb_sys_win.c src\frontend\cb_import.c src\frontend\cb_art.c ^
    build\obj\launcher.res /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib ole32.lib uuid.lib comdlg32.lib || exit /b 1
 echo Built: build\ChaosBumpsEngine.exe
 if not exist third_party\SDL3\include\SDL3\SDL.h (echo SDL3 missing: run tools\get_sdl3.bat & exit /b 1)
