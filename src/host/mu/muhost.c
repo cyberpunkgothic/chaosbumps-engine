@@ -513,6 +513,9 @@ static LONG WINAPI my_RegQueryValueExA(HKEY k, LPCSTR name, LPDWORD res, LPDWORD
 
 /* --- binding ------------------------------------------------------------------------------------------------- */
 
+static MMRESULT WINAPI my_joyGetDevCapsA(UINT_PTR id, LPJOYCAPSA caps, UINT cb);
+static MMRESULT WINAPI my_joyGetPos(UINT id, LPJOYINFO ji);
+
 static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "GetModuleHandleA", (void *)my_GetModuleHandleA},
     {"kernel32.dll", "GetModuleFileNameA", (void *)my_GetModuleFileNameA},
@@ -528,6 +531,8 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "LoadResource", (void *)my_LoadResource},
     {"kernel32.dll", "LockResource", (void *)my_LockResource},
     {"kernel32.dll", "FreeResource", (void *)my_FreeResource},
+    {"winmm.dll", "joyGetDevCapsA", (void *)my_joyGetDevCapsA},
+    {"winmm.dll", "joyGetPos", (void *)my_joyGetPos},
     {"user32.dll", "LoadIconA", (void *)my_LoadIconA},
     {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
@@ -632,27 +637,95 @@ static int map_game(void)
     return 0;
 }
 
-/* Credits typos (user's choice, doc/mutant.md "Hidden things"): the voice credits for Tina and Tom read
- * "Tim Steve Shatzberg" (a stray "Tim" from the Toadie Tim line above), and "David J. Wrigt" is missing its h.
- * Tina's and Tom's entries in the credits pointer table are repointed at Toadie Tim's "Steve Shatzberg"; the
- * longer "Wright" doesn't fit in place, so its entry points at our own copy. Each is checked first. */
-static void fix_credits(void)
+/* Text and name fixes in the game's data (user's choices; doc/mutant.md "Hidden things", doc/mutant-oddities.md).
+ * Each is checked against the 1997 goose2.exe first and skipped (logged) if the text isn't there.
+ * - TEXT_SLOTS: a pointer-table entry (credits 0x4E5784, fan club, hints 0x4E6400-ish) repointed at other text,
+ *   for fixes longer than the original string:
+ *   - credits: Tina's and Tom's voice read "Tim Steve Shatzberg" (a stray "Tim" from Toadie Tim's line above):
+ *     now Toadie Tim's own "Steve Shatzberg" (0x4D3E91). "David J. Wrigt" -> "David J. Wright".
+ *   - credits: the agent is Sandie Schnarr (Sandie Schnarr Talent), not "Sandy Schvarr" (four voices).
+ *   - a hint: "Get a grip McGooster!" -> "Get a grip, McGooster!".
+ * - TEXT_IN_PLACE: same length or shorter, written over the original:
+ *   - "Schvarr Agency" -> "Schnarr Agency" (four times).
+ *   - fan-club page: "The Official Goosebumps' Newsletter" -> "Goosebumps Newsletter".
+ *   - music table track 0: `armorlow.wav` isn't on the disc; its file is ARMRLOW.WAV (0x4623B0 builds
+ *     "data\<name>" for both its CreateFile check and mmioOpen, so renaming the table entry covers both). */
+static const char SANDIE[] = "c/o Sandie Schnarr,";
+static const char GRIP[] = "Get a grip, McGooster!\nPinky can't bury you\nso easily. A hero\nalways needs the help\n"
+                           "of even the most\nunlikely of friends.";
+static const struct { DWORD slot, was; const char *want, *now; } TEXT_SLOTS[] = {
+    {0x4E59C8, 0x4D3ECA, "Tim Steve Shatzberg", (const char *)0x4D3E91},
+    {0x4E59DC, 0x4D3F07, "Tim Steve Shatzberg", (const char *)0x4D3E91},
+    {0x4E5B64, 0x4D4308, "David J. Wrigt", "David J. Wright"},
+    {0x4E59BC, 0x4D3EA1, "c/o Sandy Schvarr,", SANDIE},
+    {0x4E59CC, 0x4D3EDE, "c/o Sandy Schvarr,", SANDIE},
+    {0x4E59E0, 0x4D3F1B, "c/o Sandy Schvarr,", SANDIE},
+    {0x4E59FC, 0x4D3F58, "c/o Sandy Schvarr,", SANDIE},
+    {0x4E642C, 0x4D4C79, "Get a grip McGooster!\nPinky can't bury you\nso easily. A hero\nalways needs the help\n"
+                         "of even the most\nunlikely of friends.", GRIP},
+};
+static const struct { DWORD at; const char *was, *now; } TEXT_IN_PLACE[] = {
+    {0x4D3EB4, "Schvarr Agency", "Schnarr Agency"},
+    {0x4D3EF1, "Schvarr Agency", "Schnarr Agency"},
+    {0x4D3F2E, "Schvarr Agency", "Schnarr Agency"},
+    {0x4D3F6B, "Schvarr Agency", "Schnarr Agency"},
+    {0x4D4491, "Official Goosebumps'", "Official Goosebumps"},
+    {0x4E251C, "armorlow.wav", "armrlow.wav"},
+};
+
+static void fix_text(void)
 {
-    static const char wright[] = "David J. Wright";
-    static const struct { DWORD slot, was; const char *want, *now; } fix[] = {
-        {0x4E59C8, 0x4D3ECA, "Tim Steve Shatzberg", (const char *)0x4D3E91},
-        {0x4E59DC, 0x4D3F07, "Tim Steve Shatzberg", (const char *)0x4D3E91},
-        {0x4E5B64, 0x4D4308, "David J. Wrigt", wright},
-    };
-    if (strcmp((const char *)0x4D3E91, "Steve Shatzberg")) { lg("credits fix skipped: not the 1997 goose2.exe"); return; }
-    for (int i = 0; i < (int)(sizeof fix / sizeof fix[0]); i++) {
-        DWORD *slot = (DWORD *)(UINT_PTR)fix[i].slot;
-        if (*slot != fix[i].was || strcmp((const char *)(UINT_PTR)fix[i].was, fix[i].want)) {
-            lg("credits fix %d skipped: not the 1997 goose2.exe", i);
+    if (strcmp((const char *)0x4D3E91, "Steve Shatzberg")) { lg("text fixes skipped: not the 1997 goose2.exe"); return; }
+    int n = 0;
+    for (int i = 0; i < (int)(sizeof TEXT_SLOTS / sizeof TEXT_SLOTS[0]); i++) {
+        DWORD *slot = (DWORD *)(UINT_PTR)TEXT_SLOTS[i].slot;
+        if (*slot != TEXT_SLOTS[i].was || strcmp((const char *)(UINT_PTR)TEXT_SLOTS[i].was, TEXT_SLOTS[i].want)) {
+            lg("text fix (slot %08lX) skipped: not the 1997 goose2.exe", (unsigned long)TEXT_SLOTS[i].slot);
             continue;
         }
-        *slot = (DWORD)(UINT_PTR)fix[i].now;
+        *slot = (DWORD)(UINT_PTR)TEXT_SLOTS[i].now;
+        n++;
     }
+    for (int i = 0; i < (int)(sizeof TEXT_IN_PLACE / sizeof TEXT_IN_PLACE[0]); i++) {
+        char *p = (char *)(UINT_PTR)TEXT_IN_PLACE[i].at;
+        if (strcmp(p, TEXT_IN_PLACE[i].was) || strlen(TEXT_IN_PLACE[i].now) > strlen(TEXT_IN_PLACE[i].was)) {
+            lg("text fix (%08lX) skipped: not the 1997 goose2.exe", (unsigned long)TEXT_IN_PLACE[i].at);
+            continue;
+        }
+        strcpy(p, TEXT_IN_PLACE[i].now);
+        n++;
+    }
+    lg("text fixes: %d made", n);
+}
+
+/* --- joystick: the game centres the stick wrongly --------------------------------------------------------------
+ * 0x491180 takes the centre as (wXmax - wXmin) / 2 (and the same for Y), which is only right when the minimum is
+ * 0; with any other minimum the stick reads off-centre and the player walks or turns on his own (the FAQ's
+ * runaway player, KB Q177055).  Ours reports the range from 0 (max - min) and positions less the minimum, so the
+ * game's own sum comes out right.  Its dead zone (a quarter of the travel each side) is left as it is.  Only used
+ * with UseJoystick = yes. */
+static UINT g_joy_xmin[16], g_joy_ymin[16];
+
+static MMRESULT WINAPI my_joyGetDevCapsA(UINT_PTR id, LPJOYCAPSA caps, UINT cb)
+{
+    MMRESULT r = joyGetDevCapsA(id, caps, cb);
+    if (r == JOYERR_NOERROR && caps && cb >= sizeof *caps && id < 16) {
+        g_joy_xmin[id] = caps->wXmin;
+        g_joy_ymin[id] = caps->wYmin;
+        caps->wXmax -= caps->wXmin; caps->wXmin = 0;
+        caps->wYmax -= caps->wYmin; caps->wYmin = 0;
+    }
+    return r;
+}
+
+static MMRESULT WINAPI my_joyGetPos(UINT id, LPJOYINFO ji)
+{
+    MMRESULT r = joyGetPos(id, ji);
+    if (r == JOYERR_NOERROR && ji && id < 16) {
+        ji->wXpos = ji->wXpos > g_joy_xmin[id] ? ji->wXpos - g_joy_xmin[id] : 0;
+        ji->wYpos = ji->wYpos > g_joy_ymin[id] ? ji->wYpos - g_joy_ymin[id] : 0;
+    }
+    return r;
 }
 
 /* --- crash log, --poke, --dump (as cihost.c) ----------------------------------------------------------------- */
@@ -831,7 +904,7 @@ int main(int argc, char **argv)
     for (; i < argc; i++) { strncat(g_cmd, " ", sizeof g_cmd - strlen(g_cmd) - 1); strncat(g_cmd, argv[i], sizeof g_cmd - strlen(g_cmd) - 1); }
 
     if (map_game()) return 1;
-    fix_credits();
+    fix_text();
     ci_smack_old_layout = 1;                        /* goose2.exe reads LastRect at Smack +0x378 (1996 smackw32) */
     ci_mouse_relative = 1;                          /* its own pointer, moved by deltas (ci_ddraw.c) */
     ci_msg_hook = wasd_hook;

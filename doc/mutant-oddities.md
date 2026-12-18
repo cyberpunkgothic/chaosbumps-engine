@@ -83,9 +83,31 @@ Scratch output: `.tmp/mucheck/` (`strings.txt`, `ui.txt`, `sndtable.txt`).
 | Countdown can't be heard with sound off | Confirmed design gap: the countdown is voice clips (`LS30S`, `LS10M`, ... resources) and the exe has no countdown text. |
 | Wsock32.dll error | The exe doesn't import Wsock32 (kernel32, user32, gdi32, advapi32, winmm, smackw32, ddraw, dsound, msvfw32, avifil32): it came from elsewhere (Setup or the system). Not applicable. |
 
-## Possible fixes (the user's call)
+## Fixed in ours (18 December 2026)
 
-- Point music track 0 at `ARMRLOW.WAV` (a name fix in our CreateFileA redirect).
-- Joystick centre (min + max) / 2.
-- Credits agency name, fan-club apostrophe, hint comma (as the credits typos).
-- An on-screen countdown (a bigger job).
+The user's choice: the music name, the joystick, and the text. All in `muhost.c`, as the game loads; the game's
+files are untouched, and each fix checks for the 1997 exe's text first (else a "skipped" log line). The log says
+"text fixes: 14 made".
+
+- **Music track 0** (`TEXT_IN_PLACE`): the table entry `armorlow.wav` becomes `armrlow.wav`. 0x4623B0 builds
+  `data\<name>` from it for both its CreateFile check and mmioOpen, so this covers both. `ARMRLOW.WAV` is 8-bit
+  mono PCM at 15000 Hz, 1.1 s. Tested by pointing the castle's track (1, `lobby.wav`; current id 0xD0C9 at
+  0x4E4A78) at each name with `--poke`: `armorlow.wav` gives "Failed to open wave file: armorlow.wav" in the
+  runlog and silence; `armrlow.wav` plays (a looping tone in the `--wav` recording).
+- **Joystick** (`my_joyGetDevCapsA`, `my_joyGetPos`): ours reports the X and Y range from 0 (max - min) and the
+  position less the minimum, so the game's (max - min) / 2 is the true centre. The dead zone is left as it was.
+  Not tested with a real stick (none here); without one the game starts and plays as before.
+- **Text:**
+  - Credits: the four "c/o Sandy Schvarr," lines now read "c/o Sandie Schnarr," (repointed: one character
+    longer) and "Schvarr Agency" reads "Schnarr Agency" (in place). With the earlier fixes ("Steve Shatzberg"
+    for Tina and Tom, "David J. Wright"), all seen on the credits page (About > Credits; contact sheets in
+    `.tmp/mucheck/credits_sheet*.png`). The longer line fits the panel.
+  - Fan club: "The Official Goosebumps Newsletter" (apostrophe dropped, in place). Checked in memory; the page
+    needs clicks to reach that line.
+  - Hint: "Get a grip, McGooster!" (repointed; checked in memory; the hint comes up in play).
+- **Not done:** an on-screen countdown (a bigger job).
+
+## Found while checking the fixes
+
+- **The credits cut off "Pasadena":** "39 E. Walnut Street, Pasad" (Live Action, Miles Productions). The line is
+  wider than the credits panel. As shipped; not changed.

@@ -177,7 +177,7 @@ The user watched the intro in `build\x86\muhost.exe`:
 - **Credits typos** (in the exe):
   - "Tina: Tim Steve Shatzberg" and "Tom: Tim Steve Shatzberg" (a stray "Tim" from Toadie Tim).
   - "David J. Wrigt".
-  - **Fixed in muhost** (`fix_credits`, after mapping): the credits are a pointer table at 0x4E5784, drawn by
+  - **Fixed in muhost** (`fix_text`, was `fix_credits`; more fixes in mutant-oddities.md): the credits are a pointer table at 0x4E5784, drawn by
     0x482E7C. Tina's (0x4E59C8) and Tom's (0x4E59DC) entries now point at Toadie Tim's "Steve Shatzberg"
     (0x4D3E91); David's (0x4E5B64) points at muhost's own "David J. Wright" (no room in place). Each slot is
     checked against the 1997 exe first. Checked with a `--dump`.
