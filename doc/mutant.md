@@ -228,6 +228,20 @@ hidden colour:
 - Test aid note: the save name takes posted `--key` letters, but Enter must be `--hold` (key state).
   Comic buttons: Save 110,332; Load 90,228; slot 1 450,160.
 
+## Game speed (18 December 2026)
+
+- **The game's own counter:** `-- abracadabra`, then F2 in play (`--hold MS:MS:113` in tests) shows "25 fps" and
+  "Health: 100/100" top left (0x47416C, `%i fps`). In the castle at Detail 3, Screen Size 3: a steady **25 fps**.
+- **Why 25:** the game caps itself. 0x493A17, once a frame: spin on `timeGetTime` until the time stored at +0x18,
+  then store now + 40 (`add eax, 0x28`). So a frame never takes less than 40 ms. It then tells 0x496500 (+0x39)
+  whether it had to wait (0) or was already late (1). Our DirectDraw allows up to 60 flips a second, so the cap
+  is the game's, and ours runs at its top speed, the same as a 1997 PC fast enough to keep up. Nothing to
+  change for speed.
+- `--stats` in the castle: Flip, Blt, Lock, and the text calls all 25.0 a second; **timeGetTime about 30 million
+  a second**: the spin keeps one CPU core busy the whole time the 3D game runs (and during movies the
+  GetVerticalBlankStatus spin, see above).
+- Window X / Alt+F4: the shared confirm ("Quit Attack of the Mutant?") checked by the user.
+
 ## Next
 
 The 3D game itself: a play-test by the user (levels, enemies, costume pieces, saving inside a level, the ending).
