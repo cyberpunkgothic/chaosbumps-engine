@@ -2,8 +2,7 @@
 
 Started 12 December 2026 (plan step 6). The plan, as agreed on 7 December 2026: run the original
 `CIsland.exe` in our own 32-bit host on Windows, with our own DirectDraw / DirectSound / Smacker in place of
-the real ones, and replace the game's routines piece by piece later (as OpenRCT2 did). An x86 emulator for
-macOS / Linux comes later. Archives are FSH2, as HorrorLand's (`doc/formats.md`).
+the real ones, and replace the game's routines piece by piece later (as OpenRCT2 did). Archives are FSH2, as HorrorLand's (`doc/formats.md`).
 
 ## What CIsland.exe needs (`tools/re/peinfo.py`, 12 December 2026)
 
