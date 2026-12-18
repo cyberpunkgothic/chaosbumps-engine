@@ -254,7 +254,21 @@ hidden colour:
   24.8 fps.) Intro with `CI_SMKTIME=1`: frames at most 2 ms late after the first second, sound queue steady at
   about 1.06 s, 8 % of a core.
 
+## Reference copy (18 December 2026)
+
+- The user's pack `D:\Desktop\DreamWorks reference\GB2\Install-GB2.exe` (+ `.D01`, `.D02`, about 489 MB) is a
+  Collection Chamber Clickteam Install Creator installer. It was unpacked **without running it** by
+  `tools/cicx.py` into `.tmp\muref` (111 files, 757.7 MB, every file's zlib/bzip2 stream complete at its listed
+  size). The original pack is never touched.
+- Contents: DOSBox SVN-Daum renamed `Run.exe`, `dosbox.conf` (S3 Trio64, Pentium, dynamic core, `cycles=max 105%`,
+  512 MB, Glide emulation, windowed, Direct3D output), Windows 95 on `250.img`, and the CD as `CD\GB2.iso`
+  (label "Mutant OEM"). Its goose2.exe is byte-identical to ours.
+- `MutantReference.bat` (project root, not in git) checks for `.tmp\muref\250.img` and runs
+  `Run.exe -conf dosbox.conf` there. Shut Windows 95 down before closing DOSBox (Ctrl+F9).
+- Frame rate in the reference: the game's own counter (debug mode with `abracadabra` on the command line, then
+  F2), the same one used for ours (25 fps cap).
+
 ## Next
 
-The 3D game itself: a play-test by the user (levels, enemies, costume pieces, saving inside a level, the ending).
-Reference: the user's prepacked copy in `D:\Desktop\DreamWorks reference` (not opened yet).
+The 3D game itself: a play-test by the user (levels, enemies, costume pieces, saving inside a level, the ending),
+with the reference copy above to compare against.

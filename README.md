@@ -40,6 +40,7 @@ renderer and the beast's wandering is simplified; the mummy maze isn't done yet 
   - `hlvm.py` - headless scene interpreter (scripts, events, overlay videos, sounds; `--shot` screenshots,
     `--wav` sound mix).
   - `winrun.py` - boots a reference Windows 95 pack in DOSBox-X and captures screenshots for comparison.
+  - `cicx.py` - unpacks a Clickteam Install Creator installer (exe + `.Dnn` volumes) without running it.
   - `vfwdec.c` - 32-bit Video for Windows test oracle (decodes frames with an installed codec DLL).
   - `re/dump.py`, `re/xref.py`, `re/vtable.py` - disassembly, cross-reference and vtable helpers for `gb.exe`.
   - `re/ghidra.sh` (`GAME=gb|ci|mu`) - Ghidra headless import, names (`re/ghidra/*_names.txt`), and decompiles.
