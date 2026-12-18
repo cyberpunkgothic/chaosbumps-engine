@@ -1210,11 +1210,19 @@ static HRESULT WINAPI dd_GetMonitorFrequency(face *f, DWORD *hz) { UNUSED(f); *h
 /* in the vertical blank: the last 8 % of each 60 Hz refresh (the same clock as Flip).  Attack of the Mutant waits
  * for it before every video frame (0x495A34); the old test, (GetTickCount() % 17) < 2, with GetTickCount's
  * 15.6 ms steps, came true only about every 187 ms and held its videos to a stutter (17 December 2026) */
+/* ci_vblank_sleep (set by muhost, 18 December 2026): Mutant only ever asks in a tight loop, so rather than
+ * answering "not yet" millions of times (a whole CPU core), the call sleeps until the blank starts and says yes:
+ * the same moment the loop would have left. */
+int ci_vblank_sleep;
 static HRESULT WINAPI dd_GetVerticalBlankStatus(face *f, BOOL *b)
 {
     UNUSED(f);
     double t = now_refresh();
     *b = t - floor(t) >= 0.92;
+    if (!*b && ci_vblank_sleep) {
+        wait_refresh(floor(t) + 0.92);
+        *b = TRUE;
+    }
     return DD_OK;
 }
 static HRESULT WINAPI dd_RestoreDisplayMode(face *f) { UNUSED(f); FIRST("RestoreDisplayMode"); return DD_OK; }

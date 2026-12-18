@@ -242,6 +242,18 @@ hidden colour:
   GetVerticalBlankStatus spin, see above).
 - Window X / Alt+F4: the shared confirm ("Quit Attack of the Mutant?") checked by the user.
 
+### CPU fix (user's request, 18 December 2026)
+
+- **3D game:** `patch_frame_wait` replaces the 23-byte spin at 0x493A17 with a call to `frame_wait`, which
+  sleeps (1 ms timer, `timeBeginPeriod(1)`) until 2 ms before the game's due time, yields the rest, and gives the
+  same "had to wait" answer in [ebp-8]. Checked against the 1997 bytes first.
+- **Movies:** `ci_vblank_sleep` (set by muhost only): GetVerticalBlankStatus sleeps until the blank starts and
+  answers yes, rather than "no" millions of times. Chaos Island is unchanged (flag off; its intro checked).
+- **Measured** (castle, 10 s, `TotalProcessorTime`): old build 103 % of one core, new 11.6 %; `--stats` Flip 25.0
+  a second, timeGetTime about 250 a second (was 30 million). (A first try slept to 1 ms before and lost a little:
+  24.8 fps.) Intro with `CI_SMKTIME=1`: frames at most 2 ms late after the first second, sound queue steady at
+  about 1.06 s, 8 % of a core.
+
 ## Next
 
 The 3D game itself: a play-test by the user (levels, enemies, costume pieces, saving inside a level, the ending).

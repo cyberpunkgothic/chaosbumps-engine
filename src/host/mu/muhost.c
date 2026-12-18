@@ -698,6 +698,40 @@ static void fix_text(void)
     lg("text fixes: %d made", n);
 }
 
+/* --- the frame limiter: sleep instead of spinning (user's request, 18 December 2026) -----------------------------
+ * The 3D game caps itself at 25 fps: once a frame, 0x493A17 spins on timeGetTime until the time kept at +0x18 of
+ * its display object, counting the spins in [ebp-8] (0 = it was already late), then stores now + 40.  The spin
+ * made about 30 million calls a second and kept a CPU core busy.  Ours replaces the 23-byte loop with a call to
+ * frame_wait, which sleeps until the same moment and gives the same "had to wait" answer:
+ *   8B 45 FC  mov eax,[ebp-4] / 50 push eax / E8 call frame_wait / 83 C4 04 add esp,4 / 89 45 F8 mov [ebp-8],eax /
+ *   EB 06 jmp 0x493A2E / 6 x nop.   (The movies' GetVerticalBlankStatus spin: ci_vblank_sleep, ci_ddraw.c.) */
+static int __cdecl frame_wait(const BYTE *disp)
+{
+    DWORD due = *(const DWORD *)(disp + 0x18);
+    int waited = 0;
+    for (;;) {
+        DWORD now = timeGetTime();
+        if (now >= due) return waited;                  /* the game's test: unsigned, jae */
+        waited = 1;
+        DWORD left = due - now;
+        if (left > 2) Sleep(left - 2); else SwitchToThread();   /* Sleep can wake ~1 ms late: yield the rest */
+    }
+}
+
+static void patch_frame_wait(void)
+{
+    static const BYTE was[23] = {0x2E, 0xFF, 0x15, 0xEC, 0x02, 0x55, 0x00, 0x8B, 0x55, 0xFC, 0x3B, 0x42,
+                                 0x18, 0x73, 0x08, 0x8B, 0x45, 0xF8, 0xFF, 0x45, 0xF8, 0xEB, 0xE9};
+    BYTE *p = (BYTE *)0x493A17, now[23] = {0x8B, 0x45, 0xFC, 0x50, 0xE8, 0, 0, 0, 0, 0x83, 0xC4, 0x04,
+                                           0x89, 0x45, 0xF8, 0xEB, 0x06, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+    if (memcmp(p, was, sizeof was)) { lg("frame limiter patch skipped: not the 1997 goose2.exe"); return; }
+    LONG rel = (LONG)((BYTE *)frame_wait - (p + 9));
+    memcpy(now + 5, &rel, 4);
+    memcpy(p, now, sizeof now);
+    FlushInstructionCache(GetCurrentProcess(), p, sizeof now);
+    lg("frame limiter: sleeps instead of spinning (0x493A17)");
+}
+
 /* --- joystick: the game centres the stick wrongly --------------------------------------------------------------
  * 0x491180 takes the centre as (wXmax - wXmin) / 2 (and the same for Y), which is only right when the minimum is
  * 0; with any other minimum the stick reads off-centre and the player walks or turns on his own (the FAQ's
@@ -905,6 +939,9 @@ int main(int argc, char **argv)
 
     if (map_game()) return 1;
     fix_text();
+    patch_frame_wait();
+    ci_vblank_sleep = 1;                            /* movies: sleep to the blank instead of spinning */
+    timeBeginPeriod(1);                             /* 1 ms Sleep steps for both */
     ci_smack_old_layout = 1;                        /* goose2.exe reads LastRect at Smack +0x378 (1996 smackw32) */
     ci_mouse_relative = 1;                          /* its own pointer, moved by deltas (ci_ddraw.c) */
     ci_msg_hook = wasd_hook;

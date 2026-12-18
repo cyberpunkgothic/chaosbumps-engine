@@ -46,6 +46,7 @@ ATOM WINAPI ci_RegisterClassA(const WNDCLASSA *wc);
 BOOL WINAPI ci_GetCursorPos(POINT *p);
 BOOL WINAPI ci_SetCursorPos(int x, int y);
 extern int ci_mouse_relative;                    /* Mutant: the game moves its own pointer by deltas */
+extern int ci_vblank_sleep;                      /* Mutant: GetVerticalBlankStatus sleeps until the blank */
 extern void (*ci_msg_hook)(UINT m, WPARAM wp, LPARAM lp);   /* sees every window message before the game */
 BOOL WINAPI ci_GetWindowRect(HWND w, RECT *r);  /* the game's window: 0, 0, 640, 480, as in full screen */
 void ci_hold_key(DWORD from, DWORD to, int vk);  /* --hold FROM:TO:VK (tests) */
