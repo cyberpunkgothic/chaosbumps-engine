@@ -60,6 +60,29 @@ HorrorLand's and Mutant's (the user: only what is directly related to the games)
   - © 1997 DreamWorks Interactive L.L.C. All rights reserved. DreamWorks Interactive is a trademark of DreamWorks L.L.C.
   - GOOSEBUMPS, PARACHUTE PRESS, ATTACK OF THE MUTANT and associated logos are trademarks of Parachute Press, Inc. Based on the Goosebumps book series by R. L. Stine (© Parachute Press, Inc.) published by Scholastic in the U.S. and other countries. All rights reserved. Scholastic and associated logos are trademarks of Scholastic, Inc.
 
+## The importer (`src/frontend/cb_import.c`, 18 December 2026)
+
+Shared by the window and `build\cbimport.exe` (command line, for tests: `find`, `import`, `list`, `remove`).
+
+- **Sources:** an ISO; a raw `.bin` / `.img` (mode 1 or 2) or a `.cue` naming one; a folder; or a drive, which is just a
+  folder. The original is only read. A folder may hold the game at any depth up to 8, or HorrorLand's and Chaos Island's
+  files loose. Mutant needs its `DATA` and `SETUP` folders side by side.
+- **Telling the games apart:** Chaos Island and Mutant by their exe. HorrorLand's archives have the same names as Chaos
+  Island's (`disk1.cfs`, `disk2.cfs`); only HorrorLand's list `.gvd` videos.
+- **HorrorLand's two discs:** either can come first. `cb_import_find` says which are there; the window asks for the other.
+- **What is copied:** the files in `src/frontend/cb_known.h` (made by `tools/gen_known.py` from the user's ISOs: name, size,
+  CRC-32), including `setup95.exe` and the icons for the artwork. No drivers, DirectX, or installers.
+- **Different files:** copied and reported, not refused (another release, or damage). A missing required file stops it.
+- **Where:** `Games\HorrorLand`, `ChaosIsland`, and `Mutant`. `imported.txt` is written last, so a half-copied game never
+  counts. A failed or cancelled import takes its files away again; Remove deletes only what was copied and keeps saves.
+- **Settings:** `fullscreen=1` is added to the game's `settings.ini` unless it already says.
+- **Saves:** Chaos Island's now live in `%APPDATA%\ChaosBumps\ChaosIsland` like the other games' (`redirect` in `cihost.c`).
+  Ones in the game's folder are copied there once (`savesmoved=1`); the old files stay.
+
+Tested with the user's five ISOs (HorrorLand merged and as two discs), raw images made from one, loose files, accented
+folder names, a cancelled copy, a cut-short ISO, an altered file, and missing files; all three games start from their imported copies. **Not tested:**
+real discs (the user will, if he finds his).
+
 ## Launcher artwork: `setup95.exe` on each disc
 
 The `.tmp/work` copies of HorrorLand and Chaos Island lack `setup95.exe`; it is on both ISOs. The importer must copy it

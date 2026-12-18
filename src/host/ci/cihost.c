@@ -1208,6 +1208,73 @@ static LONG WINAPI my_RegSetValueExA(HKEY k, LPCSTR name, DWORD res, DWORD type,
     return ERROR_SUCCESS;
 }
 
+/* --- saved games: kept in the settings folder -----------------------------------------------------------------
+ * The game keeps SAVEGAME.NNN in "Installed Directory" (writer 0x43C7E0, lister 0x43BEBE: FindFirstFile on
+ * SAVEGAME.*, then CreateFile on each).  Ours go to the settings folder, as Mutant's do, so removing an imported
+ * game keeps them.  savegame.ldf is a page in the archives, not a save. */
+
+static int is_save(const char *base)
+{
+    return !_strnicmp(base, "SAVEGAME.", 9) && _stricmp(base + 9, "ldf");
+}
+
+static const char *redirect(const char *name, char *p, size_t n)
+{
+    const char *base = name ? name + strlen(name) : NULL;
+    while (base && base > name && base[-1] != '\\' && base[-1] != '/' && base[-1] != ':') base--;
+    if (!base || !is_save(base)) return name;
+    ci_settings_file(base, p, n);
+    if (!p[0]) return name;
+    if (g_trace) lg("%s -> %s", name, p);
+    return p;
+}
+
+static HANDLE WINAPI my_CreateFileA(LPCSTR name, DWORD acc, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp,
+                                    DWORD flags, HANDLE tmpl)
+{
+    char p[MAX_PATH + 64];
+    return CreateFileA(redirect(name, p, sizeof p), acc, share, sa, disp, flags, tmpl);
+}
+
+static BOOL WINAPI my_DeleteFileA(LPCSTR name) { char p[MAX_PATH + 64]; return DeleteFileA(redirect(name, p, sizeof p)); }
+
+static DWORD WINAPI my_GetFileAttributesA(LPCSTR name)
+{
+    char p[MAX_PATH + 64];
+    return GetFileAttributesA(redirect(name, p, sizeof p));
+}
+
+static HANDLE WINAPI my_FindFirstFileA(LPCSTR name, LPWIN32_FIND_DATAA d)
+{
+    char p[MAX_PATH + 64];
+    return FindFirstFileA(redirect(name, p, sizeof p), d);
+}
+
+/* Saves made before 18 December 2026 are in the game's folder: copy them over, once (or ones deleted since would
+ * come back).  Never over a save that's already there; the old files stay. */
+static void adopt_saves(void)
+{
+    char pat[MAX_PATH + 32], from[2 * MAX_PATH], to[MAX_PATH + 64];
+    WIN32_FIND_DATAA d;
+    if (ci_setting_get("savesmoved", 0)) return;
+    _snprintf(pat, sizeof pat, "%sSAVEGAME.*", g_dir);
+    HANDLE h = FindFirstFileA(pat, &d);
+    if (h != INVALID_HANDLE_VALUE) {
+        int bad = 0;
+        do {
+            if (!is_save(d.cFileName)) continue;
+            _snprintf(from, sizeof from, "%s%s", g_dir, d.cFileName);
+            ci_settings_file(d.cFileName, to, sizeof to);
+            BOOL ok = to[0] && CopyFileA(from, to, TRUE);
+            if (!ok && GetLastError() != ERROR_FILE_EXISTS) bad = 1;
+            lg("saves: %s %s", d.cFileName, ok ? "copied to the settings folder" : "not copied");
+        } while (FindNextFileA(h, &d));
+        FindClose(h);
+        if (bad) return;                            /* try again next time */
+    }
+    ci_setting_set("savesmoved", 1);
+}
+
 /* --- binding ------------------------------------------------------------------------------------------------- */
 
 static const struct { const char *dll, *name; void *fn; } OURS[] = {
@@ -1224,6 +1291,10 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
     {"user32.dll", "GetWindowRect", (void *)ci_GetWindowRect},
     {"kernel32.dll", "CreateMutexA", (void *)my_CreateMutexA},
+    {"kernel32.dll", "CreateFileA", (void *)my_CreateFileA},
+    {"kernel32.dll", "DeleteFileA", (void *)my_DeleteFileA},
+    {"kernel32.dll", "GetFileAttributesA", (void *)my_GetFileAttributesA},
+    {"kernel32.dll", "FindFirstFileA", (void *)my_FindFirstFileA},
     {"user32.dll", "GetKeyState", (void *)ci_GetKeyState},
     {"user32.dll", "GetAsyncKeyState", (void *)ci_GetAsyncKeyState},
     {"advapi32.dll", "RegOpenKeyExA", (void *)my_RegOpenKeyExA},
@@ -1629,6 +1700,7 @@ int main(int argc, char **argv)
     lg("CIsland.exe mapped at %p; data folder %s%s", (void *)g_mod, g_dir, "");
     if (bind_imports()) return 1;
     if (stats) CloseHandle(CreateThread(NULL, 0, stats_thread, NULL, 0, NULL));
+    adopt_saves();
     SetCurrentDirectoryA(g_dir);
     IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)((BYTE *)g_mod + ((IMAGE_DOS_HEADER *)g_mod)->e_lfanew);
     void (*entry)(void) = (void (*)(void))((BYTE *)g_mod + nt->OptionalHeader.AddressOfEntryPoint);

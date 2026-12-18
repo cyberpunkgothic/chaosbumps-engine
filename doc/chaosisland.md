@@ -444,7 +444,8 @@ The user asked for a 30 fps test and a video comparing it with 15 fps sped up.
     any non-game menu (such as Save), and double-clicking a character sometimes plays several voice lines at
     once.
   - **Save code read (12 December 2026; decompiles in `.tmp/ciaudit/ci_save.c`, `ci_sv*.c`, `ci_ld.c`):**
-    - Saves are `SAVEGAME.NNN` in the game's folder (`Installed Directory`). The writer is 0x43C7E0: "SHDH",
+    - Saves are `SAVEGAME.NNN` in the game's folder (`Installed Directory`); since 18 December 2026 ours keeps them in
+      the settings folder (doc/frontend.md, "The importer"). The writer is 0x43C7E0: "SHDH",
       version 7, the name, two flag bytes, then the world (0x42D970), the game state (0x437830) and the
       screen/view (0x4214E0).
     - The world writes, in order: its fields, 5 slots of 12 bytes at +0x694 (an object ID plus 6 bytes:
