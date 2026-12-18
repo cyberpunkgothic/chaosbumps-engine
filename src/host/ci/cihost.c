@@ -931,8 +931,16 @@ static void set_frame_ms(int ms)
 static void patch_game(void)
 {
     set_music_hook();
+    /* settings.ini enhancedai=0: allies behave as in the original, i.e. none of the five hooks behind "Allies help"
+     * go in (user's request, 18 December 2026).  Everything else here stays. */
+    static const DWORD ai[] = {CI_TEAM_HIT, CI_ALLY_HIT, CI_BUILDING_HIT, CI_CAMP_HIT, CI_HUNTER_TICK};
+    int enhanced = ci_setting_get("enhancedai", 1) != 0;
+    lg("settings: %s", enhanced ? "enhanced AI (allies help each other)" : "original AI");
     for (size_t i = 0; i < sizeof PATCHES / sizeof PATCHES[0]; i++) {
         BYTE *p = (BYTE *)(UINT_PTR)PATCHES[i].at;
+        int skip = 0;
+        for (size_t k = 0; !enhanced && k < sizeof ai / sizeof ai[0]; k++) skip |= PATCHES[i].at == ai[k];
+        if (skip) continue;
         if (memcmp(p, PATCHES[i].was, (size_t)PATCHES[i].n)) { lg("patch %08lX skipped: bytes differ", (unsigned long)PATCHES[i].at); continue; }
         memcpy(p, PATCHES[i].now, (size_t)PATCHES[i].n);
         lg("patch %08lX: %s", (unsigned long)PATCHES[i].at, PATCHES[i].why);

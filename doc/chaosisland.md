@@ -550,3 +550,13 @@ at every start, so a value saved in `registry.reg` can't keep it on. `setchaos.e
   on). Units, menus, and videos looked the same.
 - **Checked:** Mission 1 beside the normal mode; Missions 2 (with our dock reveal), 6, 10, and 12 started and scrolled. A
   Mission 10 save made with full graphics loads in either mode, in the same place. None was played through.
+
+## Enhanced AI (18 December 2026)
+
+`enhancedai=0` in `settings.ini` (default 1) gives back the original's AI: the five hooks behind "Allies help"
+(0x423340, 0x418D20, 0x40F790, 0x40FA50, 0x429540; see [chaosisland-oddities.md](chaosisland-oddities.md)) are not put in.
+Only the AI: speed, the level-data fixes, the voice and music fixes, and the Mission 2 dock stay as ours.
+
+- **Checked:** the logs' patch lists differ by exactly those five (24 and 19), and Missions 1 and 12 run either way. No
+  fight happened in those runs (up to 108 s), so the difference in a fight hasn't been seen side by side.
+- The test aids `CI_TEST_RAID` and `CI_TEST_THEFT` live in one of those hooks, so they do nothing with `enhancedai=0`.

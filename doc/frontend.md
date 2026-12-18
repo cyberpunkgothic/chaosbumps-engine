@@ -22,6 +22,7 @@ quality options: they were for slow PCs, and it always runs at full detail. The 
 | Smooth actor videos | `smoothactors=1` | - | - |
 | Deinterlace videos (F9) | - | `interlaced=0` | - |
 | Low end graphics mode (starts unticked) | - | `lowend=0` | - |
+| Enhanced AI (tab "Game") | - | `enhancedai=1` | - |
 | W, A, S, and D | `wasd=1` (mazes, tank game) | `keyscroll=1` (scrolls the map, arrows too) | `wasd=1` |
 
 "Deinterlace" is the user's wording, because people know it: really the black lines between the video's lines are filled by
