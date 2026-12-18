@@ -119,7 +119,7 @@ def zipdir(out, d):
             for name in [""] + sorted(files):
                 p = os.path.join(root, name) if name else root
                 arc = os.path.relpath(p, top) + ("" if name else "/")
-                zi = zipfile.ZipInfo(arc, (2026, 12, 5, 0, 0, 0))
+                zi = zipfile.ZipInfo(arc, (2026, 12, 18, 0, 0, 0))
                 zi.create_system = 3                                   # Unix: keep the modes
                 mode = os.stat(p).st_mode & 0o777
                 zi.external_attr = ((0o040000 if not name else 0o100000) | mode) << 16 | (0x10 if not name else 0)

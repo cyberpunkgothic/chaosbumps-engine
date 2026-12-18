@@ -2,6 +2,7 @@
 .tmp/
 build/
 *.zip
+*.tar.gz
 __pycache__/
 *.exe
 *.dll

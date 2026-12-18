@@ -4,7 +4,8 @@
 """Make what people get, from the built programs: package.py
   build/ChaosBumps Engine 1.0/       the folder (files are replaced; a Games folder in it is left alone)
   ChaosBumpsEngine-1.0.zip           the same, zipped (never with games), in the project's root
-  ChaosBumpsEngine-1.0-source.zip    the committed source, as the GPL asks"""
+  ChaosBumpsEngine-1.0-source.zip    the committed source, as the GPL asks
+package.py --manual OUT.html         just the manual (for tools/release/linux.sh and macos.sh)"""
 import html
 import re
 import shutil
@@ -77,6 +78,9 @@ def manual(md):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--manual":
+        Path(sys.argv[2]).write_text(manual((ROOT / "MANUAL.md").read_text("utf-8")), "utf-8", newline="\n")
+        return
     if len(sys.argv) > 1:
         sys.exit(__doc__)
     files = {

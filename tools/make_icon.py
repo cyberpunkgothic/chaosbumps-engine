@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE.
 """Draw the engine's own icon, a compact disc with a reptile's eye for its hub and slime over the top (all ours: nothing
-from the games): make_icon.py OUT.ico [SHEET.png]  (needs Pillow and numpy; SHEET = every size, to look at)"""
+from the games): make_icon.py OUT.ico [SHEET.png]  (needs Pillow and numpy; SHEET = every size, to look at)
+make_icon.py OUT.icns draws the same for the macOS app"""
 import io
 import struct
 import sys
@@ -12,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 INK = (22, 12, 34)
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+ICNS = ((b"icp4", 16), (b"icp5", 32), (b"ic11", 32), (b"ic12", 64), (b"ic07", 128), (b"ic13", 256), (b"ic08", 256), (b"ic14", 512), (b"ic09", 512))
 
 
 def ramp(t, stops):
@@ -108,6 +110,15 @@ def draw(n):
 def main():
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
+    if sys.argv[1].endswith(".icns"):
+        out = b""
+        for kind, n in ICNS:
+            b = io.BytesIO()
+            draw(n).save(b, "PNG")
+            out += kind + struct.pack(">I", len(b.getvalue()) + 8) + b.getvalue()
+        with open(sys.argv[1], "wb") as f:
+            f.write(b"icns" + struct.pack(">I", len(out) + 8) + out)
+        return
     pics = [draw(n) for n in SIZES]
     data = []
     for n, p in zip(SIZES, pics):

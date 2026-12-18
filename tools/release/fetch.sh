@@ -7,13 +7,22 @@
 #   rcodesign 0.29.0  signs the app (ad hoc)
 #   CMake 3.31.6      for SDL3
 #   SDL3 3.4.22       its source (built here for Linux) and its official macOS framework (from the dmg)
+#   stb_truetype and the Liberation fonts: the launcher's text, and Chaos Island's, into third_party/portable/
 #   Ubuntu's -dev packages for SDL3's Linux backends (X11, Wayland, PulseAudio, PipeWire, ALSA)
 set -e
+cd "$(dirname "$0")/../.."
 X=${XBUILD:-$HOME/xbuild}
 ZIGV=0.14.1 RCSV=0.29.0 SDLV=3.4.22 CMV=3.31.6
 mkdir -p "$X/dl"
 get() { [ -s "$2" ] || { curl -sSLf -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
 
+T=third_party/portable FV=2.1.5
+mkdir -p "$T"
+get "https://raw.githubusercontent.com/nothings/stb/9f755b604db3492df2cbeb39bf84b81e3e3932e3/stb_truetype.h" "$T/stb_truetype.h"
+if [ ! -d "$T/liberation-fonts-ttf-$FV" ]; then
+    get "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-$FV.tar.gz" "$X/dl/liberation-fonts-ttf-$FV.tar.gz"
+    tar -xzf "$X/dl/liberation-fonts-ttf-$FV.tar.gz" -C "$T"
+fi
 if [ ! -x "$X/dl/zig/zig-x86_64-linux-$ZIGV/zig" ]; then
     mkdir -p "$X/dl/zig"
     get "https://ziglang.org/download/$ZIGV/zig-x86_64-linux-$ZIGV.tar.xz" "$X/dl/zig/zig.tar.xz"

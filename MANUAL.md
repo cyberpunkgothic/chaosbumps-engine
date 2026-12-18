@@ -1,17 +1,24 @@
 # ChaosBumps Engine 1.0
 
-ChaosBumps Engine plays three games from DreamWorks Interactive on a modern PC:
+ChaosBumps Engine plays three games from DreamWorks Interactive on a modern PC or Mac:
 
 - **Goosebumps: Escape from HorrorLand** (1996)
 - **The Lost World: Chaos Island** (1997)
 - **Goosebumps: Attack of the Mutant** (1997)
 
-You need your own copies of the games; none are included. You also need 64-bit Windows 10 or 11.
+You need your own copies of the games; none are included. You also need one of these:
+
+- 64-bit Windows 10 or 11
+- macOS 11 or later, on Apple silicon or Intel
+- Linux on a 64-bit Intel or AMD PC, from 2018 or later (such as Debian 10, Ubuntu 20.04, or Fedora 29)
 
 ## Getting started
 
 1. Unzip the whole folder somewhere you can save files, such as Documents or the desktop.
-2. Run **ChaosBumpsEngine.exe**. Windows may warn you about it, because the program isn't signed: choose **More info**, then **Run anyway**.
+2. Start it:
+    - **Windows:** run **ChaosBumpsEngine.exe**. Windows may warn you about it, because the program isn't signed: choose **More info**, then **Run anyway**.
+    - **macOS:** open **ChaosBumps Engine**. The first time, macOS will say that it can't check the app. Close that message, open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**. On macOS 14 or earlier, you can hold Control and click the app, then choose **Open**. If macOS asks to use a folder or a disc, allow it.
+    - **Linux:** run **ChaosBumpsEngine**. If your file manager won't start it, open a terminal in the folder and type `./ChaosBumpsEngine`.
 3. Click **Add Game**, and say where the game is. It can be:
     - a disc image (`.iso`, `.cue`, `.bin`, or `.img`)
     - a folder with the game's files in it
@@ -40,6 +47,8 @@ HorrorLand came on two discs. Start with either, and you'll be asked for the oth
 | Alt + Tab | Switches to another program, and frees the pointer |
 
 The same settings are in the launcher's options, and are remembered.
+
+On a Mac, Alt is the Option key, and Command + Tab switches programs. If the function keys change the brightness or the volume instead, hold Fn as well.
 
 ## Escape from HorrorLand
 
@@ -121,12 +130,18 @@ It always runs at its highest detail.
 
 | What | Where |
 |---|---|
-| Imported games | The `Games` folder beside the program. If that can't be written to: `%LOCALAPPDATA%\ChaosBumps\Games` |
-| Saved games and options | `%APPDATA%\ChaosBumps`, with a folder for each game |
+| Imported games | The `Games` folder beside the program. If that can't be written to, see the table below |
+| Saved games and options | The `ChaosBumps` folder below, with a folder in it for each game |
 
-To open one of the second kind, copy it into the address bar of any folder window.
+| System | The `ChaosBumps` folder | Games, if not beside the program |
+|---|---|---|
+| Windows | `%APPDATA%\ChaosBumps` | `%LOCALAPPDATA%\ChaosBumps\Games` |
+| macOS | `~/Library/Application Support/ChaosBumps` | `Games` in the same folder |
+| Linux | `~/.local/share/ChaosBumps` | `Games` in the same folder |
 
-To move to another PC, copy the program's folder and the `ChaosBumps` folder in `%APPDATA%`. If you move the program on the same PC, make its desktop icons again with **Game > Desktop Icon**.
+To open one of these on Windows, copy it into the address bar of any folder window. On a Mac, choose **Go > Go to Folder** in the Finder.
+
+To move to another computer, copy the program's folder and the `ChaosBumps` folder. Games and saves work on all three systems, so you only need a different copy of the program. If you move the program on the same computer, make its desktop icons again with **Game > Desktop Icon**.
 
 To uninstall, take off the desktop icons, then delete both folders.
 
@@ -135,7 +150,7 @@ To uninstall, take off the desktop icons, then delete both folders.
 - **The game isn't found:** choose the folder that holds the game's own `DATA` and `SETUP` folders, or use a disc image.
 - **"Some files differ":** your copy may be another release, or damaged. The game may still work. If it doesn't, try another copy.
 - **The pointer won't leave the game:** press F10, or Alt + Tab.
-- **Chaos Island or Attack of the Mutant stops by itself:** look in that game's folder in `%APPDATA%\ChaosBumps` for a file ending in `.log`, and for `crash.dmp`. They help to find the cause. Copy them before you play again, as the log starts afresh each time.
+- **Chaos Island or Attack of the Mutant stops by itself:** look in that game's folder, in the `ChaosBumps` folder above, for a file ending in `.log`, and for `crash.dmp` (Windows only). They help to find the cause. Copy them before you play again, as the log starts afresh each time.
 
 ## Secrets
 
@@ -149,7 +164,7 @@ These were all in the original games. Look away if you'd rather find them yourse
 
 ## Licence
 
-ChaosBumps Engine is copyright © 2026 cyberpunkgothic. It is free software under the GNU General Public License, version 2 or later, and comes with no warranty. It uses video decoders from FFmpeg (GNU Lesser General Public License, version 2.1 or later) and SDL 3 (zlib licence). The full texts are in the `Licences` folder, and the source code is at https://github.com/cyberpunkgothic/chaosbumps-engine.
+ChaosBumps Engine is copyright © 2026 cyberpunkgothic. It is free software under the GNU General Public License, version 2 or later, and comes with no warranty. It uses video decoders from FFmpeg (GNU Lesser General Public License, version 2.1 or later) and SDL 3 (zlib licence). On macOS and Linux, it also uses the Liberation fonts (SIL Open Font License) and stb_truetype (MIT licence). The full texts are in the `Licences` folder, and the source code is at https://github.com/cyberpunkgothic/chaosbumps-engine.
 
 This is an unofficial fan project. It isn't affiliated with or endorsed by DreamWorks, Scholastic, Parachute Press, or Universal. The games and their names belong to their owners.
 

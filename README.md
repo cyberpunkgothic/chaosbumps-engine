@@ -1,6 +1,6 @@
 # ChaosBumps Engine
 
-Plays three DreamWorks Interactive games on 64-bit Windows 10 and 11, from your own copies of them. It comes with a
+Plays three DreamWorks Interactive games on Windows, macOS, and Linux, from your own copies of them. It comes with a
 launcher in the style of a Windows 95 game compilation, which adds the games from their discs, disc images, or folders.
 
 | Game | Year | How it runs |
@@ -13,14 +13,16 @@ No game data is part of this project. ChaosBumps Engine is an independent projec
 DreamWorks Interactive, Scholastic, or Universal.
 
 **Download:** [the latest release](https://github.com/cyberpunkgothic/chaosbumps-engine/releases/latest). Unzip it, run
-`ChaosBumpsEngine.exe`, and add your games.
+`ChaosBumpsEngine`, and add your games.
 
 **How to play: see [the manual](MANUAL.md),** which covers adding games, the options, the keys, saves, and what has
 been fixed in each game. It also comes with the release, under Help > Manual.
 
 ## What it does
 
-- Runs the games on current Windows with nothing else to install.
+- Runs the games on Windows 10 and 11, macOS 11 or later (Apple silicon and Intel), and Linux (64-bit Intel and AMD),
+  with nothing else to install. On macOS and Linux, the two games that are still the original Windows programs run in
+  an emulator written for them, so there is no need for Wine.
 - Copies each game once, then never asks for a disc. HorrorLand's two discs become one.
 - Plays in a window or full screen, scaled to your display.
 - Shows HorrorLand's videos in full colour. The original cut them down to 256 colours.
@@ -39,9 +41,12 @@ src/core/      HorrorLand's engine in C: archives, scenes, scripts, videos, maze
 src/host/      the programs that run the games: sdl/ (HorrorLand, on SDL3), ci/ (Chaos Island),
                and mu/ (Attack of the Mutant)
 src/frontend/  the launcher and the importer
+src/emu/       the emulator for macOS and Linux: a 32-bit processor, and the parts of Windows the two games use
+src/compat/    the parts of Windows the launcher uses, for macOS and Linux
 src/tools/     command-line tools: cbtool (the core) and cbimport (the importer)
 tools/         Python tools: readers for the games' files, a second HorrorLand interpreter to check
                the C one against, and the scripts that test and package the launcher
+tools/release/ builds the macOS and Linux versions
 tools/re/      helpers for reading the original programs
 doc/           file formats, how each game works, and the bugs found and what was done about them
 ```
@@ -58,6 +63,15 @@ build_mu.bat               Attack of the Mutant's host
 python tools\package.py    the finished folder and zip
 ```
 
+The macOS and Linux versions are both built on Linux (Ubuntu 24.04, or WSL), with no Mac needed. The two hosts from
+Windows go in unchanged, so run `build_ci.bat` and `build_mu.bat` first, then:
+
+```
+tools/release/fetch.sh     fetches the compiler (Zig), SDL 3.4.22, the fonts, and the rest (once)
+tools/release/linux.sh     the Linux folder and .tar.gz, in build/release/
+tools/release/macos.sh     the macOS app and .zip, in build/release/
+```
+
 ## Documentation
 
 | File | What |
@@ -68,6 +82,7 @@ python tools\package.py    the finished folder and zip
 | [chaosisland.md](doc/chaosisland.md) | Chaos Island and its host |
 | [mutant.md](doc/mutant.md) | Attack of the Mutant and its host |
 | [frontend.md](doc/frontend.md) | The launcher, the importer, and the package |
+| [portable.md](doc/portable.md) | macOS and Linux: the emulator, the releases, and what was checked |
 | [known-bugs.md](doc/known-bugs.md) | Bugs reported for the games in their day |
 | [horrorland-oddities.md](doc/horrorland-oddities.md), [chaosisland-oddities.md](doc/chaosisland-oddities.md), [mutant-oddities.md](doc/mutant-oddities.md) | Bugs, leftovers, and hidden things found in each game |
 
