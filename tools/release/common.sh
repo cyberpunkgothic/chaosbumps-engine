@@ -5,9 +5,9 @@ X=${XBUILD:-$HOME/xbuild}
 Z=$X/dl/zig/zig-x86_64-linux-0.14.1/zig
 VER=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' tools/package.py)
 
-# Chaos Island's and Mutant's hosts are the Windows ones, run by our emulator of a PC
-for h in cihost muhost; do
-    [ -f "build/x86/$h.exe" ] || { echo "build/x86/$h.exe is missing: run build_ci.bat and build_mu.bat on Windows first"; exit 1; }
+# The three x86 hosts run in our emulator of a PC
+for h in cihost muhost sshost; do
+    [ -f "build/x86/$h.exe" ] || { echo "build/x86/$h.exe is missing: run build_ci.bat, build_mu.bat and build_ss.bat on Windows first"; exit 1; }
 done
 
 papers() { # DIR: the manual and the licences

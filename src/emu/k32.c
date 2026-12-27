@@ -227,6 +227,7 @@ static u32 compare(const void *x, int nx, const void *y, int ny, int wide, u32 h
 }
 API(kernel32, CompareStringW, 6) { return compare(GP(a[2]), (int)a[3] < 0 ? len16(GP(a[2])) : (int)a[3], GP(a[4]), (int)a[5] < 0 ? len16(GP(a[4])) : (int)a[5], 1, a[1]); }
 API(kernel32, CompareStringA, 6) { return compare(GP(a[2]), (int)a[3] < 0 ? (int)strlen(GP(a[2])) : (int)a[3], GP(a[4]), (int)a[5] < 0 ? (int)strlen(GP(a[4])) : (int)a[5], 0, a[1]); }
+API(kernel32, lstrcmpiA, 2) { return (u32)strcasecmp(GP(a[0]), GP(a[1])); }
 API(kernel32, lstrcpyA, 2) { memmove(GP(a[0]), GP(a[1]), strlen(GP(a[1])) + 1); return a[0]; }
 API(kernel32, lstrcpynA, 3) { if ((int)a[2] <= 0) return a[0]; snprintf(GP(a[0]), a[2], "%s", (char *)GP(a[1])); return a[0]; }
 API(kernel32, lstrlenA, 1) { return a[0] ? (u32)strlen(GP(a[0])) : 0; }

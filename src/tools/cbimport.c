@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 /* The importer from the command line (src/frontend/cb_import.c), for tests and scripts.
  *   cbimport find SOURCE [SOURCE2]                        which games are there
- *   cbimport import GAMES SETTINGS GAME SOURCE [SOURCE2]  GAME = hl, ci, or mu; SOURCE2 is handed over when asked for
+ *   cbimport import GAMES SETTINGS GAME SOURCE [SOURCE2]  GAME = hl, ci, mu, or ss; SOURCE2 is handed over when asked for
  *   cbimport list GAMES | remove GAMES GAME
  * SOURCE is a disc image, a folder, or a drive.  --cancel-at MB (first) cancels a copy there (tests). */
 #include "cb_import.h"
@@ -28,9 +28,9 @@ static cb_source *need_disc(void *ctx, int disc, int again)
 
 static int game(const wchar_t *s)
 {
-    static const wchar_t *const K[] = {L"hl", L"ci", L"mu"};
-    for (int i = 0; i < 3; i++) if (!_wcsicmp(s, K[i])) return i;
-    fprintf(stderr, "game: hl, ci, or mu\n");
+    static const wchar_t *const K[CB_NGAMES] = {L"hl", L"ci", L"mu", L"ss"};
+    for (int i = 0; i < CB_NGAMES; i++) if (!_wcsicmp(s, K[i])) return i;
+    fprintf(stderr, "game: hl, ci, mu, or ss\n");
     exit(2);
 }
 

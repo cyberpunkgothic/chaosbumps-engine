@@ -3,7 +3,7 @@
 # Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE.
 """Write src/frontend/cb_known.h: the files the importer copies, with their sizes and CRC-32s.
 
-    gen_known.py HORRORLAND.iso CHAOSISLAND.iso MUTANT.iso > src/frontend/cb_known.h
+    gen_known.py HORRORLAND.iso CHAOSISLAND.iso MUTANT.iso SSOLDIERS.iso > src/frontend/cb_known.h
 
 Reads the ISOs itself (primary volume descriptor), apart from the importer's own reader, so each checks the other.
 """
@@ -45,11 +45,14 @@ WANT = {
               ("setup95.exe", 0, 1), ("setup/lwk.ico", 0, 1), ("Readme.txt", 0, 1)],
     "CB_MU": [("SETUP/goose2.exe", 1, 1), ("SETUP/All.scr", 1, 1), ("SETUP/GOOSE2.INI", 0, 1),
               ("SETUP/GOOSE2.ICO", 0, 1), ("setup95.exe", 0, 1), ("readme.txt", 0, 1), ("DATA/", 1, 1)],
+    "CB_SS": [("setup/ssoldier.exe", 1, 1), ("data/HD.CFS", 1, 1), ("data/CD.CFS", 1, 1),
+              ("data/CANIMS.CFS", 1, 1), ("data/LEVELS.CFS", 1, 1), ("data/INDEX.MDI", 1, 1),
+              ("setup/SET.BIN", 0, 1), ("setup/SETUP95.EXE", 0, 1), ("setup/README.TXT", 0, 1)],
 }
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) != len(WANT) + 1:
         sys.exit(__doc__)
     print("/* Made by tools/gen_known.py from the games' discs; names, sizes, and checksums only.  Don't edit. */")
     for game, iso in zip(WANT, sys.argv[1:]):
@@ -64,13 +67,16 @@ def main():
                 for k in names:
                     n, ext, ln = files[k]
                     f.seek(ext * SEC)
-                    crc = left = 0
+                    crc = 0
                     left = ln
                     while left:
                         b = f.read(min(left, 1 << 20))
+                        if not b:
+                            sys.exit(f"Short read in {n}")
                         crc = zlib.crc32(b, crc)
                         left -= len(b)
                     print('{%s, %d, %d, "%s", %du, 0x%08Xu},' % (game, disc, req, n if want == "DATA/" else want, ln, crc))
 
 
-main()
+if __name__ == "__main__":
+    main()

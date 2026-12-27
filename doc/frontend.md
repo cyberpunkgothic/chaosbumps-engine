@@ -24,6 +24,9 @@ quality options: they were for slow PCs, and it always runs at full detail. The 
 | Enhanced AI (tab "Game") | - | `enhancedai=1` | - |
 | W, A, S, and D | `wasd=1` (mazes, tank game) | `keyscroll=1` (scrolls the map, arrows too) | `wasd=1` |
 
+Small Soldiers uses Full screen, Keep the pointer inside the game and Deinterlace videos, with the same defaults
+as Chaos Island. It keeps its own `SmallSoldiers` folder. See [Small Soldiers](smallsoldiers.md) for its controls.
+
 "Deinterlace" is the developer's wording, because people know it: really the black lines between the video's lines are filled by
 doubling each line.
 
@@ -70,14 +73,14 @@ HorrorLand's and Mutant's (the developer: only what is directly related to the g
   do: at 48 x 48 Windows would show Chaos Island's cartoon animal. The launcher passes it to the players (`--icon`), which
   set the title bar and taskbar sizes separately, and name their windows with the game's whole name.
 - **Desktop icons:** "Put an icon on the desktop" when importing (ticked), or Game > Desktop Icon. A shortcut that runs the
-  launcher with `--play HorrorLand` (`ChaosIsland`, `Mutant`): it stays out of sight and ends with the game. Ours are known
+  launcher with `--play HorrorLand` (`ChaosIsland`, `Mutant`, `SmallSoldiers`): it stays out of sight and ends with the game. Ours are known
   by those arguments, so another shortcut of the same name is left alone. Remove takes ours away.
 - **The engine's own icon** (the developer asked for one, 18 December 2026): a compact disc with a reptile's eye for its hub and
   green slime over the top; dinosaur, horror, and 1990s CD-ROM. All drawn by `tools/make_icon.py OUT.ico [SHEET.png]`,
   nothing from the games. Used for the programs, the launcher's title bar (before, the chosen game's icon), and About.
 - **The program files** carry the engine's own icon and each game's name (`src/frontend/version.rc2`), as no game art may be
   in what we give out.
-- **Playing:** runs `chaosbumps.exe`, `cihost.exe`, or `muhost.exe` (from `bin`, its own folder, or `x86`), hides, and comes
+- **Playing:** runs `chaosbumps.exe`, `cihost.exe`, `muhost.exe` or `sshost.exe` (from `bin`, its own folder, or `x86`), hides, and comes
   back when the game ends. An exit code other than 0 is reported; the hosts give 0 whenever the game ends itself.
 - **Games folder:** `Games` beside the program, or `%LOCALAPPDATA%\ChaosBumps\Games` if that can't be written.
 - **Also:** an ISO or folder can be dropped on the window. The keyboard works throughout (Tab, arrows, Alt + letters, F10).
@@ -88,16 +91,16 @@ HorrorLand's and Mutant's (the developer: only what is directly related to the g
 
 ## The package (`tools/package.py`, 18 December 2026)
 
-`python tools\package.py` (after the three build scripts) makes the Windows release, with VERSION from the script:
+`python tools\package.py` (after all four build scripts) makes the Windows release, with VERSION from the script:
 `build\ChaosBumps Engine VERSION\`, and in the project's root `ChaosBumpsEngine-VERSION.zip` and
 `ChaosBumpsEngine-VERSION-source.zip` (the committed source). The macOS and Linux releases are in [portable.md](portable.md).
 Published so far: 1.0 (Windows) and 1.0.1 (all three systems), both on 18 December 2026.
 
-- **In it:** the launcher, `Manual.html` (made from `MANUAL.md`; Help > Manual or F1), `bin` with the three players and SDL3,
+- **In it:** the launcher, `Manual.html` (made from `MANUAL.md`; Help > Manual or F1), `bin` with the four players and SDL3,
   and `Licences`.
-- **Logs:** the launcher passes `--logs`, so `cihost.log`, `muhost.log`, and `crash.dmp` go in the game's settings folder, and
+- **Logs:** the launcher passes `--logs`, so `cihost.log`, `muhost.log`, `sshost.log` and `crash.dmp` go in the game's settings folder, and
   Chaos Island's memory dump on every lost mission (for our tests) isn't made.
-- **Tested:** unzipped into a folder with a space and an accent, Chaos Island and Mutant imported by it, and all three games
+- **Tested on the original three games:** unzipped into a folder with a space and an accent, Chaos Island and Mutant imported by it, and all three games
   started. This found that HorrorLand's player couldn't open accented paths (it now sets the UTF-8 locale).
 
 ## The importer (`src/frontend/cb_import.c`, 18 December 2026)
@@ -106,15 +109,15 @@ Shared by the window and `build\cbimport.exe` (command line, for tests: `find`, 
 
 - **Sources:** an ISO; a raw `.bin` / `.img` (mode 1 or 2) or a `.cue` naming one; a folder; or a drive, which is just a
   folder. The original is only read. A folder may hold the game at any depth up to 8, or HorrorLand's and Chaos Island's
-  files loose. Mutant needs its `DATA` and `SETUP` folders side by side.
-- **Telling the games apart:** Chaos Island and Mutant by their exe. HorrorLand's archives have the same names as Chaos
+  files loose. Mutant and Small Soldiers need their `DATA` and `SETUP` folders side by side.
+- **Telling the games apart:** Chaos Island, Mutant and Small Soldiers by their exe. HorrorLand's archives have the same names as Chaos
   Island's (`disk1.cfs`, `disk2.cfs`); only HorrorLand's list `.gvd` videos.
 - **HorrorLand's two discs:** either can come first. The first is copied, then the import asks for the other (`cb_need_disc`),
   as both may go in the same drive.
 - **What is copied:** the files in `src/frontend/cb_known.h` (made by `tools/gen_known.py` from the developer's ISOs: name, size,
   CRC-32), including `setup95.exe` and the icons for the artwork. No drivers, DirectX, or installers.
 - **Different files:** copied and reported, not refused (another release, or damage). A missing required file stops it.
-- **Where:** `Games\HorrorLand`, `ChaosIsland`, and `Mutant`. `imported.txt` is written last, so a half-copied game never
+- **Where:** `Games\HorrorLand`, `ChaosIsland`, `Mutant` and `SmallSoldiers`. `imported.txt` is written last, so a half-copied game never
   counts. A failed or cancelled import takes its files away again; Remove deletes only what was copied and keeps saves.
 - **Settings:** `fullscreen=1` is added to the game's `settings.ini` unless it already says.
 - **Saves:** Chaos Island's now live in `%APPDATA%\ChaosBumps\ChaosIsland` like the other games' (`redirect` in `cihost.c`).
@@ -133,6 +136,7 @@ Each game's launcher picture is in `setup95.exe` on its disc, which the importer
 | Chaos Island | type `DIB`, id 111 | 400 x 302, 8-bit BMP |
 | Mutant | type `DIB`, id 111 | 350 x 350, 8-bit BMP (id 110, same size: the Goosebumps Fan Club advert) |
 | HorrorLand | type `ZDIB`, id 111 | 296 x 360, 8-bit BMP, packed |
+| Small Soldiers | type `DIB`, name `IDB_SPLASH` in `setup/SETUP95.EXE` | 640 x 480, 8-bit BMP |
 
 `DIB` resources are whole BMP files, "BM" header included.
 
@@ -149,6 +153,7 @@ the highest resolution, and HorrorLand's with the red eyes). The title bar uses 
 | HorrorLand | 48 x 48, 8-bit, red eyes | `hland.ico`, `gb.exe` icon 101, `setup95.exe` icon 102 |
 | Chaos Island | 32 x 32, 8-bit | `CIsland.exe` icon 102, `lwk.ico`, `setup95.exe` icon 102 |
 | Mutant | 32 x 32, 4-bit | `GOOSE2.ICO`, `goose2.exe`, `setup95.exe` icon 102 |
+| Small Soldiers | 32 x 32, 4-bit | `setup/ssoldier.exe` icon 102 |
 
 Choose by size **and** colour depth: HorrorLand's 1-bit 32 x 32 has no red eyes (the first mock-up showed that one), and the
 48 x 48 and 1-bit pictures in Chaos Island's `lwk.ico` and `setup95.exe` are an unrelated cartoon animal.

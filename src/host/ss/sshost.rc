@@ -1,0 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#define NAME "Small Soldiers: Squad Commander"
+#define FILE "sshost.exe"
+#include "../../frontend/version.rc2"

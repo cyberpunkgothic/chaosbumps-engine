@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
 /* Our DirectDraw for the Chaos Island host (step 6b; doc/chaosisland.md).  The game asks for IDirectDraw and
- * then IDirectDraw2, a 640 x 480 x 8 display, surfaces and a palette.  Here every surface is an 8-bit DIB
+ * then IDirectDraw2, a 640 x 480 x 8 display, surfaces and a palette.  Small Soldiers uses RGB565 instead. Each surface is a DIB
  * section (so GetDC works for the game's GDI text), the "display" is the primary surface, and a presenter
  * thread draws it scaled, keeping its shape, into the game's window about 60 times a second.  The window is
  * made an ordinary resizable one instead of the full-screen pop-up the game asks for; mouse positions are
@@ -79,6 +79,7 @@ static volatile LONG g_ox, g_oy, g_sw = CI_W, g_sh = CI_H;     /* where the pict
 
 /* --- presenting ------------------------------------------------------------------------------------------- */
 
+#ifndef CB_SOLDIERS
 static void fill_quads(RGBQUAD *q, const pal *p)
 {
     for (int i = 0; i < 256; i++) {
@@ -88,6 +89,7 @@ static void fill_quads(RGBQUAD *q, const pal *p)
         q[i].rgbReserved = 0;
     }
 }
+#endif
 
 static void layout(HWND w)
 {
@@ -100,7 +102,71 @@ static void layout(HWND w)
     g_sw = sw; g_sh = sh; g_ox = (cw - sw) / 2; g_oy = (ch - sh) / 2;
 }
 
-/* --shot MS:FILE: the primary surface as an 8-bit BMP once the run is MS old (tests; no screen capture) */
+/* Each host uses one format throughout. Pitch and Lock offsets are in bytes,
+ * while positions, clipping and colour keys work in pixels. */
+#ifdef CB_SOLDIERS
+typedef WORD pixel;
+typedef struct { BITMAPINFOHEADER h; DWORD masks[3]; } info;
+#else
+typedef BYTE pixel;
+typedef struct { BITMAPINFOHEADER h; RGBQUAD q[256]; } info;
+#endif
+enum { BPP = sizeof(pixel) * 8 };
+
+static void surface_info(info *bi, const surf *s, const pal *pl)
+{
+    memset(&bi->h, 0, sizeof bi->h);
+    bi->h.biSize = sizeof bi->h;
+    bi->h.biWidth = s->pitch / sizeof(pixel);
+    bi->h.biHeight = -s->h;
+    bi->h.biPlanes = 1;
+    bi->h.biBitCount = BPP;
+#ifdef CB_SOLDIERS
+    UNUSED(pl);
+    bi->h.biCompression = BI_BITFIELDS;
+    bi->masks[0] = 0xf800; bi->masks[1] = 0x07e0; bi->masks[2] = 0x001f;
+#else
+    bi->h.biClrUsed = 256;
+    fill_quads(bi->q, pl);
+#endif
+}
+
+static void pixel_format(DDPIXELFORMAT *pf)
+{
+    memset(pf, 0, sizeof *pf);
+    pf->dwSize = sizeof *pf; pf->dwRGBBitCount = BPP;
+#ifdef CB_SOLDIERS
+    pf->dwFlags = DDPF_RGB;
+    pf->dwRBitMask = 0xf800; pf->dwGBitMask = 0x07e0; pf->dwBBitMask = 0x001f;
+#else
+    pf->dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+#endif
+}
+
+static pixel *pixels(const surf *s, LONG y) { return (pixel *)(s->bits + y * s->pitch); }
+
+#ifdef CB_SOLDIERS
+#include "../ss/ss_video.h"
+void ss_video_copy(HDC dc, const BYTE *src, const WORD *palette, DWORD pitch, int x, int y, int w, int h)
+{
+    if (x < 0 || y < 0 || x >= CI_W || y >= CI_H) return;
+    EnterCriticalSection(&g_cs);
+    surf *s = g_dd ? g_dd->primary : NULL;
+    for (; s && s->dc != dc; s = s->back) {}
+    if (!s) FIRST("movie dc is not a DirectDraw surface");
+    if (s) {
+        w = min(w, s->w - x); h = min(h, s->h - y);
+        for (int j = 0; j < h; j++, src += pitch) {
+            WORD *line = pixels(s, y + j) + x;
+            for (int i = 0; i < w; i++) line[i] = palette[src[i]];
+        }
+        if (s == g_dd->primary) InterlockedExchange(&g_dirty, 1);
+    }
+    LeaveCriticalSection(&g_cs);
+}
+#endif
+
+/* --shot MS:FILE: the primary surface as a BMP once the run is MS old (tests; no screen capture) */
 static struct { DWORD ms; char path[MAX_PATH]; int done; } g_shots[32];
 static int g_nshots;
 static DWORD g_t0;
@@ -116,12 +182,9 @@ void ci_shot_at(DWORD ms, const char *path)
 
 static int save_bmp(const char *path, const surf *p, const pal *pl)
 {
-    struct { BITMAPINFOHEADER h; RGBQUAD q[256]; } bi;
+    info bi;
     BITMAPFILEHEADER fh;
-    memset(&bi.h, 0, sizeof bi.h);
-    bi.h.biSize = sizeof bi.h; bi.h.biWidth = p->pitch; bi.h.biHeight = -p->h;
-    bi.h.biPlanes = 1; bi.h.biBitCount = 8; bi.h.biClrUsed = 256;
-    fill_quads(bi.q, pl);
+    surface_info(&bi, p, pl);
     DWORD img = (DWORD)(p->pitch * p->h);
     memset(&fh, 0, sizeof fh);
     fh.bfType = 0x4D42; fh.bfOffBits = sizeof fh + sizeof bi; fh.bfSize = fh.bfOffBits + img;
@@ -187,11 +250,15 @@ static DWORD WINAPI recorder(void *arg)
         if (d && d->primary && d->primary->w == CI_W && d->primary->h == CI_H) {
             const surf *p = d->primary;
             for (int y = 0; y < CI_H; y++) {
-                const BYTE *s = p->bits + y * p->pitch;
+                const pixel *s = pixels(p, y);
                 BYTE *o = rgb + y * CI_W * 3;
                 for (int x = 0; x < CI_W; x++, o += 3) {
+#ifdef CB_SOLDIERS
+                    o[0] = (BYTE)(s[x] << 3); o[1] = (BYTE)((s[x] >> 3) & 252); o[2] = (BYTE)((s[x] >> 8) & 248);
+#else
                     const PALETTEENTRY *e = d->dpal ? &d->dpal->e[s[x]] : NULL;
                     o[0] = e ? e->peBlue : s[x]; o[1] = e ? e->peGreen : s[x]; o[2] = e ? e->peRed : s[x];
+#endif
                 }
             }
         }
@@ -243,7 +310,7 @@ void ci_record_stop(void)
 static DWORD WINAPI presenter(void *arg)
 {
     UNUSED(arg);
-    struct { BITMAPINFOHEADER h; RGBQUAD q[256]; } bi;
+    info bi;
     RECT last = {0, 0, 0, 0};
     for (;;) {
         Sleep(15);
@@ -261,10 +328,7 @@ static DWORD WINAPI presenter(void *arg)
         if (resized) FillRect(dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
         EnterCriticalSection(&g_cs);
         surf *p = d->primary;
-        memset(&bi.h, 0, sizeof bi.h);
-        bi.h.biSize = sizeof bi.h; bi.h.biWidth = p->pitch; bi.h.biHeight = -p->h;
-        bi.h.biPlanes = 1; bi.h.biBitCount = 8; bi.h.biClrUsed = 256;
-        fill_quads(bi.q, d->dpal);
+        surface_info(&bi, p, d->dpal);
         SetStretchBltMode(dc, COLORONCOLOR);
         StretchDIBits(dc, g_ox, g_oy, g_sw, g_sh, 0, 0, p->w, p->h, p->bits, (BITMAPINFO *)&bi, DIB_RGB_COLORS,
                       SRCCOPY);
@@ -822,7 +886,7 @@ static void unimpl(const char *n) { lg("ddraw %s: unimplemented", n); }
 
 U0(dd_Compact) U2(dd_DuplicateSurface) U4(dd_EnumSurfaces) U2(dd_GetFourCCCodes) U1(dd_GetGDISurface)
 U1(dd_GetScanLine) U1(dd_Initialize)
-U1(s_AddAttachedSurface) U1(s_AddOverlayDirtyRect) U3(s_BltBatch) U2(s_DeleteAttachedSurface)
+U1(s_AddOverlayDirtyRect) U3(s_BltBatch) U2(s_DeleteAttachedSurface)
 U2(s_EnumAttachedSurfaces) U3(s_EnumOverlayZOrders) U2(s_GetOverlayPosition) U2(s_Initialize)
 U2(s_SetOverlayPosition) U5(s_UpdateOverlay) U1(s_UpdateOverlayDisplay) U2(s_UpdateOverlayZOrder)
 U3(p_Initialize) U3(c_GetClipList) U2(c_Initialize) U2(c_SetClipList)
@@ -900,12 +964,9 @@ static surf *surf_new(int w, int h, DWORD caps)
 {
     surf *s = calloc(1, sizeof *s);
     if (!s) return NULL;
-    struct { BITMAPINFOHEADER h; RGBQUAD q[256]; } bi;
-    s->vt = vt_surf; s->ref = 1; s->w = w; s->h = h; s->pitch = (w + 3) & ~3; s->caps = caps;
-    memset(&bi.h, 0, sizeof bi.h);
-    bi.h.biSize = sizeof bi.h; bi.h.biWidth = s->pitch; bi.h.biHeight = -h;
-    bi.h.biPlanes = 1; bi.h.biBitCount = 8; bi.h.biClrUsed = 256;
-    fill_quads(bi.q, g_dd ? g_dd->dpal : NULL);
+    info bi;
+    s->vt = vt_surf; s->ref = 1; s->w = w; s->h = h; s->pitch = (w * (int)sizeof(pixel) + 3) & ~3; s->caps = caps;
+    surface_info(&bi, s, g_dd ? g_dd->dpal : NULL);
     s->dib = CreateDIBSection(NULL, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&s->bits, NULL, 0);
     if (!s->dib) { free(s); return NULL; }
     return s;
@@ -927,15 +988,30 @@ static void fill_desc(const surf *s, DDSURFACEDESC *d)
     d->dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PITCH | DDSD_PIXELFORMAT;
     d->dwWidth = (DWORD)s->w; d->dwHeight = (DWORD)s->h; d->lPitch = s->pitch;
     d->ddsCaps.dwCaps = s->caps;
-    d->ddpfPixelFormat.dwSize = sizeof d->ddpfPixelFormat;
-    d->ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
-    d->ddpfPixelFormat.dwRGBBitCount = 8;
+    pixel_format(&d->ddpfPixelFormat);
     if (s->nback) { d->dwFlags |= DDSD_BACKBUFFERCOUNT; d->dwBackBufferCount = (DWORD)s->nback; }
     if (s->has_ckey) { d->dwFlags |= DDSD_CKSRCBLT; d->ddckCKSrcBlt.dwColorSpaceLowValue = d->ddckCKSrcBlt.dwColorSpaceHighValue = s->ckey; }
 }
 
 static HRESULT WINAPI s_QueryInterface(surf *s, const GUID *iid, void **out) { UNUSED(s); UNUSED(iid); *out = NULL; FIRST("Surface::QueryInterface"); return E_NOINTERFACE; }
 static ULONG WINAPI s_AddRef(surf *s) { return (ULONG)InterlockedIncrement(&s->ref); }
+/* Small Soldiers creates the back buffer separately, then attaches it.
+ * Keep one reference until the primary is released, like the implicit chain. */
+static HRESULT WINAPI s_AddAttachedSurface(surf *s, surf *b)
+{
+    FIRST("Surface::AddAttachedSurface");
+    if (!b || b == s || s->back || s->front || b->back || b->front ||
+        !(s->caps & DDSCAPS_PRIMARYSURFACE) || b->w != s->w || b->h != s->h)
+        return DDERR_CANNOTATTACHSURFACE;
+    s_AddRef(b);
+    s->back = b;
+    s->nback = 1;
+    b->front = s;
+    b->caps |= DDSCAPS_BACKBUFFER | DDSCAPS_FLIP;
+    s->caps |= DDSCAPS_FRONTBUFFER | DDSCAPS_FLIP;
+    return DD_OK;
+}
+
 static ULONG WINAPI s_Release(surf *s)
 {
     LONG n = InterlockedDecrement(&s->ref);
@@ -972,10 +1048,10 @@ static void copy_rect(surf *d, const surf *s, LONG dx, LONG dy, LONG sx, LONG sy
 {
     if (!clip_copy(d, s, &dx, &dy, &sx, &sy, &w, &h)) return;
     for (LONG y = 0; y < h; y++) {
-        BYTE *o = d->bits + (dy + y) * d->pitch + dx;
-        const BYTE *i = s->bits + (sy + y) * s->pitch + sx;
-        if (!key) { memmove(o, i, (size_t)w); continue; }
-        for (LONG x = 0; x < w; x++) if (i[x] != (BYTE)k) o[x] = i[x];
+        pixel *o = pixels(d, dy + y) + dx;
+        const pixel *i = pixels(s, sy + y) + sx;
+        if (!key) { memmove(o, i, (size_t)w * sizeof *o); continue; }
+        for (LONG x = 0; x < w; x++) if (i[x] != (pixel)k) o[x] = i[x];
     }
 }
 
@@ -987,9 +1063,12 @@ static HRESULT WINAPI s_Blt(surf *d, RECT *dr, surf *s, RECT *sr, DWORD flags, D
     RECT D = dr ? *dr : (RECT){0, 0, d->w, d->h};
     GdiFlush();
     if (flags & DDBLT_COLORFILL) {
-        BYTE c = fx ? (BYTE)fx->dwFillColor : 0;
+        pixel c = fx ? (pixel)fx->dwFillColor : 0;
         LONG l = max(D.left, 0), t = max(D.top, 0), r = min(D.right, d->w), b = min(D.bottom, d->h);
-        for (LONG y = t; y < b; y++) if (r > l) memset(d->bits + y * d->pitch + l, c, (size_t)(r - l));
+        for (LONG y = t; y < b; y++) if (r > l) {
+            pixel *row = pixels(d, y);
+            for (LONG x = l; x < r; x++) row[x] = c;
+        }
         dirty(d);
         return DD_OK;
     }
@@ -1013,8 +1092,8 @@ static HRESULT WINAPI s_Blt(surf *d, RECT *dr, surf *s, RECT *sr, DWORD flags, D
             for (LONG x = max(D.left, 0); x < min(D.right, d->w); x++) {
                 LONG xx = S.left + (x - D.left) * sw / dw;
                 if (xx < 0 || xx >= s->w) continue;
-                BYTE c = s->bits[yy * s->pitch + xx];
-                if (!key || c != (BYTE)k) d->bits[y * d->pitch + x] = c;
+                pixel c = pixels(s, yy)[xx];
+                if (!key || c != (pixel)k) pixels(d, y)[x] = c;
             }
         }
     }
@@ -1133,11 +1212,13 @@ static HRESULT WINAPI s_GetDC(surf *s, HDC *out)
     FIRST("Surface::GetDC");
     InterlockedIncrement(&g_cnt[(s->caps & DDSCAPS_PRIMARYSURFACE) ? CNT_GETDC_PRIMARY : CNT_GETDC]);
     if (s->dc) return DDERR_DCALREADYCREATED;
-    RGBQUAD q[256];
     s->dc = CreateCompatibleDC(NULL);
     s->dc_old = SelectObject(s->dc, s->dib);
+#ifndef CB_SOLDIERS
+    RGBQUAD q[256];
     fill_quads(q, s->pal ? s->pal : g_dd ? g_dd->dpal : NULL);
     SetDIBColorTable(s->dc, 0, 256, q);
+#endif
     *out = s->dc;
     return DD_OK;
 }
@@ -1180,8 +1261,7 @@ static HRESULT WINAPI s_SetPalette(surf *s, pal *p)
 static HRESULT WINAPI s_GetPixelFormat(surf *s, DDPIXELFORMAT *pf)
 {
     UNUSED(s);
-    memset(pf, 0, sizeof *pf);
-    pf->dwSize = sizeof *pf; pf->dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8; pf->dwRGBBitCount = 8;
+    pixel_format(pf);
     return DD_OK;
 }
 
@@ -1198,7 +1278,7 @@ static HRESULT WINAPI s_Lock(surf *s, RECT *r, DDSURFACEDESC *d, DWORD flags, HA
     GdiFlush();
     fill_desc(s, d);
     d->dwFlags |= DDSD_LPSURFACE;
-    d->lpSurface = s->bits + (r ? r->top * s->pitch + r->left : 0);
+    d->lpSurface = r ? pixels(s, r->top) + r->left : pixels(s, 0);
     return DD_OK;
 }
 
@@ -1257,8 +1337,8 @@ static HRESULT WINAPI dd_CreateSurface(face *f, DDSURFACEDESC *desc, surf **out,
         w = (desc->dwFlags & DDSD_WIDTH) ? (int)desc->dwWidth : 0;
         h = (desc->dwFlags & DDSD_HEIGHT) ? (int)desc->dwHeight : 0;
     }
-    if ((desc->dwFlags & DDSD_PIXELFORMAT) && desc->ddpfPixelFormat.dwRGBBitCount != 8)
-        lg("ddraw CreateSurface: a %lu-bit pixel format asked for; ours are 8-bit", (unsigned long)desc->ddpfPixelFormat.dwRGBBitCount);
+    if ((desc->dwFlags & DDSD_PIXELFORMAT) && desc->ddpfPixelFormat.dwRGBBitCount != BPP)
+        lg("ddraw CreateSurface: a %lu-bit pixel format asked for; ours are %d-bit", (unsigned long)desc->ddpfPixelFormat.dwRGBBitCount, BPP);
     if (w <= 0 || h <= 0) { lg("ddraw CreateSurface: no size (flags %#lx caps %#lx)", (unsigned long)desc->dwFlags, (unsigned long)caps); return DDERR_INVALIDPARAMS; }
     surf *s = surf_new(w, h, caps | ((caps & DDSCAPS_PRIMARYSURFACE) ? DDSCAPS_VISIBLE | DDSCAPS_FRONTBUFFER : 0));
     if (!s) return DDERR_OUTOFMEMORY;
@@ -1287,10 +1367,8 @@ static void mode_desc(DDSURFACEDESC *d)
     memset(d, 0, size < sizeof *d ? size : sizeof *d);
     d->dwSize = size;
     d->dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PITCH | DDSD_PIXELFORMAT | DDSD_REFRESHRATE;
-    d->dwWidth = CI_W; d->dwHeight = CI_H; d->lPitch = CI_W; d->dwRefreshRate = 60;
-    d->ddpfPixelFormat.dwSize = sizeof d->ddpfPixelFormat;
-    d->ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
-    d->ddpfPixelFormat.dwRGBBitCount = 8;
+    d->dwWidth = CI_W; d->dwHeight = CI_H; d->lPitch = CI_W * sizeof(pixel); d->dwRefreshRate = 60;
+    pixel_format(&d->ddpfPixelFormat);
 }
 
 static HRESULT WINAPI dd_EnumDisplayModes(face *f, DWORD flags, DDSURFACEDESC *want, void *ctx,
@@ -1314,15 +1392,18 @@ static HRESULT WINAPI dd_GetCaps(face *f, DDCAPS *drv, DDCAPS *hel)
     DDCAPS *c[2] = {drv, hel};
     for (int i = 0; i < 2; i++) {
         if (!c[i]) continue;
-        DWORD size = c[i]->dwSize ? c[i]->dwSize : sizeof(DDCAPS_DX5);
-        memset(c[i], 0, min(size, sizeof(DDCAPS)));
-        c[i]->dwSize = size;
-        c[i]->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_BLTSTRETCH | DDCAPS_COLORKEY | DDCAPS_PALETTE;
-        c[i]->dwCKeyCaps = DDCKEYCAPS_SRCBLT;
-        c[i]->dwPalCaps = DDPCAPS_8BIT | DDPCAPS_ALLOW256;
-        c[i]->dwVidMemTotal = c[i]->dwVidMemFree = 64u << 20;
-        c[i]->ddsCaps.dwCaps = DDSCAPS_BACKBUFFER | DDSCAPS_FLIP | DDSCAPS_FRONTBUFFER | DDSCAPS_OFFSCREENPLAIN |
-                               DDSCAPS_PALETTE | DDSCAPS_PRIMARYSURFACE | DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY;
+        /* IDirectDraw2 callers pass the older, shorter structure (364 bytes
+         * in Small Soldiers). The current SDK's ddsCaps is past its end.
+         * Use the original field in the common prefix and copy only what fits. */
+        DDCAPS_DX5 caps = {0};
+        caps.dwSize = c[i]->dwSize ? c[i]->dwSize : sizeof caps;
+        caps.dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_BLTSTRETCH | DDCAPS_COLORKEY | DDCAPS_PALETTE;
+        caps.dwCKeyCaps = DDCKEYCAPS_SRCBLT;
+        caps.dwPalCaps = DDPCAPS_8BIT | DDPCAPS_ALLOW256;
+        caps.dwVidMemTotal = caps.dwVidMemFree = 64u << 20;
+        caps.ddsCaps.dwCaps = DDSCAPS_BACKBUFFER | DDSCAPS_FLIP | DDSCAPS_FRONTBUFFER | DDSCAPS_OFFSCREENPLAIN |
+                              DDSCAPS_PALETTE | DDSCAPS_PRIMARYSURFACE | DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY;
+        memcpy(c[i], &caps, min(caps.dwSize, sizeof caps));
     }
     return DD_OK;
 }
@@ -1366,7 +1447,7 @@ static HRESULT WINAPI dd_SetDisplayMode1(face *f, DWORD w, DWORD h, DWORD bpp)
 {
     UNUSED(f);
     lg("ddraw SetDisplayMode(%lu x %lu x %lu): kept as a scaled window", (unsigned long)w, (unsigned long)h, (unsigned long)bpp);
-    return (w == CI_W && h == CI_H && bpp == 8) ? DD_OK : DDERR_UNSUPPORTEDMODE;
+    return (w == CI_W && h == CI_H && bpp == BPP) ? DD_OK : DDERR_UNSUPPORTEDMODE;
 }
 
 static HRESULT WINAPI dd_SetDisplayMode2(face *f, DWORD w, DWORD h, DWORD bpp, DWORD hz, DWORD flags)

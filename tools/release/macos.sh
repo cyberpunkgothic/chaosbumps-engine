@@ -6,7 +6,7 @@
 # The app is universal (Apple silicon and Intel), for macOS 11 or later: the programs built by Zig for each, joined by
 # macho.py, with SDL3 from its official macOS release as a plain dylib (a framework needs symlinks, which a FAT or exFAT
 # USB stick can't carry), and signed ad hoc by rcodesign (not notarised).
-# First: tools/release/fetch.sh, and build_ci.bat and build_mu.bat on Windows.
+# First: tools/release/fetch.sh, and build_ci.bat, build_mu.bat and build_ss.bat on Windows.
 set -e
 cd "$(dirname "$0")/../.."
 . tools/release/common.sh
@@ -18,14 +18,14 @@ N=ChaosBumpsEngine-$VER-macOS W=$(mktemp -d) R=build/release
 D=$W/$N U="$W/unsigned/ChaosBumps Engine.app"
 C=$U/Contents
 mkdir -p "$D" "$C/MacOS" "$C/Resources" "$C/Frameworks" "$R"
-for p in ChaosBumpsEngine horrorland chaosisland mutant; do
+for p in ChaosBumpsEngine horrorland chaosisland mutant smallsoldiers; do
     python3 tools/release/macho.py fat "$C/MacOS/$p" "build/macos-aarch64/$p" "build/macos-x86_64/$p"
 done
 cp build/macos-aarch64/sdl/libSDL3.0.dylib "$C/Frameworks/"
 cp src/frontend/macos/Info.plist "$C/"
 grep -q "<string>$VER</string>" "$C/Info.plist"
 printf 'APPL????' > "$C/PkgInfo"
-cp src/frontend/macos/ChaosBumps.icns build/x86/cihost.exe build/x86/muhost.exe "$C/Resources/"
+cp src/frontend/macos/ChaosBumps.icns build/x86/cihost.exe build/x86/muhost.exe build/x86/sshost.exe "$C/Resources/"
 papers "$D"
 cp -r "$D/Manual.html" "$D/Licences" "$C/Resources/"    # also inside, for when the app is moved by itself
 modes "$U"; chmod 755 "$C"/MacOS/* "$C/Frameworks/libSDL3.0.dylib"

@@ -174,11 +174,12 @@ static HMODULE data_file(const wchar_t *gdir, const wchar_t *name)
 
 cb_image *cb_art_cover(int g, const wchar_t *gdir)
 {
-    HMODULE m = data_file(gdir, L"setup95.exe");
+    HMODULE m = data_file(gdir, g == CB_SS ? L"setup\\SETUP95.EXE" : L"setup95.exe");
     DWORD n;
     cb_image *i = NULL;
     if (!m) return NULL;
-    const u8 *d = resource(m, g == CB_HL ? L"ZDIB" : L"DIB", MAKEINTRESOURCEW(111), &n);
+    const u8 *d = resource(m, g == CB_HL ? L"ZDIB" : L"DIB",
+                           g == CB_SS ? L"IDB_SPLASH" : MAKEINTRESOURCEW(111), &n);
     size_t size = n;
     u8 *un = d && g == CB_HL ? unzdib(d, n, &size) : NULL;
     if (un) d = un;
@@ -204,17 +205,21 @@ static int choose(const u8 *e, int n, int step, int size)
 static const struct { const wchar_t *ico, *exe, *id; int big; } A[CB_NGAMES] = {
     {L"setup\\hland.ico", L"setup95.exe", MAKEINTRESOURCEW(102), 48},
     {L"setup\\lwk.ico", L"setup\\CIsland.exe", MAKEINTRESOURCEW(102), 32},
-    {L"SETUP\\GOOSE2.ICO", L"SETUP\\goose2.exe", L"GOOSE2_ICON", 32}};
+    {L"SETUP\\GOOSE2.ICO", L"SETUP\\goose2.exe", L"GOOSE2_ICON", 32},
+    {NULL, L"setup\\ssoldier.exe", MAKEINTRESOURCEW(102), 32}};
 
 static cb_image *icon_of(int g, const wchar_t *gdir, int size)          /* the one of just that size, or NULL */
 {
     wchar_t p[CB_PATH];
-    size_t n;
+    size_t n = 0;
     cb_image *i = NULL;
     int k;
-    _snwprintf(p, CB_PATH, L"%ls\\%ls", gdir, A[g].ico);
-    p[CB_PATH - 1] = 0;
-    u8 *d = whole_file(p, &n);
+    u8 *d = NULL;
+    if (A[g].ico) {
+        _snwprintf(p, CB_PATH, L"%ls\\%ls", gdir, A[g].ico);
+        p[CB_PATH - 1] = 0;
+        d = whole_file(p, &n);
+    }
     if (d && n > 6 && n >= 6 + 16u * rd16(d + 4) && (k = choose(d + 6, rd16(d + 4), 16, size)) >= 0) {
         unsigned len = rd32(d + 6 + 16 * k + 8), at = rd32(d + 6 + 16 * k + 12);
         if (at < n && len <= n - at) i = dib(d + at, len, 0, 1);

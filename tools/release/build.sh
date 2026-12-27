@@ -54,7 +54,8 @@ wait_all
 $CC "${core[@]}" "${player[@]}" $LIB -o "$O/horrorland" & pids+=($!)
 $CC "${core[@]}" "${tool[@]}" -lm -o "$O/cbtool" & pids+=($!)
 $CC "${launcher[@]}" $LIB -o "$O/ChaosBumpsEngine" & pids+=($!)
-$CC "${emu[@]}" $LIB -o "$O/chaosisland" & pids+=($!)           # Chaos Island and Mutant: one program, told apart by its name
+$CC "${emu[@]}" $LIB -o "$O/chaosisland" & pids+=($!)           # one emulator, selecting the host by its name
 wait_all
 cp "$O/chaosisland" "$O/mutant"
+cp "$O/chaosisland" "$O/smallsoldiers"
 echo "Built $O"

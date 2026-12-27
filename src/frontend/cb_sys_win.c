@@ -54,7 +54,7 @@ int cb_sys_manual(const wchar_t *beside, wchar_t *out)
 /* in bin beside the launcher, or where the builds put it */
 int cb_sys_player(int k, const wchar_t *exe, wchar_t *out)
 {
-    static const wchar_t *const EXE[] = {L"chaosbumps.exe", L"cihost.exe", L"muhost.exe"}, *const WHERE[] = {L"bin\\", L"", L"x86\\"};
+    static const wchar_t *const EXE[] = {L"chaosbumps.exe", L"cihost.exe", L"muhost.exe", L"sshost.exe"}, *const WHERE[] = {L"bin\\", L"", L"x86\\"};
     for (int i = 0; i < 3; i++) {
         put(out, CB_PATH, L"%ls%ls%ls", exe, WHERE[i], EXE[k]);
         if (GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES) return 1;

@@ -39,8 +39,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The two strategy games share the Windows host. Never install Chaos Island's
+ * code changes, string replacements or mission diagnostics in Small Soldiers. */
+#ifdef CB_SOLDIERS
+#include "../ss/ss_video.h"
+#define GAME_FOLDER "SmallSoldiers"
+#define GAME_EXE "ssoldier.exe"
+#define GAME_LOG "sshost.log"
+const char ci_game_name[] = "Small Soldiers";
+const char ci_window_title[] = "Small Soldiers: Squad Commander";
+#else
+#define GAME_FOLDER "ChaosIsland"
+#define GAME_EXE "CIsland.exe"
+#define GAME_LOG "cihost.log"
 const char ci_game_name[] = "Chaos Island";
 const char ci_window_title[] = "The Lost World: Chaos Island";
+#endif
 static FILE *g_log;
 static DWORD g_t0;
 static CRITICAL_SECTION g_lock;
@@ -176,6 +190,51 @@ static HANDLE WINAPI my_CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCSTR 
  * frame with it (see PATCHES) */
 static DWORD WINAPI my_GetTickCount(void) { return timeGetTime(); }
 
+#ifdef CB_SOLDIERS
+/* Keep the window under the control of the host. The game tries to move
+ * its full-screen pop-up and give itself a higher priority on startup. */
+static BOOL WINAPI ss_position(HWND w, HWND after, int x, int y, int cx, int cy, UINT flags)
+{
+    UNUSED(w); UNUSED(after); UNUSED(x); UNUSED(y); UNUSED(cx); UNUSED(cy); UNUSED(flags);
+    return TRUE;
+}
+static BOOL WINAPI ss_priority(HANDLE process, DWORD priority)
+{
+    UNUSED(process); UNUSED(priority);
+    return TRUE;
+}
+
+/* On key-up the original saves SSnap (F9) or copies a frame to the
+ * clipboard (F11 and F12) before the window procedure sees it. Give F9
+ * and F11 to the host. Shift+F9 keeps the game's BMP writer, F12 is free. */
+static BOOL WINAPI ss_peek(LPMSG m, HWND w, UINT first, UINT last, UINT flags)
+{
+    static int snapshot;
+    BOOL got = PeekMessageA(m, w, first, last, flags);
+    if (!got || (m->message != WM_KEYDOWN && m->message != WM_KEYUP)) return got;
+    if (m->wParam == VK_F9) {
+        if (m->message == WM_KEYDOWN) {
+            if (!(m->lParam & 0x40000000)) snapshot = ci_GetKeyState(VK_SHIFT) < 0;
+            if (!snapshot) return got;
+        } else if (snapshot) return got;
+    } else if (m->wParam != VK_F11 || m->message != WM_KEYUP) return got;
+    m->message = WM_NULL;
+    m->wParam = m->lParam = 0;
+    return got;
+}
+
+/* Only SSnap uses GetTempPathA. Keep the game's own screenshots alongside
+ * its saves. Leave room for SSnap, a number, .bmp and the terminator. */
+static DWORD WINAPI ss_shot_path(DWORD size, LPSTR dst)
+{
+    char path[MAX_PATH + 64];
+    ci_settings_file("", path, sizeof path);
+    size_t n = strlen(path);
+    if (!n || n + 20 > size) return 0;
+    memcpy(dst, path, n + 1);
+    return (DWORD)n;
+}
+#else
 /* --- fixes to the game's own code ------------------------------------------------------------------------ */
 
 #define CI_WORLD_INIT 0x42BADB                   /* construct the list at world +0x18 */
@@ -1037,6 +1096,8 @@ static void patch_game(void)
     fix_texts();
 }
 
+#endif
+
 /* the game ends with ExitProcess: finish the --record video first */
 static void WINAPI my_ExitProcess(UINT code)
 {
@@ -1124,9 +1185,9 @@ void ci_settings_file(const char *name, char *out, size_t n)
     if (!k || k >= sizeof app) return;
     _snprintf(out, n, "%s\\ChaosBumps", app);
     CreateDirectoryA(out, NULL);
-    _snprintf(out, n, "%s\\ChaosBumps\\ChaosIsland", app);
+    _snprintf(out, n, "%s\\ChaosBumps\\" GAME_FOLDER, app);
     CreateDirectoryA(out, NULL);
-    _snprintf(out, n, "%s\\ChaosBumps\\ChaosIsland\\%s", app, name);
+    _snprintf(out, n, "%s\\ChaosBumps\\" GAME_FOLDER "\\%s", app, name);
 }
 
 /* settings.ini: NAME=NUMBER lines, ours (interlaced, mouselock); a set rewrites the file keeping the others */
@@ -1168,7 +1229,7 @@ void ci_setting_set(const char *name, int value)
  * folder, in REGEDIT4 form under the key the original used, so an export from an original install reads too.
  * Saved after every write; the host's own values (paths, PID) are never saved or loaded. */
 #define REG_FILE "registry.reg"
-#define REG_KEY "[HKEY_LOCAL_MACHINE\\SOFTWARE\\DreamWorks Interactive\\ChaosIsland]"
+#define REG_KEY "[HKEY_LOCAL_MACHINE\\SOFTWARE\\DreamWorks Interactive\\" GAME_FOLDER "]"
 
 static int host_owned(const char *name)
 {
@@ -1407,7 +1468,18 @@ static const struct { const char *dll, *name; void *fn; } OURS[] = {
     {"kernel32.dll", "LoadLibraryA", (void *)my_LoadLibraryA},
     {"kernel32.dll", "GetProcAddress", (void *)my_GetProcAddress},
     {"user32.dll", "MessageBoxA", (void *)my_MessageBoxA},
+#ifdef CB_SOLDIERS
+    {"user32.dll", "SetWindowPos", (void *)ss_position},
+    {"user32.dll", "PeekMessageA", (void *)ss_peek},
+    {"kernel32.dll", "GetTempPathA", (void *)ss_shot_path},
+    {"kernel32.dll", "SetPriorityClass", (void *)ss_priority},
+    {"smackw32.dll", "_SmackBufferOpen@24", (void *)ss_buffer_open},
+    {"smackw32.dll", "_SmackBufferClose@4", (void *)ss_buffer_close},
+    {"smackw32.dll", "_SmackBufferNewPalette@12", (void *)ss_buffer_palette},
+    {"smackw32.dll", "_SmackBufferBlit@32", (void *)ss_buffer_blit},
+#else
     {"user32.dll", "LoadStringA", (void *)my_LoadStringA},
+#endif
     {"user32.dll", "RegisterClassA", (void *)ci_RegisterClassA},
     {"user32.dll", "GetCursorPos", (void *)ci_GetCursorPos},
     {"user32.dll", "GetWindowRect", (void *)ci_GetWindowRect},
@@ -1610,6 +1682,7 @@ static DWORD WINAPI dump_thread(void *arg)
     return 0;
 }
 
+#ifndef CB_SOLDIERS
 /* Lose watch (17 December 2026; the developer loses Mission 10 at the end with the whole team alive, and no
  * reading of the scripts explains it). Every 100 ms: the mission script (game +0x20), its result byte (+0xC),
  * its team counter (+0x10), its own counters (+0x48..+0x6C), the game's team slots (game +0x694, 12 bytes
@@ -1692,6 +1765,8 @@ static DWORD WINAPI lose_watch(void *arg)
     return 0;
 }
 
+#endif
+
 int main(int argc, char **argv)
 {
     AddVectoredExceptionHandler(1, crash_log);
@@ -1701,16 +1776,21 @@ int main(int argc, char **argv)
     GetModuleFileNameA(NULL, self, sizeof self);
     strcpy(logp, self);
     char *sl = strrchr(logp, '\\');
-    strcpy(sl ? sl + 1 : logp, "cihost.log");
+    strcpy(sl ? sl + 1 : logp, GAME_LOG);
     for (int k = 1; k + 1 < argc; k++)              /* --logs DIR: the log and crash.dmp go there (the launcher's runs) */
-        if (!strcmp(argv[k], "--logs")) { _snprintf(logp, sizeof logp, "%s\\cihost.log", argv[k + 1]); logp[sizeof logp - 1] = 0; g_playing = 1; }
+        if (!strcmp(argv[k], "--logs")) { _snprintf(logp, sizeof logp, "%s\\" GAME_LOG, argv[k + 1]); logp[sizeof logp - 1] = 0; g_playing = 1; }
     g_log = fopen(logp, "w");
     strcpy(g_lose_dir, logp);
     if (strrchr(g_lose_dir, '\\')) strrchr(g_lose_dir, '\\')[1] = 0; else g_lose_dir[0] = 0;
+#ifndef CB_SOLDIERS
     CloseHandle(CreateThread(NULL, 0, lose_watch, NULL, 0, &g_lose_tid));
+#endif
 
     const char *dir = NULL, *wav = NULL;
-    int mute = 0, stats = 0, frame_ms = 0;
+    int mute = 0, stats = 0;
+#ifndef CB_SOLDIERS
+    int frame_ms = 0;
+#endif
     DWORD run_for = 0;
     const char *record = NULL, *playtest = NULL;
     static struct { char name[64]; DWORD v; } preset[16];
@@ -1728,11 +1808,13 @@ int main(int argc, char **argv)
             ci_shot_at((DWORD)strtoul(argv[i], NULL, 10), c + 1);
         }
         else if (!strcmp(argv[i], "--stats")) stats = 1;
+#ifndef CB_SOLDIERS
         else if (!strcmp(argv[i], "--fps") && i + 1 < argc) {
             double f = atof(argv[++i]);
             if (f < 4 || f > 200) { fprintf(stderr, "--fps 4..200\n"); return 2; }
             frame_ms = (int)(1000.0 / f + 0.5);
         }
+#endif
         else if (!strcmp(argv[i], "--reg") && i + 1 < argc) {
             char *e = strchr(argv[++i], '=');
             if (!e || npreset == 16) { fprintf(stderr, "--reg NAME=NUMBER\n"); return 2; }
@@ -1795,6 +1877,9 @@ int main(int argc, char **argv)
         return 2;
     }
     ci_audio_options(mute, wav);
+#ifdef CB_SOLDIERS
+    if (!dir) { fprintf(stderr, "sshost needs the Small Soldiers game folder\n"); return 2; }
+#else
     if (!dir) {                     /* default: the project's .tmp\work\ci, found from build\x86\ (any current folder) */
         static char def[MAX_PATH];
         strcpy(def, self);
@@ -1802,10 +1887,12 @@ int main(int argc, char **argv)
         strcpy(e ? e + 1 : def, "..\\..\\.tmp\\work\\ci");
         dir = def;
     }
-    GetFullPathNameA(dir, sizeof g_dir, g_dir, NULL);
+#endif
+    DWORD length = GetFullPathNameA(dir, sizeof g_dir, g_dir, NULL);
+    if (!length || length + sizeof "\\setup\\" GAME_EXE > sizeof g_dir) return 2;
     size_t n = strlen(g_dir);
     if (n && g_dir[n - 1] != '\\' && n + 1 < sizeof g_dir) strcat(g_dir, "\\");
-    _snprintf(g_exe, sizeof g_exe, "%ssetup\\CIsland.exe", g_dir);
+    _snprintf(g_exe, sizeof g_exe, "%ssetup\\" GAME_EXE, g_dir);
     _snprintf(g_cmd, sizeof g_cmd, "\"%s\"", g_exe);
     for (; i < argc; i++) { strncat(g_cmd, " ", sizeof g_cmd - strlen(g_cmd) - 1); strncat(g_cmd, argv[i], sizeof g_cmd - strlen(g_cmd) - 1); }
 
@@ -1816,24 +1903,42 @@ int main(int argc, char **argv)
     /* the product ID Setup saves; the credits screen shows it, or "Unlicenced Copy" when there's none
        (0x4447EC; not a licence check) */
     reg_set_sz("PID", "ChaosBumps Engine");
+#ifdef CB_SOLDIERS
+    /* The game warns if the legacy DirectSound driver isn't certified.
+     * The host does all the mixing itself, including in a headless run. */
+    DWORD ignore = 1;
+    reg_set("DSoundIgnore", REG_DWORD, &ignore, 4);
+    reg_set("DDrawIgnore", REG_DWORD, &ignore, 4);
+    DWORD install_type = 0;
+    reg_set("InstallType", REG_DWORD, &install_type, 4);
+    /* The old disc speed test can pick the 320-wide clips on a local install.
+     * Use the 640-wide set unless a previous choice was saved. */
+    DWORD checked = 1, low = 0, rate = 2048;
+    if (!reg_find("CheckedVideo")) reg_set("CheckedVideo", REG_DWORD, &checked, 4);
+    if (!reg_find("LoVideo")) reg_set("LoVideo", REG_DWORD, &low, 4);
+    if (!reg_find("KBPS")) reg_set("KBPS", REG_DWORD, &rate, 4);
+#else
     /* settings.ini lowend=1: the game's own 8 MB mode (setchaos.exe's "Always use 8 MB version"), a second, simpler
      * set of map graphics.  Set both ways, so registry.reg can't keep it on (the developer's request, 18 December 2026). */
     DWORD lowend = ci_setting_get("lowend", 0) != 0;
     reg_set("Tile Version", REG_DWORD, &lowend, 4);
     lg("settings: %s", lowend ? "low end graphics mode (8 MB version)" : "full graphics");
+#endif
     for (int k = 0; k < npreset; k++) {             /* --reg: e.g. GameSpeed=4 (tests) */
         reg_set(preset[k].name, REG_DWORD, &preset[k].v, 4);
         lg("--reg %s = %lu", preset[k].name, (unsigned long)preset[k].v);
     }
 
     if (map_game()) return 1;
+#ifndef CB_SOLDIERS
     if (frame_ms) set_frame_ms(frame_ms);
     patch_game();
+#endif
     if (record || run_for) g_scripted = 1;      /* test runs: no mouse lock */
     if (record) ci_record(record);
     if (run_for) CloseHandle(CreateThread(NULL, 0, quit_thread, (void *)(UINT_PTR)run_for, 0, NULL));
     ci_video_settings_load();
-    lg("CIsland.exe mapped at %p; data folder %s%s", (void *)g_mod, g_dir, "");
+    lg(GAME_EXE " mapped at %p; data folder %s", (void *)g_mod, g_dir);
     if (bind_imports()) return 1;
     if (stats) CloseHandle(CreateThread(NULL, 0, stats_thread, NULL, 0, NULL));
     adopt_saves();

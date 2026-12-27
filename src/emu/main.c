@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
-/* chaosisland and mutant on macOS and Linux: runs cihost.exe or muhost.exe, the programs that play the two games on Windows,
+/* chaosisland, mutant and smallsoldiers on macOS and Linux: run the corresponding Windows host,
  * on the processor in cpu.c.  Which one: by this program's own name.  Their options are passed on, with file names as this
  * machine has them; ours start with --emu-:
  *   --emu-host FILE   the .exe to run       --emu-trace   log every Windows function called
@@ -228,7 +228,9 @@ int main(int argc, char **argv)
 {
     char host[4096] = "", log[4096] = "";
     const char *me = strrchr(argv[0], '/');
-    const char *name = strstr(me ? me + 1 : argv[0], "mutant") ? "muhost.exe" : "cihost.exe";
+    const char *program = me ? me + 1 : argv[0];
+    const char *name = strstr(program, "mutant") ? "muhost.exe" :
+                       strstr(program, "smallsoldiers") ? "sshost.exe" : "cihost.exe";
     mem_init();
     files_init();
     struct sigaction sa = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO};
@@ -251,7 +253,8 @@ int main(int argc, char **argv)
         pass(argv[k]);
     }
 
-    SDL_SetHint(SDL_HINT_APP_ID, name[0] == 'm' ? "chaosbumps-mutant" : "chaosbumps-chaosisland");
+    SDL_SetHint(SDL_HINT_APP_ID, name[0] == 'm' ? "chaosbumps-mutant" :
+                                 name[0] == 's' ? "chaosbumps-smallsoldiers" : "chaosbumps-chaosisland");
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");

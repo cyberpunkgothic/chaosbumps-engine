@@ -17,6 +17,10 @@
  * their sound ahead of the pictures), so it plays from the start of the video. */
 #include "ci.h"
 #include "../../core/ffmpeg/cb_smk.h"
+#ifdef CB_SOLDIERS
+#include "../ss/ss_video.h"
+#define SS_DIRECT16 0x80000000u
+#endif
 
 #include <mmsystem.h>
 #include <stdio.h>
@@ -269,25 +273,41 @@ DWORD WINAPI ci_SmackDoFrame(void *p)
     int stride;
     const BYTE *px = cb_smk_pixels(m->v, &stride);
     if (!m->buf || !px) return 0;
+    DWORD pixel_bytes = 1;
+#ifdef CB_SOLDIERS
+    /* The rotating unit cards (0x40D0E7) draw straight into a locked 16-bit
+     * surface. Cutscenes still pass an indexed SmackBuffer. Pitch is bytes. */
+    WORD colours[256];
+    if (m->bflags & SS_DIRECT16) {
+        pixel_bytes = sizeof(WORD);
+        ss_palette565(colours, m->s.Palette);
+    }
+#endif
+    DWORD row = m->pitch / pixel_bytes;
+    if (m->left >= row) return 0;
+    DWORD w = min(m->v->width, row - m->left);
+    BYTE *base = m->buf + (size_t)m->left * pixel_bytes;
     /* doubled videos fill both lines; interlaced ones too unless the original's black lines are wanted */
     int dbl = (m->v->flags & CB_SMK_Y_DOUBLE) || ((m->v->flags & CB_SMK_Y_INTERLACE) && !g_orig_lines);
     if (!dbl && m->filled_both)                 /* switched to the original look: black in-between lines again */
         for (DWORD y = 0; y < m->v->height; y++) {
             DWORD dy = m->top + y * 2 + 1;
-            DWORD w = m->v->width;
             if (dy >= m->bh) break;
-            if (m->left + w > m->pitch) w = m->left < m->pitch ? m->pitch - m->left : 0;
-            memset(m->buf + (size_t)dy * m->pitch + m->left, 0, w);
+            memset(base + (size_t)dy * m->pitch, 0, w * pixel_bytes);
         }
     m->filled_both = dbl;
     for (DWORD y = 0; y < m->v->height; y++) {
         DWORD dy = m->top + y * (DWORD)m->yscale;
         for (int k = 0; k < (dbl ? 2 : 1); k++, dy++) {
             if (dy >= m->bh) break;
-            DWORD w = m->v->width;
-            if (m->left + w > m->pitch) w = m->left < m->pitch ? m->pitch - m->left : 0;
-            BYTE *o = m->buf + (size_t)dy * m->pitch + m->left;
+            BYTE *o = base + (size_t)dy * m->pitch;
             const BYTE *in = px + (size_t)y * stride;
+#ifdef CB_SOLDIERS
+            if (pixel_bytes == sizeof(WORD)) {
+                for (DWORD x = 0; x < w; x++) ((WORD *)o)[x] = colours[in[x]];
+                continue;
+            }
+#endif
             if (m->remap_on) for (DWORD x = 0; x < w; x++) o[x] = m->remap[in[x]];
             else memcpy(o, in, w);
         }
@@ -330,6 +350,16 @@ DWORD WINAPI ci_SmackToBufferRect(void *p, DWORD flags)
 void WINAPI ci_SmackNextFrame(void *p)
 {
     smk *m = p;
+#ifdef CB_SOLDIERS
+    /* The extra ring frame represents frame zero. Rewind at its due time,
+     * without displaying it twice or leaving SmackWait permanently ready. */
+    if ((m->bflags & SS_DIRECT16) && (m->v->flags & CB_SMK_RING) &&
+        m->s.FrameNum + 2 >= m->s.Frames) {
+        ci_SmackGoto(p, 0);
+        m->t0 += m->s.MSPerFrame;
+        return;
+    }
+#endif
     if (m->s.FrameNum + 1 >= m->s.Frames) return;
     m->s.FrameNum++;
     advance(m);

@@ -25,7 +25,7 @@ static const u32 LOW[10] = {0, 0x80, 0x8000, 0x8080, 0x800000, 0x800080, 0x80800
 
 typedef struct {
     int type;
-    int w, h, up, bpp, pitch;                           /* bitmap; up: the bottom row is first */
+    int w, h, up, bpp, pitch, rgb565;                           /* bitmap; up: the bottom row is first */
     u32 bits, quad[256];                                /* quad: 0x00RRGGBB */
     u32 color;                                          /* brush: 0x00BBGGRR, as Windows has it */
     int height, weight;                                   /* font */
@@ -100,6 +100,19 @@ API(gdi32, SelectObject, 2)
 
 /* --- pictures ------------------------------------------------------------------------------------------------------------- */
 
+/* The Soldiers host requests BI_BITFIELDS with six green bits. BI_RGB at
+ * 16 bpp has five bits per channel, including in the older hosts. */
+static int is565(const u32 *i)
+{
+    return i[3] >> 16 == 16 && i[4] == 3 && i[10] == 0xF800 && i[11] == 0x07E0 && i[12] == 0x001F;
+}
+static u32 unpack16(u32 v, int rgb565)
+{
+    if (!rgb565) return (v & 0x7C00) << 9 | (v & 0x3E0) << 6 | (v & 31) << 3;
+    u32 r = v >> 11, g = v >> 5 & 63, b = v & 31;
+    return (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
+}
+
 API(gdi32, CreateDIBSection, 6)
 {
     const u32 *i = GP(a[1]);
@@ -108,6 +121,7 @@ API(gdi32, CreateDIBSection, 6)
     if (w <= 0 || !h) return 0;
     u32 r = obj_new(O_BITMAP, &o);
     o->w = w; o->up = h > 0; o->h = abs(h); o->bpp = bpp; o->pitch = (w * bpp + 31) / 32 * 4;
+    o->rgb565 = is565(i);
     o->bits = mem_map(0, (u32)(o->pitch * o->h), 1);
     if (!o->bits) return 0;
     int n = bpp <= 8 ? i[8] ? (int)i[8] : 1 << bpp : 0;
@@ -129,6 +143,7 @@ API(gdi32, GetObjectA, 3)
     if (!o) return 0;
     b[1] = (u32)o->w; b[2] = (u32)o->h; b[3] = (u32)o->pitch; b[4] = 1 | (u32)o->bpp << 16; b[5] = o->bits;
     b[6] = 40; b[7] = (u32)o->w; b[8] = (u32)(o->up ? o->h : -o->h); b[9] = 1 | (u32)o->bpp << 16; b[11] = (u32)(o->pitch * o->h);
+    if (o->rgb565) { b[10] = 3; b[16] = 0xF800; b[17] = 0x07E0; b[18] = 0x001F; }
     u32 n = a[1] < 84 ? a[1] < 24 ? a[1] : 24 : 84;
     memcpy(GP(a[2]), b, n);
     return n;
@@ -153,6 +168,7 @@ static void dot(const gobj *b, int x, int y, u32 v)
     if (x < 0 || y < 0 || x >= b->w || y >= b->h) return;
     u8 *p = row(b, y) + x * b->bpp / 8;
     if (b->bpp == 8) *p = (u8)v;
+    else if (b->rgb565) *(u16_u *)p = (u16)((v >> 8 & 0xF800) | (v >> 5 & 0x7E0) | (v >> 3 & 31));
     else if (b->bpp == 16) *(u16_u *)p = (u16)((v >> 9 & 0x7C00) | (v >> 6 & 0x3E0) | (v >> 3 & 31));
     else { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); }
 }
@@ -179,7 +195,7 @@ static u32 color_at(const gobj *b, int x, int y)
 {
     const u8 *p = row(b, y) + x * b->bpp / 8;
     if (b->bpp == 8) return b->quad[*p];
-    if (b->bpp == 16) { u32 v = *(const u16_u *)p; return (v & 0x7C00) << 9 | (v & 0x3E0) << 6 | (v & 31) << 3; }
+    if (b->bpp == 16) return unpack16(*(const u16_u *)p, b->rgb565);
     return (u32)(p[0] | p[1] << 8 | p[2] << 16);
 }
 API(gdi32, BitBlt, 9)
@@ -207,11 +223,17 @@ API(gdi32, StretchDIBits, 13)
     int sw = (int)a[7], sh = (int)a[8], pitch = ((int)i[1] * (int)(i[3] >> 16) + 31) / 32 * 4, full = abs((int)i[2]);
     static u32 *rgb;                                    /* (one thread at a time is in here) */
     static int room;
-    if (!d || !d->window || i[3] >> 16 != 8 || sw <= 0 || sh <= 0 || sh > full) return 0;
+    int rgb565 = is565(i);
+    if (!d || !d->window || (i[3] >> 16 != 8 && !rgb565) || sw <= 0 || sh <= 0 ||
+        sw > (int)i[1] || a[5] > i[1] - (u32)sw || sh > full || a[6] > (u32)(full - sh)) return 0;
     if (sw * sh > room) { free(rgb); rgb = malloc((size_t)(room = sw * sh) * 4); }
     for (int y = 0; y < sh; y++) {
-        const u8 *p = GP(a[9] + (u32)(pitch * ((i32)i[2] < 0 ? (int)a[6] + y : full - 1 - y - (int)a[6])) + a[5]);
-        for (int x = 0; x < sw; x++) rgb[y * sw + x] = i[10 + p[x]] & 0xFFFFFF;
+        const u8 *p = GP(a[9] + (u32)(pitch * ((i32)i[2] < 0 ? (int)a[6] + y : full - 1 - y - (int)a[6])) + a[5] * (rgb565 ? 2 : 1));
+        if (rgb565) {
+            for (int x = 0; x < sw; x++) rgb[y * sw + x] = unpack16(((const u16_u *)p)[x], 1);
+        } else {
+            for (int x = 0; x < sw; x++) rgb[y * sw + x] = i[10 + p[x]] & 0xFFFFFF;
+        }
     }
     frame_put(d->window, rgb, sw, sh, (int)a[1], (int)a[2], (int)a[3], (int)a[4]);
     return a[8];

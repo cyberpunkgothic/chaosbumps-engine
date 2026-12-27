@@ -7,7 +7,7 @@
  * (g.hit), so what's on top is all that answers.
  *
  *   ChaosBumpsEngine [--play NAME] [--games DIR] [--settings DIR] [--script FILE]
- * --play (the desktop icons) starts a game at once, NAME being its folder's (HorrorLand, ChaosIsland, or Mutant); the
+ * --play (the desktop icons) starts a game at once, NAME being its folder's (HorrorLand, ChaosIsland, Mutant, or SmallSoldiers); the
  * launcher stays out of sight and ends with it.
  * --script (tests) runs without showing a window; each line is one of: click X Y, key VK, alt VK, drop PATH, wait MS,
  * idle (until no copying is left), shot FILE.bmp, scale S, quit.  X and Y are the window's units.
@@ -43,12 +43,14 @@ static const theme THEME[CB_NGAMES + 1] = {
     {0x9c93b5, 0xbdb5d1, 0xe6e0f3, 0x5d5476, 0x1b1428, 0x12330a, 0x4fae2b, 0xeef4df, 0x2b6e19, 0x5d5476},
     {0xc4a878, 0xdac59c, 0xf7eacb, 0x7d6238, 0x2a1a08, 0x5c1606, 0xe8851c, 0xfdf5de, 0x97320b, 0x7d6238},
     {0x9a9ccb, 0xbbbde0, 0xe8e9fb, 0x55578a, 0x12103a, 0x25085e, 0xc41a78, 0xf1eeff, 0x5b1b9c, 0x55578a},
+    {0xa6ac86, 0xc6cbaa, 0xf0f3db, 0x606644, 0x242816, 0x273313, 0x8b3324, 0xfffae4, 0x465526, 0x606644},
     {0xc0c0c0, 0xdfdfdf, 0xffffff, 0x808080, 0x000000, 0x000080, 0x1084d0, 0xffffff, 0x000080, 0x808080},
 };
 
 static const struct { const wchar_t *name, *year; } GAME[CB_NGAMES] = {
-    {L"Escape from HorrorLand", L"1996"}, {L"Chaos Island", L"1997"}, {L"Attack of the Mutant", L"1997"}};
-static const int ORDER[CB_NGAMES] = {CB_MU, CB_CI, CB_HL};      /* by name, as Windows would list them */
+    {L"Escape from HorrorLand", L"1996"}, {L"Chaos Island", L"1997"}, {L"Attack of the Mutant", L"1997"},
+    {L"Small Soldiers", L"1998"}};
+static const int ORDER[CB_NGAMES] = {CB_MU, CB_CI, CB_HL, CB_SS};      /* by name, as Windows would list them */
 
 /* settings.ini: ticked writes `on`; every game starts as DEF says */
 static const struct option { int game, tab; const wchar_t *text; const char *key; int on, def; } OPTION[] = {
@@ -67,6 +69,9 @@ static const struct option { int game, tab; const wchar_t *text; const char *key
     {CB_MU, 0, L"Full screen (F11)", "fullscreen", 1, 1},
     {CB_MU, 1, L"Keep the pointer inside the game (F10)", "mouselock", 1, 1},
     {CB_MU, 1, L"Walk with W, A, S, and D as well as the arrow keys", "wasd", 1, 1},
+    {CB_SS, 0, L"Full screen (F11)", "fullscreen", 1, 1},
+    {CB_SS, 0, L"Deinterlace videos (F9)", "interlaced", 0, 1},
+    {CB_SS, 1, L"Keep the pointer inside the game (F10)", "mouselock", 1, 1},
 };
 #define NOPTION ((int)(sizeof OPTION / sizeof OPTION[0]))
 
@@ -95,6 +100,9 @@ static const wchar_t *const ABOUT[] = {
     L"*Goosebumps: Attack of the Mutant\x2122",
     L"\x00A9 1997 DreamWorks Interactive L.L.C. All rights reserved. DreamWorks Interactive is a trademark of DreamWorks L.L.C.",
     L"GOOSEBUMPS, PARACHUTE PRESS, ATTACK OF THE MUTANT and associated logos are trademarks of Parachute Press, Inc. Based on the Goosebumps book series by R. L. Stine (\x00A9 Parachute Press, Inc.) published by Scholastic in the U.S. and other countries. All rights reserved. Scholastic and associated logos are trademarks of Scholastic, Inc.",
+    L"-",
+    L"*Small Soldiers: Squad Commander",
+    L"\x00A9 1998 DreamWorks Interactive.",
 };
 #define NABOUT ((int)(sizeof ABOUT / sizeof ABOUT[0]))
 
@@ -535,7 +543,12 @@ static void banner(double x, double y, int theme_no)
 
 static cb_image *scaled(cb_image **s, const cb_image *i)
 {
-    if (!*s && i) *s = cb_image_scale(i, L(i->w), L(i->h), 0);
+    if (!*s && i) {
+        /* Small Soldiers has a full-screen setup splash. Fit larger pictures
+         * into the cover panel without stretching or enlarging small ones. */
+        double scale = min(1.0, min(408.0 / i->w, 364.0 / i->h));
+        *s = cb_image_scale(i, L(scale * i->w), L(scale * i->h), scale < 1);
+    }
     return *s;
 }
 
@@ -1035,8 +1048,8 @@ static void scanned(struct scan *c)
         }
         g.page = fresh ? P_FOUND : P_WHERE;
         if (!c->s) put(g.problem, 512, L"%ls", c->err);
-        else if (!any) put(g.problem, 512, g.src == SRC_FOLDER ? L"None of the three games is there. Choose the folder that has the game's DATA and SETUP folders in it." :
-                                                                 L"None of the three games is there.");
+        else if (!any) put(g.problem, 512, g.src == SRC_FOLDER ? L"No supported game was found. Choose the folder that has the game's DATA and SETUP folders in it." :
+                                                                 L"No supported game was found.");
         else if (!fresh) put(g.problem, 512, L"That game is already in your list.");
         g.focus = ID_NEXT; g.focus_arg = 0;
         if (!fresh) close_source();

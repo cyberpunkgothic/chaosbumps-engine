@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE. */
-/* The importer: finds the three games in a disc image, a folder, or a disc in a drive (a drive is just a folder,
+/* The importer: finds the games in a disc image, a folder, or a disc in a drive (a drive is just a folder,
  * "E:\"), and copies the files they need into the Games folder.  The original is only ever read.  doc/frontend.md. */
 #ifndef CB_IMPORT_H
 #define CB_IMPORT_H
@@ -8,7 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-enum { CB_HL, CB_CI, CB_MU, CB_NGAMES };
+enum { CB_HL, CB_CI, CB_MU, CB_SS, CB_NGAMES };
 #define CB_ICON_FILE L"icon.ico"         /* in a game's folder; made by the launcher (cb_art.c) */
 #define CB_PATH 1024
 

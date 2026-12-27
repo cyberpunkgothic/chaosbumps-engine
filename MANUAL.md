@@ -1,10 +1,11 @@
 # ChaosBumps Engine 1.0.1
 
-ChaosBumps Engine plays three games from DreamWorks Interactive on a modern PC or Mac:
+This build of ChaosBumps Engine plays four DreamWorks Interactive games.
 
 - **Goosebumps: Escape from HorrorLand** (1996)
 - **The Lost World: Chaos Island** (1997)
 - **Goosebumps: Attack of the Mutant** (1997)
+- **Small Soldiers: Squad Commander** (1998)
 
 You need your own copies of the games; none are included. You also need one of these:
 
@@ -130,6 +131,25 @@ It always runs at its highest detail.
 - A joystick's centre is read properly, which should stop the character walking off alone.
 - A piece of music that never played, because its name was misspelt, now does.
 - Misspelt names in the credits are corrected.
+
+## Small Soldiers
+
+Select **Add Game** and point it to the 1998 Windows **Small Soldiers: Squad Commander** disc, its image,
+or the folder containing both `setup` and `data`. The launcher lists the game as **Small Soldiers**.
+This is the strategy game with the Gorgonites and the Commando Elite. The PlayStation game and
+*GloboTech Design Lab* use different files.
+
+Choose a side, select a mission and use the mouse to pick a squad member. Click on the map to give an order.
+Use the game's Options screen to save and load. The saves and the game's other settings are kept in
+`SmallSoldiers` under the ChaosBumps folder.
+
+| Key | What it does |
+|---|---|
+| F9 | Switch between doubled lines and the original black lines in the larger video clips |
+| Shift + F9 | Save a picture of the game as `SSnap000.bmp`, `SSnap001.bmp` and so on beside your saves |
+
+The launcher's **Deinterlace videos** option controls the same setting as F9. A new installation uses
+the large clips from the disc. The smaller clips still work if your game is set to use them.
 
 ## Where things are kept
 

@@ -106,6 +106,7 @@ API(kernel32, Sleep, 1)
     guest_sleep((i64)a[0] * 1000000);
     return 0;
 }
+API(kernel32, SleepEx, 2) { return f_Sleep(c, a); }   /* no alertable I/O in the hosts */
 API(kernel32, SwitchToThread, 0) { guest_sleep(0); return 1; }
 
 /* --- handles ---------------------------------------------------------------------------------------------------------------- */

@@ -18,8 +18,8 @@ typedef unsigned int u32;
 typedef unsigned long long u64;
 
 const wchar_t *const CB_GAME_NAME[CB_NGAMES] = {L"Goosebumps: Escape from HorrorLand", L"The Lost World: Chaos Island",
-                                                L"Goosebumps: Attack of the Mutant"};
-const wchar_t *const CB_GAME_DIR[CB_NGAMES] = {L"HorrorLand", L"ChaosIsland", L"Mutant"};
+                                                L"Goosebumps: Attack of the Mutant", L"Small Soldiers: Squad Commander"};
+const wchar_t *const CB_GAME_DIR[CB_NGAMES] = {L"HorrorLand", L"ChaosIsland", L"Mutant", L"SmallSoldiers"};
 
 static const struct known { int game, disc, required; const char *path; u32 size, crc; } KNOWN[] = {
 #include "cb_known.h"
@@ -303,7 +303,7 @@ static int cfs_game(cb_source *s, const sfile *f)
 static const sfile *locate(cb_source *s, const struct known *k)
 {
     static const char *const TELL[CB_NGAMES][2] = {{"data/disk1.cfs", "data/disk2.cfs"}, {"setup/CIsland.exe", NULL},
-                                                   {"SETUP/goose2.exe", NULL}};
+                                                   {"SETUP/goose2.exe", NULL}, {"setup/ssoldier.exe", NULL}};
     const char *kb = base_of(k->path);
     int cfs = !strncmp(kb, "disk", 4) && strstr(kb, ".cfs");
     for (int i = 0; i < s->n; i++)
@@ -337,7 +337,7 @@ int cb_import_discs(int g) { return g == CB_HL ? 3 : 1; }
 
 int cb_import_find(int g, cb_source *const *src, int nsrc)
 {
-    static const char *const TELL[CB_NGAMES] = {NULL, "setup/CIsland.exe", "SETUP/goose2.exe"};
+    static const char *const TELL[CB_NGAMES] = {NULL, "setup/CIsland.exe", "SETUP/goose2.exe", "setup/ssoldier.exe"};
     int got = 0;
     for (int i = 0; i < NKNOWN; i++) {
         cb_source *in;

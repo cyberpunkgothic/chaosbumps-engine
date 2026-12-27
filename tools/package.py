@@ -89,6 +89,7 @@ def main():
         "bin/SDL3.dll": "third_party/SDL3/lib/x64/SDL3.dll",
         "bin/cihost.exe": "build/x86/cihost.exe",
         "bin/muhost.exe": "build/x86/muhost.exe",
+        "bin/sshost.exe": "build/x86/sshost.exe",
         "Licences/ChaosBumps Engine (GPL 2).txt": "LICENSE",
         "Licences/FFmpeg (LGPL 2.1).txt": "src/core/ffmpeg/COPYING.LGPLv2.1",
         "Licences/SDL 3 (zlib).txt": "third_party/SDL3/LICENSE.txt",

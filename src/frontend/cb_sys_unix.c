@@ -103,7 +103,7 @@ int cb_sys_manual(const wchar_t *beside, wchar_t *out)
 
 int cb_sys_player(int k, const wchar_t *exe, wchar_t *out)
 {
-    static const wchar_t *const NAME[] = {L"horrorland", L"chaosisland", L"mutant"}, *const WHERE[] = {L"bin\\", L""};
+    static const wchar_t *const NAME[] = {L"horrorland", L"chaosisland", L"mutant", L"smallsoldiers"}, *const WHERE[] = {L"bin\\", L""};
     for (int i = 0; i < 2; i++) {
         put(out, CB_PATH, L"%ls%ls%ls", exe, WHERE[i], NAME[k]);
         if (there(out)) return 1;

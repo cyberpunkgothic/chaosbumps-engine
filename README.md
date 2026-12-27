@@ -1,6 +1,6 @@
 # ChaosBumps Engine
 
-Plays three DreamWorks Interactive games on Windows, macOS, and Linux, from your own copies of them. It comes with a
+This source tree supports four DreamWorks Interactive games from your own discs. It comes with a
 launcher in the style of a Windows 95 game compilation, which adds the games from their discs, disc images, or folders.
 
 | Game | Year | How it runs |
@@ -8,6 +8,10 @@ launcher in the style of a Windows 95 game compilation, which adds the games fro
 | Goosebumps: Escape from HorrorLand | 1996 | A new engine, written from scratch, that plays the game's own files |
 | The Lost World: Chaos Island | 1997 | The original program, with new graphics, sound, and input around it |
 | Goosebumps: Attack of the Mutant | 1997 | The original program, with new graphics, sound, and input around it |
+| Small Soldiers: Squad Commander | 1998 | The original Windows strategy game, sharing Chaos Island's host with 16-bit graphics |
+
+Small Soldiers support is new in this source tree. See the [build and playtest notes](doc/smallsoldiers.md)
+for the versions and platforms tested. Version 1.0.1 predates this game.
 
 No game data is part of this project. ChaosBumps Engine is an independent project, not affiliated with or endorsed by
 DreamWorks Interactive, Scholastic, or Universal.
@@ -21,14 +25,14 @@ been fixed in each game. It also comes with the release, under Help > Manual.
 ## What it does
 
 - Runs the games on Windows 10 and 11, macOS 11 or later (Apple silicon and Intel), and Linux (64-bit Intel and AMD),
-  with nothing else to install. On macOS and Linux, the two games that are still the original Windows programs run in
-  an emulator written for them, so there is no need for Wine.
+  with nothing else to install. On macOS and Linux, a built-in emulator runs the three original Windows
+  programs, so there is no need for Wine.
 - Copies each game once, then never asks for a disc. HorrorLand's two discs become one.
 - Plays in a window or full screen, scaled to your display.
 - Shows HorrorLand's videos in full colour. The original cut them down to 256 colours.
-- Fills in the black lines in Chaos Island's videos.
+- Fills in the black lines in Chaos Island and Small Soldiers videos.
 - Lets Chaos Island's allies help each other in a fight, and defend the base camp.
-- Adds W, A, S, and D beside the arrow keys in all three games.
+- Adds W, A, S, and D beside the arrow keys in HorrorLand, Chaos Island and Mutant.
 - Fixes bugs in each game, such as the sunglasses in HorrorLand's museum that could leave you stuck.
 
 The launcher's options can put the videos and the allies back as they were in the originals.
@@ -39,9 +43,9 @@ The launcher's options can put the videos and the allies back as they were in th
 src/core/      HorrorLand's engine in C: archives, scenes, scripts, videos, mazes, and the tank game
                (ffmpeg/: FFmpeg's Indeo 3 and Smacker decoders)
 src/host/      the programs that run the games: sdl/ (HorrorLand, on SDL3), ci/ (Chaos Island),
-               and mu/ (Attack of the Mutant)
+               mu/ (Attack of the Mutant) and ss/ (Small Soldiers)
 src/frontend/  the launcher and the importer
-src/emu/       the emulator for macOS and Linux: a 32-bit processor, and the parts of Windows the two games use
+src/emu/       the emulator for macOS and Linux: a 32-bit processor, and the parts of Windows the three hosts use
 src/compat/    the parts of Windows the launcher uses, for macOS and Linux
 src/tools/     command-line tools: cbtool (the core) and cbimport (the importer)
 tools/         Python tools: readers for the games' files, a second HorrorLand interpreter to check
@@ -60,11 +64,12 @@ tools\get_sdl3.bat         fetches SDL 3.4.22 (once)
 build.bat                  the launcher, HorrorLand's player, and the tools
 build_ci.bat               Chaos Island's host
 build_mu.bat               Attack of the Mutant's host
+build_ss.bat               Small Soldiers' host
 python tools\package.py    the finished folder and zip
 ```
 
-The macOS and Linux versions are both built on Linux (Ubuntu 24.04, or WSL), with no Mac needed. The two hosts from
-Windows go in unchanged, so run `build_ci.bat` and `build_mu.bat` first, then:
+The macOS and Linux versions are both built on Linux (Ubuntu 24.04, or WSL), with no Mac needed. The three hosts from
+Windows go in unchanged. Run `build_ci.bat`, `build_mu.bat` and `build_ss.bat` first, then use these scripts.
 
 ```
 tools/release/fetch.sh     fetches the compiler (Zig), SDL 3.4.22, the fonts, and the rest (once)
@@ -81,6 +86,7 @@ tools/release/macos.sh     the macOS app and .zip, in build/release/
 | [maze.md](doc/maze.md), [tank.md](doc/tank.md) | HorrorLand's mazes and tank game |
 | [chaosisland.md](doc/chaosisland.md) | Chaos Island and its host |
 | [mutant.md](doc/mutant.md) | Attack of the Mutant and its host |
+| [smallsoldiers.md](doc/smallsoldiers.md) | Squad Commander, its host and tests |
 | [frontend.md](doc/frontend.md) | The launcher, the importer, and the package |
 | [portable.md](doc/portable.md) | macOS and Linux: the emulator, the releases, and what was checked |
 | [known-bugs.md](doc/known-bugs.md) | Bugs reported for the games in their day |

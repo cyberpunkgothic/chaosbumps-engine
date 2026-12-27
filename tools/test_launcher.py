@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (c) 2026 cyberpunkgothic.  Part of ChaosBumps Engine; see LICENSE.
 """Click every control of the launcher with real window messages, without showing it, and check that each does
-something: test_launcher.py GAMES OUTDIR  (GAMES = a Games folder with all three games; run from the project)"""
+something: test_launcher.py GAMES OUTDIR  (GAMES = a Games folder with the original three games and optionally Small Soldiers; run from the project)"""
 import subprocess,os,sys
 R=os.getcwd()+'/'
 if os.name!='nt': os.environ['LD_LIBRARY_PATH']=os.path.expanduser('~/xbuild/sdl3-linux/inst/lib')
@@ -13,6 +13,9 @@ steps=[('about','click 100 30|click 100 70',1),('about ok','click 502 458',0),('
 ('theme list','click 180 392',1),('standard','click 60 430',1),('theme list','click 180 392',1),('match','click 60 412',0),('play','click 570 440',1),('play ok','key 27',0),
 ('menu options','click 20 30|click 60 70',1),('esc','key 27',0),('menu add','click 20 30|click 60 117',1),('esc','key 27',0),('desktop icon','click 20 30|click 60 90',0),('menu, ticked','click 20 30',1),('esc','key 27',0),('icon away','click 20 30|click 60 90',0),('icon again','click 20 30|click 60 90',0),('view standard','click 60 30|click 80 70',1),('view match','click 60 30|click 80 52',0),
 ('f10 and back','key 121|key 27',0),('game 1','click 60 80',1),('game 3','click 60 200',0)]
+if os.path.isfile(os.path.join(sys.argv[1], 'SmallSoldiers', 'imported.txt')):
+    steps[-1:-1]=[('Small Soldiers','click 60 260',1),('Small Soldiers options','click 570 480',1),
+                  ('close options','key 27',1)]
 os.makedirs(T+'set_btn',exist_ok=True); open(T+'set_btn/launcher.ini','w').write('game=0\n')
 L=['idle','click 60 200',f'shot {T}x0.bmp']
 for i,(n,c,d) in enumerate(steps): L+=c.split('|')+['move 300 500',f'shot {T}x{i+1}.bmp']

@@ -236,6 +236,7 @@ API(kernel32, HeapSize, 3) { return heap_size(a[2]); }
 
 /* a movable block's handle is simply its address: nothing is ever moved */
 API(kernel32, GlobalAlloc, 2) { return heap_alloc(a[1], a[0] & 0x40); }
+API(kernel32, GlobalReAlloc, 3) { return heap_grow(a[0], a[1], a[2] & 0x40); }
 API(kernel32, GlobalFree, 1) { heap_free(a[0]); return 0; }
 API(kernel32, GlobalLock, 1) { return a[0]; }
 API(kernel32, GlobalUnlock, 1) { return 0; }
